@@ -215,7 +215,4 @@ def user_isolation_context(
                     cleanup(resource)
                 except Exception as e:
                     logger.error(f"Failed to delete {description}: {e}")
-        try:
-            project_utils.delete_project_with_all_members(project_name)
-        except Exception as e:
-            logger.error(f"Failed to delete project {project_name}: {e}")
+        project_utils.delete_project_cascade_quietly(project_name)

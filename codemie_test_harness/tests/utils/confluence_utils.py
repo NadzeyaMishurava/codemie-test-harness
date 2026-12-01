@@ -14,7 +14,7 @@
 
 import logging
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
@@ -30,6 +30,30 @@ logger = logging.getLogger(__name__)
 
 SEED_SEARCH_TIMEOUT_SECONDS = 60
 SEED_SEARCH_POLL_SECONDS = 3
+CQL_SEARCH_TIMEOUT_SECONDS = 180
+CQL_SEARCH_POLL_SECONDS = 5
+
+
+def _poll_until(
+    condition: Callable[[], bool], timeout_seconds: int, poll_seconds: int
+) -> bool:
+    """Call ``condition`` every ``poll_seconds`` until it is true; False after the timeout."""
+    deadline = time.monotonic() + timeout_seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(poll_seconds)
+    return True
+
+
+def _is_transient(error: requests.exceptions.RequestException) -> bool:
+    """A connection error, a timeout, HTTP 429 or a 5xx status: worth retrying."""
+    if isinstance(error, requests.exceptions.HTTPError):
+        status = error.response.status_code if error.response is not None else 0
+        return status == 429 or status >= 500
+    return isinstance(
+        error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+    )
 
 
 class ConfluenceUtils:
@@ -98,12 +122,17 @@ class ConfluenceUtils:
 
         try:
             logger.info(f"Deleting Confluence page: {page_id}")
-            requests.delete(
+            response = requests.delete(
                 url=endpoint,
                 headers=self.headers,
                 auth=self.auth,
                 verify=True,
             )
+            if not response.ok:
+                logger.warning(
+                    f"Confluence page {page_id} was not deleted: "
+                    f"HTTP {response.status_code} {response.text[:200]}"
+                )
         except requests.exceptions.RequestException as e:
             logger.error(f"Error deleting Confluence page {page_id}: {str(e)}")
 
@@ -126,6 +155,10 @@ class ConfluenceUtils:
 
     def create_page(self, title: str, body: str) -> str:
         """Create a page in this instance's configured space; returns its id."""
+        return self.create_page_content(title, body)["id"]
+
+    def create_page_content(self, title: str, body: str) -> dict:
+        """Create a page in this instance's configured space; returns the created content."""
         endpoint = f"{self.confluence_url}{self.search_api_path}"
         payload = {
             "type": "page",
@@ -142,7 +175,80 @@ class ConfluenceUtils:
             timeout=60,
         )
         response.raise_for_status()
-        return response.json()["id"]
+        return response.json()
+
+    def add_labels(self, page_id: str, labels: list[str]) -> None:
+        """Add global labels to a page (``POST /rest/api/content/{id}/label``)."""
+        response = requests.post(
+            url=f"{self.confluence_url}{self.search_api_path}/{page_id}/label",
+            headers=self.headers,
+            auth=self.auth,
+            json=[{"prefix": "global", "name": label} for label in labels],
+            verify=True,
+            timeout=60,
+        )
+        response.raise_for_status()
+
+    def page_web_url(self, content: dict) -> str:
+        """Web URL of a page from its content JSON, e.g. the response of ``create_page_content``.
+
+        This is the ``source`` the CodeMie Confluence loader stores for the page:
+        ``base_url.strip("/") + page["_links"]["webui"]``, where ``base_url`` is the
+        integration URL (``CONFLUENCE_URL``). Reading ``_links.webui`` from the create response avoids a GET that can return 404
+        right after the page is created.
+        """
+        return self.confluence_url.strip("/") + content["_links"]["webui"]
+
+    def wait_until_cql_finds_pages(
+        self,
+        cql: str,
+        labels_by_page_id: dict[str, list[str]],
+        timeout_seconds: int = CQL_SEARCH_TIMEOUT_SECONDS,
+    ) -> None:
+        """Poll a CQL search until it returns every page, each carrying its expected labels.
+
+        A just-created page reaches the Confluence search index with a delay; a datasource
+        created over it before then imports no pages. Transient errors (connection errors,
+        timeouts, HTTP 429 and 5xx) are retried until the deadline.
+        """
+        endpoint = f"{self.confluence_url}{self.search_api_path}/search"
+        params = {
+            "cql": cql,
+            "limit": max(len(labels_by_page_id), 25),
+            "expand": "metadata.labels",
+        }
+        last = {"found": [], "error": None}
+
+        def all_pages_found() -> bool:
+            try:
+                response = self._get(endpoint, params=params)
+            except requests.exceptions.RequestException as error:
+                if not _is_transient(error):
+                    raise
+                logger.warning(f"Transient error from Confluence CQL search: {error}")
+                last["error"] = error
+                return False
+            found = {
+                page["id"]: {
+                    label["name"]
+                    for label in page.get("metadata", {})
+                    .get("labels", {})
+                    .get("results", [])
+                }
+                for page in response.json().get("results", [])
+            }
+            last["found"], last["error"] = sorted(found), None
+            return all(
+                page_id in found and set(labels) <= found[page_id]
+                for page_id, labels in labels_by_page_id.items()
+            )
+
+        if not _poll_until(all_pages_found, timeout_seconds, CQL_SEARCH_POLL_SECONDS):
+            raise TimeoutError(
+                f"CQL '{cql}' did not return pages {sorted(labels_by_page_id)} with "
+                f"their labels after {timeout_seconds}s; returned {last['found']}, "
+                f"last error: {last['error']}"
+            )
 
     def _get(self, url: str, headers: Optional[dict] = None, **kwargs):
         """GET with this instance's auth; raises on an error status."""
@@ -201,14 +307,15 @@ class ConfluenceUtils:
             f"(is_cloud={self.is_cloud})"
         )
         # A just-created page may not appear in the space listing immediately.
-        deadline = time.monotonic() + SEED_SEARCH_TIMEOUT_SECONDS
-        while self.find_seed_page_id() is None:
-            if time.monotonic() > deadline:
-                raise TimeoutError(
-                    f"Confluence seed page {page_id} not searchable after "
-                    f"{SEED_SEARCH_TIMEOUT_SECONDS}s"
-                )
-            time.sleep(SEED_SEARCH_POLL_SECONDS)
+        if not _poll_until(
+            lambda: self.find_seed_page_id() is not None,
+            SEED_SEARCH_TIMEOUT_SECONDS,
+            SEED_SEARCH_POLL_SECONDS,
+        ):
+            raise TimeoutError(
+                f"Confluence seed page {page_id} not searchable after "
+                f"{SEED_SEARCH_TIMEOUT_SECONDS}s"
+            )
         # Concurrent runs may each have created a seed; all settle on the oldest.
         settled = self.find_seed_page_id()
         if settled != page_id:

@@ -102,10 +102,7 @@ def project_with_budget(
                 admin_project_budget_utils.delete_budget_group(group_id)
         except Exception:
             pass
-        try:
-            project_utils.delete_project(project_name)
-        except Exception:
-            pass
+        project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.mark.project

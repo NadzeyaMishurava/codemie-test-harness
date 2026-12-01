@@ -94,7 +94,7 @@ def test_create_skill_page_elements_visibility(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_create_skill_via_web_form_minimal_fields(page):
+def test_create_skill_via_web_form_minimal_fields(page, skills_to_delete):
     """
     Test #3: Create skill with name and instructions (happy path).
 
@@ -106,6 +106,7 @@ def test_create_skill_via_web_form_minimal_fields(page):
 
     # Get test data
     test_data = get_minimal_skill_data()
+    skills_to_delete.append(test_data.name)
 
     # Navigate to create page
     create_page = CreateEditSkillPage(page)
@@ -130,7 +131,7 @@ def test_create_skill_via_web_form_minimal_fields(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_create_skill_via_web_form_all_fields(page):
+def test_create_skill_via_web_form_all_fields(page, skills_to_delete):
     """
     Test #4: Create skill with all fields populated.
 
@@ -142,6 +143,7 @@ def test_create_skill_via_web_form_all_fields(page):
 
     # Get comprehensive test data
     test_data = get_full_skill_data()
+    skills_to_delete.append(test_data.name)
 
     # Navigate to create page
     create_page = CreateEditSkillPage(page)
@@ -192,7 +194,7 @@ def test_skill_scope_toggle_private_and_project(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_create_skill_with_project_scope(page):
+def test_create_skill_with_project_scope(page, skills_to_delete):
     """
     Test #10: Create skill with Project scope enabled.
 
@@ -204,6 +206,7 @@ def test_create_skill_with_project_scope(page):
 
     # Get project-scoped test data
     test_data = get_project_scope_skill_data()
+    skills_to_delete.append(test_data.name)
 
     # Navigate and create skill with Project scope
     create_page = CreateEditSkillPage(page)

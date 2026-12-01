@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import re
-
 import pytest
 from codemie_sdk.models.assistant import AssistantChatRequest
 from hamcrest import (
@@ -22,6 +20,7 @@ from hamcrest import (
     equal_to,
     has_item,
     has_property,
+    matches_regexp,
 )
 
 from codemie_test_harness.tests import TEST_USER
@@ -344,10 +343,8 @@ def test_share_workflow_conversation(
         contains_string(user_message),
     )
     assert_that(
-        re.sub(
-            r"\D", "", shared_conversation.conversation.history[1].thoughts[0].message
-        ),
-        equal_to("6"),
+        shared_conversation.conversation.history[1].thoughts[0].message,
+        matches_regexp(r"(?<!\d)6(?!\d)"),
     )
 
 

@@ -178,7 +178,11 @@ def test_detach_one_of_multiple_skills(skill, assistant_factory, skill_utils):
 @pytest.mark.api
 @pytest.mark.assistant
 def test_imported_skill_triggers_on_assistant_chat(
-    assistant_factory, assistant_utils, skill_utils, import_skill_file_content
+    assistant_factory,
+    assistant_utils,
+    skill_utils,
+    import_skill_file_content,
+    created_skill_ids,
 ):
     """Test that imported MCP builder skill triggers when assistant is asked about MCP servers."""
     file_content, skill_name = import_skill_file_content
@@ -188,6 +192,7 @@ def test_imported_skill_triggers_on_assistant_chat(
         file_content=file_content,
         filename="mcp_builder.md",
     )
+    created_skill_ids.append(imported_skill.id)
 
     # Create an assistant
     created_assistant = assistant_factory.create()

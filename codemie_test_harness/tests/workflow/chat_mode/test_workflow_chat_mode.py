@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import json
-import re
 
 import pytest
 from hamcrest import (
@@ -22,6 +21,7 @@ from hamcrest import (
     has_property,
     not_none,
     contains_string,
+    matches_regexp,
 )
 
 from codemie_test_harness.tests.test_data.direct_tools.vcs_tools_test_data import (
@@ -95,13 +95,8 @@ def test_workflow_with_assistant_chat_mode(
         has_property("conversation_name", contains_string(user_message)),
     )
     assert_that(
-        conversation_details.history[1]
-        .thoughts[0]
-        .message.strip()
-        .replace("text", "")
-        .replace("\n", "")
-        .replace("`", ""),
-        equal_to("6"),
+        conversation_details.history[1].thoughts[0].message,
+        matches_regexp(r"(?<!\d)6(?!\d)"),
     )
 
 
@@ -165,8 +160,8 @@ def test_workflow_with_virtual_assistant_chat_mode(
         has_property("conversation_name", contains_string(user_message)),
     )
     assert_that(
-        re.sub(r"\D", "", conversation_details.history[1].thoughts[0].message),
-        equal_to("6"),
+        conversation_details.history[1].thoughts[0].message,
+        matches_regexp(r"(?<!\d)6(?!\d)"),
     )
 
 

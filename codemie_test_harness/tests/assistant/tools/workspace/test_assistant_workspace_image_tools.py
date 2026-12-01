@@ -89,7 +89,7 @@ def test_assistant_with_workspace_inspect_image_tool(
 @pytest.mark.assistant
 @pytest.mark.api
 def test_assistant_regular_chat_with_image_attachment_does_not_trigger_inspect_tool(
-    assistant_utils, assistant, similarity_check
+    assistant_utils, assistant
 ):
     # No AgentWorkspace/inspect_workspace_image toolkit is attached here: this is
     # a plain assistant, so there is no way for inspect_workspace_image to fire.
@@ -112,7 +112,7 @@ def test_assistant_regular_chat_with_image_attachment_does_not_trigger_inspect_t
     assert_tool_not_triggered(
         AgentWorkspaceTool.INSPECT_WORKSPACE_IMAGE, triggered_tools
     )
-    similarity_check.check_similarity(response, "The image shows a dog.")
+    assert_that(response.lower(), contains_string("dog"))
 
 
 @pytest.mark.assistant

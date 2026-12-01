@@ -15,6 +15,7 @@
 import logging
 
 import pytest
+from codemie_sdk.models.integration import CredentialTypes
 
 from codemie_test_harness.tests.test_data.provider_toolkit_test_data import (
     DEFAULT_GRAPHDB_PASSWORD_VALUE,
@@ -24,7 +25,7 @@ from codemie_test_harness.tests.test_data.provider_toolkit_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
-from codemie_test_harness.tests.utils.constants import FILES_PATH
+from codemie_test_harness.tests.utils.constants import FILES_PATH, test_project_name
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 
@@ -47,19 +48,17 @@ def enough_datasources():
     existing = client.datasources.list(per_page=200)
     created = []
 
-    if len(existing) <= _MIN_DATASOURCES:
-        needed = _TARGET_DATASOURCES - len(existing)
-        for _ in range(needed):
-            ds = utils.create_file_datasource(files=[_TXT_FILE])
-            created.append(ds)
+    try:
+        if len(existing) <= _MIN_DATASOURCES:
+            needed = _TARGET_DATASOURCES - len(existing)
+            for _ in range(needed):
+                ds = utils.create_file_datasource(files=[_TXT_FILE])
+                created.append(ds)
 
-    yield
-
-    for ds in created:
-        try:
-            utils.delete_datasource(ds)
-        except Exception as e:
-            logger.warning(f"Failed to delete datasource {ds}: {e}")
+        yield
+    finally:
+        for ds in created:
+            utils.safe_delete_datasource(ds)
 
 
 @pytest.fixture
@@ -80,6 +79,26 @@ def gitlab_datasource_with_integration(
     yield datasource
     if datasource:
         datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
+def gitlab_integration_in_test_project(integration_utils):
+    """GitLab project integration in `test_project_name`, deleted in teardown.
+
+    A project integration is visible only in its own project, so a Git datasource
+    moved to `test_project_name` needs one there to keep repository access.
+    """
+    integration = integration_utils.create_integration(
+        credential_type=CredentialTypes.GIT,
+        credential_values=CredentialsManager.gitlab_credentials(),
+        project_name=test_project_name,
+    )
+    yield integration
+    if integration:
+        try:
+            integration_utils.delete_integration(integration)
+        except Exception as e:
+            logger.warning("Failed to delete integration %s: %s", integration.id, e)
 
 
 @pytest.fixture

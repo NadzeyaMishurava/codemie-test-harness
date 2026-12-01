@@ -97,6 +97,7 @@ def test_create_index_application_with_embedding_model(
     similarity_check,
     code_context,
     embedding_model,
+    created_datasources,
 ):
     question = "Get repo tree and suggest what programming language repository has?"
     expected_answer = """
@@ -107,6 +108,7 @@ def test_create_index_application_with_embedding_model(
     datasource = datasource_utils.create_gitlab_datasource(
         setting_id=gitlab_integration.id, embeddings_model=embedding_model
     )
+    created_datasources.append(datasource)
 
     assistant = assistant(
         context=code_context(datasource), system_prompt="Run tools on each user prompt"
@@ -150,6 +152,7 @@ def test_create_index_application_for_different_github_auth(
     code_context,
     datasource_utils,
     similarity_check,
+    created_datasources,
 ):
     # Get the integration from the fixture
     git_integration = request.getfixturevalue(integration_fixture)
@@ -158,6 +161,7 @@ def test_create_index_application_for_different_github_auth(
         setting_id=git_integration.id,
         embeddings_model=default_embedding_llm.base_name,
     )
+    created_datasources.append(datasource)
 
     assistant = assistant(context=code_context(datasource))
 

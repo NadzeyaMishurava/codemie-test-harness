@@ -34,6 +34,7 @@ def test_indexes_all_pages_of_multipage_pdf_via_file_datasource(
     datasource_utils,
     similarity_check,
     kb_context,
+    created_datasources,
 ):
     """Regression guard for multi-page PDF indexed via File
     datasource must make content from every page reachable through the KB.
@@ -56,6 +57,7 @@ def test_indexes_all_pages_of_multipage_pdf_via_file_datasource(
         description="[Autotest] multi-page PDF all-pages regression",
         files=[str(FILES_PATH / test_data.file_name)],
     )
+    created_datasources.append(datasource)
 
     test_assistant = assistant(context=kb_context(datasource))
 

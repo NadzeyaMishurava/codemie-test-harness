@@ -97,6 +97,7 @@ def test_create_assistant_with_file_datasource(
     kb_context,
     file_name,
     expected_response,
+    created_datasources,
 ):
     datasource = datasource_utils.create_file_datasource(
         name=get_random_name(),
@@ -104,6 +105,7 @@ def test_create_assistant_with_file_datasource(
         files=[str(FILES_PATH / file_name)],
         embeddings_model=embeddings_model,
     )
+    created_datasources.append(datasource)
 
     test_assistant = assistant(context=kb_context(datasource))
 
@@ -122,7 +124,7 @@ def test_create_assistant_with_file_datasource(
 @pytest.mark.datasource
 @pytest.mark.file
 @pytest.mark.api
-def test_edit_description_for_file_datasource(datasource_utils):
+def test_edit_description_for_file_datasource(datasource_utils, created_datasources):
     initial_description = "[Autotest] Initial CSV datasource description"
 
     datasource = datasource_utils.create_file_datasource(
@@ -130,6 +132,7 @@ def test_edit_description_for_file_datasource(datasource_utils):
         description=initial_description,
         files=[str(FILES_PATH / "test.csv")],
     )
+    created_datasources.append(datasource)
 
     assert_that(datasource.description, equal_to(initial_description))
 
@@ -180,7 +183,12 @@ def test_create_file_datasource_with_big_number_of_files(datasource_utils):
 @pytest.mark.api
 @pytest.mark.smoke
 def test_create_file_datasource_with_two_files(
-    assistant, assistant_utils, datasource_utils, kb_context, similarity_check
+    assistant,
+    assistant_utils,
+    datasource_utils,
+    kb_context,
+    similarity_check,
+    created_datasources,
 ):
     csv_path = FILES_PATH / "test.csv"
     json_path = FILES_PATH / "test.json"
@@ -190,6 +198,7 @@ def test_create_file_datasource_with_two_files(
         description="[Autotest] Test datasource with two files",
         files=[str(csv_path), str(json_path)],
     )
+    created_datasources.append(datasource)
 
     test_assistant = assistant(context=kb_context(datasource))
 

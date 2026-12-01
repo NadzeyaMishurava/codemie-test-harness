@@ -377,10 +377,11 @@ def test_workflow_templates_pagination_full_flow(page, predefined_templates):
 @pytest.mark.workflow_templates
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_template_create(page, predefined_templates):
+def test_template_create(page, predefined_templates, cleanup_generated_workflow):
     """Verify that workflow template can be created."""
     templates = predefined_templates
     workflow_name = get_random_name()
+    cleanup_generated_workflow(workflow_name)
     template_name = "Iteration Workflow Example"
     template_description = next(
         (

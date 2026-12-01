@@ -41,21 +41,6 @@ def bundle_file_count_limit(client):
     return client.skills.get_config().bundle_seed_max_file_count
 
 
-@pytest.fixture
-def skills_to_delete(skill_utils):
-    """Names of skills created through the UI; they are deleted through the API at teardown."""
-    names = []
-    yield names
-    for name in names:
-        try:
-            created = skill_utils.get_skill_by_name(name)
-            skill_utils.delete_skill_by_id(created.id)
-        except Exception as error:
-            logger.warning(
-                f"Could not delete skill '{name}' created by the test: {error}"
-            )
-
-
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression

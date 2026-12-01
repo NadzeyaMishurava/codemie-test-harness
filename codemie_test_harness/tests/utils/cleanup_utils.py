@@ -368,21 +368,34 @@ def delete_skills(client, filters: dict) -> int:
     return count
 
 
-def delete_providers(client) -> int:
+def delete_providers(client, prefix: str | None = None) -> int:
     """Delete test providers whose names match the test naming pattern.
 
     Targets providers with names of the form 'autotest-[a-z]{3}_[a-z]{15}' — the
     format produced by get_random_name() (e.g. 'autotest-qdn_inqddvhfehottus').
     Treats 404 responses as already-deleted (idempotent).
     Returns the number of providers deleted.
+
+    `prefix`, when given (this session's own autotest_entity_prefix), scopes the
+    sweep to this session: only providers named 'autotest-<prefix>...' match.
+    Every xdist worker and every concurrent run has its own prefix, so a worker
+    that finishes early no longer deletes providers another worker or run is
+    still using. Without `prefix` (the standalone cleanup) every test provider
+    matches.
     """
+    name_start = f"autotest-{prefix}" if prefix else None
 
     provider_utils = ProviderUtils(client)
 
     def fetch():
         response = provider_utils.list_providers()
         all_providers = response.json()
-        return [p for p in all_providers if TEST_PROVIDER_NAME_RE.match(p["name"])]
+        return [
+            p
+            for p in all_providers
+            if TEST_PROVIDER_NAME_RE.match(p["name"])
+            and (name_start is None or p["name"].startswith(name_start))
+        ]
 
     def delete(provider):
         response = provider_utils.send_delete_provider_request(provider["id"])

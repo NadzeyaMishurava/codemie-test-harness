@@ -84,7 +84,12 @@ def too_many_files_zip_path(tmp_path):
 @pytest.mark.api
 @pytest.mark.sanity
 def test_create_file_datasource_from_zip_with_mixed_file_types(
-    assistant, assistant_utils, datasource_utils, kb_context, similarity_check
+    assistant,
+    assistant_utils,
+    datasource_utils,
+    kb_context,
+    similarity_check,
+    created_datasources,
 ):
     """Uploading a ZIP with mixed file types extracts and indexes every file
     inside it, and the extracted content is queryable via the assistant.
@@ -94,6 +99,7 @@ def test_create_file_datasource_from_zip_with_mixed_file_types(
         description="[Autotest] ZIP archive with mixed file types",
         files=[str(FILES_PATH / "test.zip")],
     )
+    created_datasources.append(datasource)
 
     assert_that(
         datasource.processing_info.processed_documents_count,
@@ -119,12 +125,15 @@ def test_create_file_datasource_from_zip_with_mixed_file_types(
 @pytest.mark.datasource
 @pytest.mark.file
 @pytest.mark.api
-def test_add_zip_to_existing_file_datasource_via_update(datasource_utils):
+def test_add_zip_to_existing_file_datasource_via_update(
+    datasource_utils, created_datasources
+):
     datasource = datasource_utils.create_file_datasource(
         name=get_random_name(),
         description="[Autotest] Add ZIP to existing file datasource via update",
         files=[str(FILES_PATH / "test.txt")],
     )
+    created_datasources.append(datasource)
 
     updated_datasource = datasource_utils.update_file_datasource(
         datasource.id,
@@ -177,7 +186,12 @@ def test_create_file_datasource_with_zip_exceeding_max_file_count(
 @pytest.mark.file
 @pytest.mark.api
 def test_assistant_query_returns_content_from_zip_extracted_file(
-    assistant, assistant_utils, datasource_utils, kb_context, similarity_check
+    assistant,
+    assistant_utils,
+    datasource_utils,
+    kb_context,
+    similarity_check,
+    created_datasources,
 ):
     """A second, distinct file extracted from the same ZIP archive
     (test.yaml, alongside test.txt covered by the mixed-file-types test) is
@@ -188,6 +202,7 @@ def test_assistant_query_returns_content_from_zip_extracted_file(
         description="[Autotest] Assistant query sourced from ZIP-extracted file",
         files=[str(FILES_PATH / "test.zip")],
     )
+    created_datasources.append(datasource)
 
     test_assistant = assistant(context=kb_context(datasource))
     response, triggered_tools = assistant_utils.ask_assistant(

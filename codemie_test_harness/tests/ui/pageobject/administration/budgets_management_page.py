@@ -24,14 +24,32 @@ For the Auditor role:
   - No edit/sync/assign write controls exposed
 """
 
+import re
 from typing import List
+from urllib.parse import quote, unquote, urlparse
 
-from hamcrest import assert_that, empty
+from hamcrest import assert_that, empty, equal_to
 from playwright.sync_api import expect, TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIANTS
+
+# FE: BudgetsManagementPage.tsx:188-193 — the Users cell is a ResourceCounterBadge whose
+# aria-label and tooltip are this text (ResourceCounterBadge.tsx renders it as a link).
+USERS_BADGE_LABEL = "Users assigned to this budget"
+USER_MANAGEMENT_PATH = "/settings/administration/users"
+
+
+def _is_budget_filtered_users_request(response) -> bool:
+    """The users list request User Management sends for a budget filter: GET
+    /v1/admin/users with `budgets` in its `filters` JSON (FE store/user.ts getUsers)."""
+    url = urlparse(response.url)
+    return (
+        response.request.method == "GET"
+        and url.path.endswith("/v1/admin/users")
+        and '"budgets"' in unquote(url.query)
+    )
 
 
 class BudgetsManagementPage(BasePage):
@@ -136,6 +154,27 @@ class BudgetsManagementPage(BasePage):
         """'Delete' button of the delete confirmation dialog."""
         return self._delete_dialog.get_by_role("button", name="Delete", exact=True)
 
+    # ── Users column ──────────────────────────────────────────────────────────
+    # FE: BudgetsManagementPage.tsx:105 (column 'Users'), :181-193 (badge with a user icon,
+    # count user_count ?? 0, link to User Management ?budgets=<budget_id>), :206 (the column
+    # is shown only to admin and maintainer). Recon: the badge is an <a> with the label above.
+
+    @property
+    def users_column_header(self):
+        """'Users' column header of the budgets table."""
+        return self.budget_table.get_by_role("columnheader", name="Users", exact=True)
+
+    @property
+    def users_badges(self):
+        """Every Users badge link on the current page of the budgets table."""
+        return self.budget_table.get_by_role("link", name=USERS_BADGE_LABEL, exact=True)
+
+    def users_badge(self, budget_name: str):
+        """The Users badge link of a budget row."""
+        return self.budget_row(budget_name).get_by_role(
+            "link", name=USERS_BADGE_LABEL, exact=True
+        )
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -230,6 +269,26 @@ class BudgetsManagementPage(BasePage):
     def hover_delete_item(self):
         """Hover the 'Delete' item of the open row-actions menu."""
         self._delete_menu_item.hover()
+        return self
+
+    @step
+    def click_users_badge(self, budget_name: str):
+        """Click the Users badge of a budget row and wait until User Management has loaded
+        its users list filtered by a budget (GET /v1/admin/users with `budgets` in its
+        filters), failing when that request does not succeed. So a check of the list that
+        follows reads the loaded result, not the empty table shown while it loads."""
+        badge = self.users_badge(budget_name)
+        expect(badge).to_be_visible(timeout=15000)
+        with self.page.expect_response(
+            _is_budget_filtered_users_request, timeout=30000
+        ) as users_response:
+            badge.click()
+        response = users_response.value
+        assert_that(
+            response.ok,
+            equal_to(True),
+            f"GET {response.url} should succeed, got HTTP {response.status}",
+        )
         return self
 
     # ── Assertions ────────────────────────────────────────────────────────────
@@ -352,4 +411,67 @@ class BudgetsManagementPage(BasePage):
         expect(self.budget_rows.filter(has_text=budget_name)).to_have_count(
             0, timeout=15000
         )
+        return self
+
+    @step
+    def should_see_users_badge(self, budget_name: str, count: int):
+        """Assert the row's Users cell is a badge with the user icon and exactly `count`, and
+        that hovering it shows the tooltip 'Users assigned to this budget'."""
+        expect(self.users_column_header).to_be_visible(timeout=15000)
+        badge = self.users_badge(budget_name)
+        expect(badge).to_have_count(1, timeout=15000)
+        expect(badge.locator("svg")).to_be_visible()
+        expect(badge).to_have_text(str(count), timeout=15000)
+        badge.hover()
+        # Scoped to this label and to the newest tooltip, so a tooltip left in the DOM by an
+        # earlier hover (another row or control) is neither a strict-mode clash nor asserted.
+        expect(
+            self.page.get_by_role("tooltip").filter(has_text=USERS_BADGE_LABEL).last
+        ).to_have_text(USERS_BADGE_LABEL, timeout=5000)
+        return self
+
+    @step
+    def should_see_users_badge_on_every_row(self):
+        """Assert every budget row on the current page carries a Users badge.
+
+        Counts the rows that have no badge and expects none, so the check retries against
+        whatever rows are rendered at that moment instead of comparing with a row count read
+        once (which a late re-render after the page-size change would make stale)."""
+        expect(self.budget_rows.first).to_be_visible(timeout=15000)
+        rows_without_badge = self.budget_rows.filter(
+            has_not=self.page.get_by_role("link", name=USERS_BADGE_LABEL, exact=True)
+        )
+        expect(rows_without_badge).to_have_count(0, timeout=15000)
+        return self
+
+    @step
+    def should_link_users_badge_to_user_management(
+        self, budget_name: str, budget_id: str
+    ):
+        """Assert the row's Users badge links to User Management filtered by this budget only
+        (`/settings/administration/users?budgets=<budget_id>`)."""
+        expect(self.users_badge(budget_name)).to_have_attribute(
+            "href",
+            re.compile(
+                "^"
+                + re.escape(
+                    f"{USER_MANAGEMENT_PATH}?budgets={quote(budget_id, safe='-_.~')}"
+                )
+                + "$"
+            ),
+            timeout=15000,
+        )
+        return self
+
+    @step
+    def should_show_users_column(self, shown: bool):
+        """Assert the 'Users' column and its badges are shown (admin, maintainer) or absent
+        (auditor). Waits for the rows first, so an absence is not read off an empty table."""
+        expect(self.budget_rows.first).to_be_visible(timeout=15000)
+        expected = 1 if shown else 0
+        expect(self.users_column_header).to_have_count(expected, timeout=15000)
+        if shown:
+            expect(self.users_badges.first).to_be_visible(timeout=15000)
+        else:
+            expect(self.users_badges).to_have_count(0)
         return self

@@ -448,6 +448,15 @@ def test_admin_endpoints_reject_non_admin_caller(conversation_utils, platform_us
     )
 
 
+@pytest.fixture
+def scoped_project_name(admin_utils, project_utils):
+    """A fresh project the harness admin is a member of; removed after the test."""
+    name = get_random_name()
+    admin_utils.create_project(name)
+    yield name
+    project_utils.delete_project_cascade_quietly(name)
+
+
 @pytest.mark.conversations
 @pytest.mark.api
 def test_admin_conversations_list_project_filter_scopes_to_one_project(
@@ -455,13 +464,11 @@ def test_admin_conversations_list_project_filter_scopes_to_one_project(
     assistant_utils,
     conversation_utils,
     admin_user,
-    admin_utils,
+    scoped_project_name,
     project_utils,
     user_utils,
 ):
     """GET /admin/conversations?project=<id> only returns that project's conversations."""
-    scoped_project_name = get_random_name()
-    admin_utils.create_project(scoped_project_name)
     me = user_utils.get_about_me()
     project_utils.assign_user_to_project(
         scoped_project_name, me.user_id, is_project_admin=False
@@ -472,12 +479,8 @@ def test_admin_conversations_list_project_filter_scopes_to_one_project(
         default_project_assistant, assistant_utils, conversation_utils
     )
 
-    # Created directly via assistant_utils (not the `assistant` factory
-    # fixture) so it can be torn down explicitly below, before the project
-    # delete: deleting a project 409s while it still owns an assistant, and
-    # the `assistant` factory only tracks/cleans up the single most-recently
-    # created assistant, with teardown firing after this test function
-    # returns -- too late to unblock the project delete in this `finally`.
+    # Created directly via assistant_utils (not the `assistant` factory fixture): the
+    # factory cleans up only its most recent assistant, after the project is gone.
     scoped_assistant = assistant_utils.create_assistant(
         project_name=scoped_project_name
     )
@@ -503,4 +506,3 @@ def test_admin_conversations_list_project_filter_scopes_to_one_project(
         ):
             conversation_utils.delete_conversation(conversation.id)
         project_utils.remove_user_from_project(scoped_project_name, me.user_id)
-        project_utils.delete_project(scoped_project_name)

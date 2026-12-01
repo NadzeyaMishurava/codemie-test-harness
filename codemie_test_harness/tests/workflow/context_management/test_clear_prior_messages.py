@@ -36,7 +36,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_prior_messages_false_default(
-    information_provider, information_validator, workflow_utils
+    information_provider, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test that message history is preserved by default (clear_prior_messages=false).
 
@@ -82,6 +82,7 @@ def test_workflow_clear_prior_messages_false_default(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -100,7 +101,7 @@ def test_workflow_clear_prior_messages_false_default(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_prior_messages_true(
-    information_provider, information_validator, workflow_utils
+    information_provider, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test that message history is cleared when clear_prior_messages=true.
 
@@ -149,6 +150,7 @@ def test_workflow_clear_prior_messages_true(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -167,7 +169,7 @@ def test_workflow_clear_prior_messages_true(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_prior_messages_multi_phase(
-    information_validator, workflow_utils
+    information_validator, workflow_utils, workflow_cleanup
 ):
     """Test clear_prior_messages in multi-phase workflow with multiple clears.
 
@@ -220,6 +222,7 @@ def test_workflow_clear_prior_messages_multi_phase(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

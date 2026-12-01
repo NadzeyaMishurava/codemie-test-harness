@@ -38,6 +38,7 @@ class Toolkit(str, Enum):
     AGENT_WORKSPACE = "AgentWorkspace"
     XWIKI = "XWiki"
     PLATFORM_TOOLS = "Platform Tools"
+    SHAREPOINT = "SharePoint"
 
 
 class GitTool(str, Enum):
@@ -190,6 +191,12 @@ class ProjectManagementTool(str, Enum):
 
     JIRA = "generic_jira_tool"
     CONFLUENCE = "generic_confluence_tool"
+
+
+class SharePointTool(str, Enum):
+    """Enum for SharePoint tool names."""
+
+    SHAREPOINT = "sharepoint_site"
 
 
 class FileManagementTool(str, Enum):

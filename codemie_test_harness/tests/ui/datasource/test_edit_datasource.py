@@ -130,6 +130,7 @@ def test_code_datasource_no_error_after_project_change_and_description_edit(
     page,
     gitlab_datasource_with_integration,
     gitlab_integration,
+    gitlab_integration_in_test_project,
 ):
     """
     Test that after changing project and saving, subsequent description edits succeed without 'Repository not found' error.
@@ -142,7 +143,7 @@ def test_code_datasource_no_error_after_project_change_and_description_edit(
     5. On save, backend incorrectly tries to resolve repository using stale PROJECT → error
 
     Prerequisites:
-        - GitLab integration is configured
+        - GitLab project integrations exist in PROJECT and in test_project_name
         - Both PROJECT and test_project_name exist
 
     Test Steps:
@@ -150,6 +151,7 @@ def test_code_datasource_no_error_after_project_change_and_description_edit(
         2. Navigate to datasource list page
         3. Open datasource for editing and verify the saved integration is shown
         4. Change the project from PROJECT to test_project_name (project selector IS ENABLED in edit mode)
+           and select the GitLab integration of test_project_name
         5. Click "Save & Reindex"
         6. Verify save succeeds and project is updated to test_project_name
         7. Open datasource for editing again
@@ -183,6 +185,9 @@ def test_code_datasource_no_error_after_project_change_and_description_edit(
     # Step 4: Change the project (project selector IS ENABLED in edit mode)
     # Change from PROJECT to test_project_name
     edit_page.selector.search_and_select_project(test_project_name)
+    # A project integration belongs to one project, so the form offers only the
+    # integrations of test_project_name after the switch
+    edit_page.select_integration(gitlab_integration_in_test_project.alias)
 
     # Step 5: Click "Save & Reindex"
     edit_page.click_save_and_reindex()

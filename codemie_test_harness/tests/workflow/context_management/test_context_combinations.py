@@ -38,7 +38,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_context_combination_store_true_history_false(
-    data_extractor, information_validator, workflow_utils
+    data_extractor, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test combination: store_in_context defaults to true, include_in_llm_history=false.
 
@@ -90,6 +90,7 @@ def test_workflow_context_combination_store_true_history_false(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -111,7 +112,7 @@ def test_workflow_context_combination_store_true_history_false(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_context_combination_store_false_history_true(
-    data_extractor, workflow_utils
+    data_extractor, workflow_utils, workflow_cleanup
 ):
     """Test combination: store_in_context=false, include_in_llm_history=true.
 
@@ -165,6 +166,7 @@ def test_workflow_context_combination_store_false_history_true(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -183,7 +185,7 @@ def test_workflow_context_combination_store_false_history_true(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_multi_state_context_propagation(
-    data_extractor, data_processor, workflow_utils
+    data_extractor, data_processor, workflow_utils, workflow_cleanup
 ):
     """Test context propagation across multiple states with different configurations.
 
@@ -245,6 +247,7 @@ def test_workflow_multi_state_context_propagation(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -265,7 +268,7 @@ def test_workflow_multi_state_context_propagation(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_context_with_json_output_schema(
-    data_extractor, data_processor, workflow_utils
+    data_extractor, data_processor, workflow_utils, workflow_cleanup
 ):
     """Test that structured JSON output with output_schema properly populates context store.
 
@@ -312,6 +315,7 @@ def test_workflow_context_with_json_output_schema(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

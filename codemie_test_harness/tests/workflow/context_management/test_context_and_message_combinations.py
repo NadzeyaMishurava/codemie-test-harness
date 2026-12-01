@@ -36,7 +36,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_context_and_messages_combined(
-    data_extractor, information_validator, workflow_utils
+    data_extractor, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test combination of clear_prior_messages=true and clear_context_store=true.
 
@@ -91,6 +91,7 @@ def test_workflow_clear_context_and_messages_combined(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -109,7 +110,7 @@ def test_workflow_clear_context_and_messages_combined(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_context_keep_current_with_clear_messages(
-    data_extractor, information_validator, workflow_utils
+    data_extractor, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test combination of clear_prior_messages=true and clear_context_store='keep_current'.
 
@@ -165,6 +166,7 @@ def test_workflow_clear_context_keep_current_with_clear_messages(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

@@ -36,7 +36,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_include_in_llm_history_true_default(
-    information_provider, information_validator, workflow_utils
+    information_provider, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test that state output is included in LLM history by default (include_in_llm_history=true).
 
@@ -75,6 +75,7 @@ def test_workflow_include_in_llm_history_true_default(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -93,7 +94,7 @@ def test_workflow_include_in_llm_history_true_default(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_include_in_llm_history_false(
-    information_provider, information_validator, workflow_utils
+    information_provider, information_validator, workflow_utils, workflow_cleanup
 ):
     """Test that state output is NOT included in LLM history when include_in_llm_history=false.
 
@@ -136,6 +137,7 @@ def test_workflow_include_in_llm_history_false(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

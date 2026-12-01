@@ -262,6 +262,12 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
+    def should_not_show_bulk_selection(self):
+        """Verify no member row offers a selection checkbox, so 'Bulk Actions' cannot be opened."""
+        expect(self.page.locator("[data-selection-checkbox]")).to_have_count(0)
+        return self
+
+    @step
     def should_not_show_category_allocation(self, email: str, category_label: str):
         """Verify the member's row shows no allocation (and no spend) for the category."""
         expect(self.category_allocation(email, category_label)).to_have_count(0)

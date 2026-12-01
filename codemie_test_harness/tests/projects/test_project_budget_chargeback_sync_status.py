@@ -49,6 +49,7 @@ CHARGEBACK_EXCLUDED_PROJECT_NAMES = {
     "epm-cdme-cp",
     "epm-cdme",
     "desktop-app-router-demo-override-project",
+    "ai-gateway-demo",
 }
 
 

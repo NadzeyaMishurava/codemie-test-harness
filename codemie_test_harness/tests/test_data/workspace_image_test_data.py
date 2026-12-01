@@ -48,7 +48,12 @@ def inspect_image_prompt() -> str:
     return f"Debug uuid: {uuid.uuid4()} {INSPECT_IMAGE_PROMPT}"
 
 
-DESCRIBE_IMAGE_PROMPT = "Describe the attached picture in one sentence."
+# Names the species, not the breed: a plain description says "Labrador
+# retriever" and never "dog", which the test asserts on.
+DESCRIBE_IMAGE_PROMPT = (
+    "Describe the attached picture in one sentence, and name the species of the "
+    "animal in it (for example cat, horse or bird)."
+)
 
 
 def describe_image_prompt() -> str:

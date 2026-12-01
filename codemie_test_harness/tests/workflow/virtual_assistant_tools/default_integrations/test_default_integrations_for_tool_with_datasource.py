@@ -63,6 +63,7 @@ def test_assistant_in_workflow_should_use_user_integration_by_default(
     project_integration,
     workflow_with_virtual_assistant,
     workflow_utils,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use USER integration by default
@@ -84,6 +85,7 @@ def test_assistant_in_workflow_should_use_user_integration_by_default(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     if is_global:
         integration_utils.create_global_integration(
@@ -134,6 +136,7 @@ def test_assistant_in_workflow_with_global_and_project_integration(
     similarity_check,
     workflow_with_virtual_assistant,
     workflow_utils,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not available,
@@ -149,6 +152,7 @@ def test_assistant_in_workflow_with_global_and_project_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:
@@ -203,6 +207,7 @@ def test_assistant_in_workflow_with_project_integration_only(
     similarity_check,
     workflow_with_virtual_assistant,
     workflow_utils,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if it is the only one available.
@@ -223,6 +228,7 @@ def test_assistant_in_workflow_with_project_integration_only(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     assistant_and_state_name = get_random_name()
     test_workflow = workflow_with_virtual_assistant(
@@ -259,6 +265,7 @@ def test_assistant_in_workflow_with_global_valid_and_user_invalid_integration(
     code_context,
     workflow_with_virtual_assistant,
     workflow_utils,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not valid,
@@ -274,6 +281,7 @@ def test_assistant_in_workflow_with_global_valid_and_user_invalid_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:
@@ -328,6 +336,7 @@ def test_assistant_in_workflow_with_project_valid_and_user_invalid_integration(
     code_context,
     workflow_with_virtual_assistant,
     workflow_utils,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if USER integration is not valid,
@@ -343,6 +352,7 @@ def test_assistant_in_workflow_with_project_valid_and_user_invalid_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:

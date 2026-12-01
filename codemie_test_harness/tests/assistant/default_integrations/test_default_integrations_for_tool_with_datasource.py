@@ -59,6 +59,7 @@ def test_assistant_should_use_user_integration_by_default(
     user_integration,
     is_global,
     project_integration,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use USER integration by default
@@ -80,6 +81,7 @@ def test_assistant_should_use_user_integration_by_default(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     if is_global:
         integration_utils.create_global_integration(
@@ -124,6 +126,7 @@ def test_assistant_with_global_and_project_integration(
     assistant,
     assistant_utils,
     similarity_check,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not available,
@@ -139,6 +142,7 @@ def test_assistant_with_global_and_project_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:
@@ -187,6 +191,7 @@ def test_assistant_with_project_integration_only(
     assistant,
     assistant_utils,
     similarity_check,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if it is the only one available.
@@ -207,6 +212,7 @@ def test_assistant_with_project_integration_only(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     git_assistant = assistant(
         Toolkit.GIT,
@@ -237,6 +243,7 @@ def test_assistant_with_global_valid_and_user_invalid_integration(
     datasource_utils,
     default_embedding_llm,
     code_context,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not valid,
@@ -252,6 +259,7 @@ def test_assistant_with_global_valid_and_user_invalid_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:
@@ -300,6 +308,7 @@ def test_assistant_with_project_valid_and_user_invalid_integration(
     datasource_utils,
     default_embedding_llm,
     code_context,
+    created_datasources,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if USER integration is not valid,
@@ -315,6 +324,7 @@ def test_assistant_with_project_valid_and_user_invalid_integration(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
 
     # Delete all integrations of type GIT
     for integration_type in IntegrationType:

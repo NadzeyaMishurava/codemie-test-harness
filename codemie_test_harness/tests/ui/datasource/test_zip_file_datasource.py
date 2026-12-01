@@ -61,7 +61,9 @@ def test_zip_file_accepted_by_file_upload_input(page):
 @pytest.mark.ui
 @pytest.mark.sanity
 @pytest.mark.prod_regression
-def test_zip_file_datasource_shows_extracted_files_after_creation(page):
+def test_zip_file_datasource_shows_extracted_files_after_creation(
+    page, cleanup_file_datasources
+):
     """Each file extracted from an uploaded ZIP is visible as a separate
     processed document on the Data Source's View page after creation.
     """
@@ -74,6 +76,7 @@ def test_zip_file_datasource_shows_extracted_files_after_creation(page):
         project_name=PROJECT,
         file_path=[str(FILES_PATH / "test.zip")],
     )
+    cleanup_file_datasources.append(datasource)
 
     datasource_page.should_see_table_row_with_values(
         name=datasource,

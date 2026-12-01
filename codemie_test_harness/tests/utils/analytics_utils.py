@@ -56,6 +56,7 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
 from .base_utils import BaseUtils, poll_until
 from .cli_analytics_api_utils import (
     CT_JSON,
+    CT_NDJSON,
     CliAnalyticsApi,
     IngestClient,
     assert_accepted,
@@ -714,6 +715,45 @@ class AnalyticsUtils(BaseUtils):
         )
         assert_not_discarded(result, f"CLI analytics batch for project {project!r}")
 
+    def ingest_cli_evidence_hooks(
+        self, events: list[dict], project: str, evidence_headers: dict
+    ) -> None:
+        """Send CLI hook events as the client's own user with the classification headers
+        the CLI adds to a session it holds evidence for (see ingest_cli_event_hooks).
+
+        Posted raw, because the SDK sends no headers but X-CodeMie-Project. Like the
+        other ingest helpers, ``project_context_required`` is retried for the cache
+        propagation window (the BE drops replayed events); any other discard fails at
+        once.
+        """
+        body = "".join(json.dumps(event) + "\n" for event in events).encode()
+
+        def _send():
+            """The reply and its parsed discard; no discard for a non-200 reply,
+            which assert_accepted then fails on its status."""
+            response = IngestClient(self.client).post_signal(
+                "event-hooks",
+                body,
+                CT_NDJSON,
+                project=project,
+                extra_headers=evidence_headers,
+            )
+            if response.status_code != 200:
+                return response, None
+            return response, parse_discard_response(response, "event-hooks", CT_NDJSON)
+
+        response, discard = poll_until(
+            _send,
+            lambda reply: reply[1] is None
+            or reply[1].reason != "project_context_required",
+            timeout=CLI_PROJECT_CONTEXT_TIMEOUT,
+            interval=2,
+        )
+        if discard is None:
+            assert_accepted(response, "event-hooks", CT_NDJSON)
+        else:
+            assert_nothing_discarded(response, "event-hooks", discard)
+
     def ingest_cli_otlp_logs(self, payload: dict, project: str | None = None) -> None:
         """Send OTLP logs (JSON form) as the client's own user (see ingest_cli_event_hooks).
 
@@ -828,6 +868,18 @@ class AnalyticsUtils(BaseUtils):
             row["name"]: row["count"]
             for row in response.json()["data"]["skills_invoked"]
         }
+
+    def get_cli_overview(self, project: str) -> dict:
+        """The Overview of a project (``data`` of ``GET /overview``). The SDK model drops
+        the funding buckets and the split of cost into API spend and subscription usage,
+        so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read("/overview", projects=project)
+        assert_that(
+            response.status_code,
+            equal_to(200),
+            f"overview of project {project}: {response.text[:200]}",
+        )
+        return response.json()["data"]
 
     def wait_for_cli_session_turns(
         self,

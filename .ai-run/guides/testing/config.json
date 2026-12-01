@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-10-23T13:10:53Z",
+  "generated": "2026-11-17T10:36:16Z",
   "test_repo": {
     "separate": false,
     "root": "."
@@ -16,6 +16,17 @@
       "enabled": true,
       "builtin": true
     }
+  },
+  "test_case_format": {
+    "kind": "default"
+  },
+  "workspace": {
+    "mode": "worktree",
+    "root": "../.stlc-worktrees",
+    "setup": "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install",
+    "copy": ["codemie_test_harness/.env"],
+    "base": "remote-default",
+    "cleanup": "ask"
   },
   "disciplines": {
     "unit": {
@@ -53,13 +64,14 @@
     "ticket": {
       "name": "jira",
       "status": "configured",
-      "method": "skill:codemie-jira-assistant"
+      "method": "skill:codemie-jira-assistant",
+      "search": true,
+      "defects": {
+        "filing": "not-allowed"
+      }
     },
     "test_management": {
-      "name": "markdown",
-      "status": "configured",
-      "method": null,
-      "schema": {}
+      "status": "not configured"
     },
     "vcs": {
       "name": "github",
@@ -72,20 +84,20 @@
     }
   },
   "git_conventions": {
-    "status": "partial",
+    "status": "detected",
     "branch": {
-      "status": "user_provided",
+      "status": "detected",
       "pattern": "<type>/<slug>",
       "example": "test/cost-center-rollup"
     },
     "commit": {
-      "status": "user_provided",
+      "status": "detected",
       "pattern": "<type>(test-harness): <subject>",
       "types_observed": ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"],
       "example": "test(test-harness): add cost center rollup tests"
     },
     "mr_title": {
-      "status": "user_provided",
+      "status": "detected",
       "pattern": "<type>(test-harness): <subject>",
       "example": "test(test-harness): add cost center rollup tests"
     }

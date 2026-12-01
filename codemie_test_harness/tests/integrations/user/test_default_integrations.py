@@ -221,6 +221,7 @@ def test_assistant_with_default_integration_git(
     assistant_utils,
     similarity_check,
     default_embedding_llm,
+    created_datasources,
 ):
     # Test data
     toolkit = list_branches_set_active_branch_test_data[0].values[0]
@@ -245,6 +246,7 @@ def test_assistant_with_default_integration_git(
         embeddings_model=default_embedding_llm.base_name,
         project_name=test_project_name,
     )
+    created_datasources.append(git_datasource)
     # create an assistant
     git_assistant = assistant(
         toolkit,
