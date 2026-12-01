@@ -253,6 +253,69 @@ class AnalyticsPage(BasePage):
         )
         return self
 
+    @property
+    def start_date_picker(self) -> Locator:
+        """START DATE filter textbox of the sidebar."""
+        return self.filter_sidebar.get_by_placeholder("Select start date and time")
+
+    @property
+    def end_date_picker(self) -> Locator:
+        """END DATE filter textbox of the sidebar."""
+        return self.filter_sidebar.get_by_placeholder("Select end date and time")
+
+    @step
+    def should_show_month_start_without_end_date(
+        self,
+        expected_project: str,
+        expected_user_id: str | None = None,
+    ):
+        """Verify the month-start fallback and expected URL filters."""
+        expect(self.page).to_have_url(re.compile(r"[?&]start_date="))
+
+        expected = self.page.evaluate(
+            """() => {
+                const now = new Date();
+                const start = new Date(
+                    now.getFullYear(), now.getMonth(), 1
+                );
+                const month = String(start.getMonth() + 1).padStart(2, "0");
+                return {
+                    iso: start.toISOString(),
+                    picker: `${month}/01/${start.getFullYear()} 00:00`
+                };
+            }"""
+        )
+
+        query = parse_qs(urlparse(self.page.url).query, keep_blank_values=True)
+
+        start_date = datetime.fromisoformat(
+            query["start_date"][0].replace("Z", "+00:00")
+        )
+        expected_start = datetime.fromisoformat(expected["iso"].replace("Z", "+00:00"))
+
+        assert start_date == expected_start, (
+            f"Expected month start {expected_start}, got {start_date}"
+        )
+
+        assert not any(query.get("end_date", []))
+        assert not any(query.get("time_period", []))
+        assert query.get("projects") == [expected_project]
+
+        if expected_user_id is not None:
+            assert query.get("users") == [expected_user_id]
+        else:
+            assert not any(query.get("users", []))
+
+        expect(self.start_date_picker).to_have_value(expected["picker"])
+        expect(self.end_date_picker).to_have_value("")
+        expect(
+            self.filter_sidebar.get_by_role(
+                "button", name="Select time period", exact=True
+            )
+        ).to_be_visible()
+
+        return self
+
     # ── Headroom (context compression) section of the Insights tab ──────────────
 
     @property

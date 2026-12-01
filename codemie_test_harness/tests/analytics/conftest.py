@@ -117,6 +117,13 @@ def cli_analytics_enabled(analytics_utils):
         pytest.skip("features:cliAnalytics is disabled on this environment")
 
 
+@pytest.fixture(scope="session")
+def routing_analytics_enabled(analytics_utils):
+    """Skip Routing Analytics tests where the features:routingAnalytics flag is off."""
+    if not analytics_utils.is_routing_analytics_enabled():
+        pytest.skip("features:routingAnalytics is disabled on this environment")
+
+
 @pytest.fixture(scope="module")
 def create_cli_analytics_project(cli_analytics_enabled, project_utils):
     """Factory of projects that live as long as the test module."""

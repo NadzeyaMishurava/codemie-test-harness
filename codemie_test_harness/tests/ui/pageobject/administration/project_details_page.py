@@ -391,6 +391,17 @@ class ProjectDetailsPage(BasePage):
         return analytics_page
 
     @step
+    def click_view_analytics_of_member(self, email: str) -> "AnalyticsPage":
+        """Open the member row's options and click 'View analytics'; navigates to /analytics."""
+        row = self.member_row(email)
+        expect(row).to_be_visible(timeout=15000)
+        row.get_by_role("button", name=re.compile(r"^More options")).click()
+        self.page.get_by_role("menuitem", name="View analytics").click()
+        analytics_page = AnalyticsPage(self.page)
+        expect(analytics_page.page_heading).to_be_visible(timeout=15000)
+        return analytics_page
+
+    @step
     def open_budget_config_modal(self) -> "UnifiedProjectBudgetModalPage":
         """Click Manage Budget → Edit Budget to open the UnifiedProjectBudgetModal."""
         expect(self.manage_budget_button).to_be_visible(timeout=15000)

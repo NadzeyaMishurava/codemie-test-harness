@@ -65,6 +65,7 @@ from .cli_analytics_api_utils import (
 )
 
 CLI_ANALYTICS_FEATURE_ID = "features:cliAnalytics"
+ROUTING_ANALYTICS_FEATURE_ID = "features:routingAnalytics"
 # A newly created project or membership can be visible through /v1/projects before the
 # CLI-ingest gate's project context cache catches up on every backend instance.
 CLI_PROJECT_CONTEXT_TIMEOUT = 30
@@ -166,6 +167,30 @@ class AnalyticsUtils(BaseUtils):
         """
         params = AnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_cli_summary(params)
+
+    def get_routing_summary(self, **kwargs) -> SummariesResponse:
+        """Get routing summary metrics.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects)
+
+        Returns:
+            SummariesResponse with routing metrics
+        """
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_routing_summary(params)
+
+    def is_routing_analytics_enabled(self) -> bool:
+        """Whether the features:routingAnalytics customer-config flag is on."""
+        component = next(
+            (
+                c
+                for c in self.client.customer_config.get_config()
+                if c.get("id") == ROUTING_ANALYTICS_FEATURE_ID
+            ),
+            None,
+        )
+        return bool(component and component.get("settings", {}).get("enabled"))
 
     def get_assistants_chats(self, **kwargs) -> TabularResponse:
         """Get assistants chats analytics.
