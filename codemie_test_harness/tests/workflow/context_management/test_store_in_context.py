@@ -39,7 +39,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_store_in_context_true_default(
-    data_extractor, data_processor, workflow_utils
+    data_extractor, data_processor, workflow_utils, workflow_cleanup
 ):
     """Test that state output is stored in context by default (store_in_context=true).
 
@@ -89,6 +89,7 @@ def test_workflow_store_in_context_true_default(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -106,7 +107,9 @@ def test_workflow_store_in_context_true_default(
 @pytest.mark.smoke
 @pytest.mark.workflow
 @pytest.mark.api
-def test_workflow_store_in_context_false(data_extractor, workflow_utils):
+def test_workflow_store_in_context_false(
+    data_extractor, workflow_utils, workflow_cleanup
+):
     """Test that state output is NOT stored in context when store_in_context=false.
 
     Scenario:
@@ -154,6 +157,7 @@ def test_workflow_store_in_context_false(data_extractor, workflow_utils):
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 import secrets
 from contextlib import ExitStack
 
@@ -26,6 +27,8 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     prepare_yaml_content,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture
@@ -49,10 +52,9 @@ def member_workflow_with_virtual_assistant(platform_user, default_llm):
     """Create a workflow using the non-admin member client."""
     member_client = platform_user.client
     member_workflow_utils = WorkflowUtils(member_client)
-    created_workflow = None
+    created_workflows = []
 
     def _create(assistant_and_state_name, project_name=None):
-        nonlocal created_workflow
         assistant = AssistantModel(
             id=assistant_and_state_name,
             model=default_llm.base_name,
@@ -74,12 +76,16 @@ def member_workflow_with_virtual_assistant(platform_user, default_llm):
             workflow_yaml=yaml_content,
             project_name=project_name,
         )
+        created_workflows.append(created_workflow)
         return created_workflow
 
     yield _create
 
-    if created_workflow:
-        member_workflow_utils.delete_workflow(created_workflow)
+    for created_workflow in created_workflows:
+        try:
+            member_workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
 @pytest.fixture
@@ -99,7 +105,7 @@ def project_with_member_factory(project_utils, keycloak_utils):
                 name=project_name,
                 description="Autotest webhook cross-user scenario",
             )
-            cleanup.callback(project_utils.delete_project, project_name)
+            cleanup.callback(project_utils.delete_project_cascade_quietly, project_name)
             member = cleanup.enter_context(
                 new_logged_in_user(
                     keycloak_utils,

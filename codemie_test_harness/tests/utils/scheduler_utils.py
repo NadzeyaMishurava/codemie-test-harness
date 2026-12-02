@@ -14,7 +14,7 @@
 
 """Helpers for reading CodeMie schedulers through the SDK."""
 
-from typing import Optional
+from typing import Iterator, Optional
 
 from codemie_sdk.models.scheduler import SchedulerListItem
 
@@ -25,20 +25,43 @@ SCHEDULER_PAGE_SIZE = 100
 
 
 class SchedulerUtils(BaseUtils):
-    def find_scheduler(self, scheduler_id: str) -> Optional[SchedulerListItem]:
-        """Return the row with this id from the caller's scheduler list, or None.
+    def _iter_scheduler_items(
+        self, owner_type: Optional[str] = None
+    ) -> Iterator[SchedulerListItem]:
+        """Yield every row of the caller's scheduler list, page by page.
 
-        Reads every page of ``GET /v1/schedulers``, so the row is found on a stand
-        that holds more schedulers than one page.
+        Reads ``GET /v1/schedulers`` until the last page, so callers see every row
+        on a stand that holds more schedulers than one page. ``owner_type``
+        (``"user"`` or ``"project"``) filters the listing; ``None`` is the API's
+        default listing.
         """
         page = 0
         while True:
             listed = self.client.schedulers.list(
-                page=page, per_page=SCHEDULER_PAGE_SIZE
+                page=page, per_page=SCHEDULER_PAGE_SIZE, owner_type=owner_type
             )
-            match = next(
-                (item for item in listed.items if item.id == scheduler_id), None
-            )
-            if match is not None or page + 1 >= listed.pagination.pages:
-                return match
+            yield from listed.items
+            if page + 1 >= listed.pagination.pages:
+                return
             page += 1
+
+    def find_scheduler(self, scheduler_id: str) -> Optional[SchedulerListItem]:
+        """Return the row with this id from the caller's scheduler list, or None."""
+        return next(
+            (item for item in self._iter_scheduler_items() if item.id == scheduler_id),
+            None,
+        )
+
+    def list_schedulers_for_resource(
+        self, resource_id: str, owner_type: Optional[str] = None
+    ) -> list[SchedulerListItem]:
+        """Return every row of the caller's scheduler list that runs this resource.
+
+        Keeps the rows whose ``resource.id`` is ``resource_id`` (an assistant,
+        workflow or datasource id). ``owner_type`` is passed to the listing as is.
+        """
+        return [
+            item
+            for item in self._iter_scheduler_items(owner_type)
+            if item.resource.id == resource_id
+        ]

@@ -79,7 +79,7 @@ def test_skills_marketplace_page_elements_visibility(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_publish_private_skill_to_marketplace(page):
+def test_publish_private_skill_to_marketplace(page, skills_to_delete):
     """
     Test #17: Publish a private skill to marketplace via 3-dot menu.
 
@@ -91,6 +91,7 @@ def test_publish_private_skill_to_marketplace(page):
 
     # Create a private skill
     test_data = get_full_skill_data()
+    skills_to_delete.append(test_data.name)
     create_page = CreateEditSkillPage(page)
     create_page.navigate_to()
 
@@ -131,7 +132,7 @@ def test_publish_private_skill_to_marketplace(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_marketplace_filter_by_category(page):
+def test_marketplace_filter_by_category(page, skills_to_delete):
     """
     Test #19: Filter marketplace skills by category.
 
@@ -143,6 +144,7 @@ def test_marketplace_filter_by_category(page):
 
     # Create a private skill
     test_data = get_full_skill_data()
+    skills_to_delete.append(test_data.name)
     create_page = CreateEditSkillPage(page)
     create_page.navigate_to()
 
@@ -177,7 +179,7 @@ def test_marketplace_filter_by_category(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_marketplace_filter_by_created(page):
+def test_marketplace_filter_by_created(page, skills_to_delete):
     """
     Test #20: Filter marketplace skills by Created By.
 
@@ -189,6 +191,7 @@ def test_marketplace_filter_by_created(page):
 
     # Create a private skill
     test_data = get_full_skill_data()
+    skills_to_delete.append(test_data.name)
     create_page = CreateEditSkillPage(page)
     create_page.navigate_to()
 
@@ -224,7 +227,7 @@ def test_marketplace_filter_by_created(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_marketplace_search_skills_by_name(page):
+def test_marketplace_search_skills_by_name(page, skills_to_delete):
     """
     Test #21: Search skills in marketplace.
 
@@ -236,6 +239,7 @@ def test_marketplace_search_skills_by_name(page):
 
     # Create a private skill
     test_data = get_full_skill_data()
+    skills_to_delete.append(test_data.name)
     create_page = CreateEditSkillPage(page)
     create_page.navigate_to()
 

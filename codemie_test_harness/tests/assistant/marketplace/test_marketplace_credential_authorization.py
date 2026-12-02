@@ -53,14 +53,16 @@ def isolated_project_credential(admin_utils, integration_utils, project_utils):
     legitimate access to."""
     project_name = get_random_name()
     admin_utils.create_project(project_name)
-    integration = integration_utils.create_project_integration(
-        CredentialTypes.FILESYSTEM,
-        CredentialsManager.file_system_credentials(),
-        project_name,
-    )
-    yield integration
-    integration_utils.delete_integration(integration)
-    project_utils.delete_project(project_name)
+    try:
+        integration = integration_utils.create_project_integration(
+            CredentialTypes.FILESYSTEM,
+            CredentialsManager.file_system_credentials(),
+            project_name,
+        )
+        yield integration
+        integration_utils.delete_integration(integration)
+    finally:
+        project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.fixture

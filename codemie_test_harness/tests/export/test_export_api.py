@@ -208,7 +208,7 @@ def test_export_redacts_integration_credential_to_env_reference(
 @pytest.mark.export
 @pytest.mark.api
 def test_export_redacts_datasource_inline_credential_to_env_reference(
-    client, datasource_utils, integration_utils
+    client, datasource_utils, integration_utils, created_datasources
 ):
     """@case public-export-rest-endpoint_TC_002 (surface: datasource inline credential)"""
     # A real git integration as setting_id: creation validates it has credentials (a cheap
@@ -227,6 +227,7 @@ def test_export_redacts_datasource_inline_credential_to_env_reference(
             link=link, branch="main", setting_id=integration.id
         )
     )
+    created_datasources.append(datasource)
 
     document = client.export.export("datasource", datasource.id)
 
@@ -674,9 +675,8 @@ def test_export_round_trip_leaves_datasource_unchanged(client, datasource_utils)
     # Settle the datasource's own initial indexing before the first export: otherwise a
     # field that only fills in once indexing completes could still change on its own, with
     # nothing to do with the update below, and flip between the two snapshots.
-    datasource_utils.wait_for_indexing(datasource.id)
-
     try:
+        datasource_utils.wait_for_indexing(datasource.id)
         before = client.export.export("datasource", datasource.id)
         spec = before["spec"]
         client.datasources.update(
@@ -709,9 +709,12 @@ def test_export_round_trip_leaves_datasource_unchanged(client, datasource_utils)
 
 @pytest.mark.export
 @pytest.mark.api
-def test_export_round_trip_leaves_skill_unchanged(client, skill_utils):
+def test_export_round_trip_leaves_skill_unchanged(
+    client, skill_utils, created_skill_ids
+):
     """@case public-export-rest-endpoint_TC_010 (kind: skill)"""
     skill = skill_utils.create_skill()
+    created_skill_ids.append(skill.id)
 
     before = client.export.export("skill", skill.id)
     spec = before["spec"]
@@ -869,7 +872,7 @@ def test_export_workflow_structured_definition_with_named_references(
 @pytest.mark.export
 @pytest.mark.api
 def test_export_skill_update_round_trip_keeps_companion_files_unchanged(
-    client, skill_utils
+    client, skill_utils, created_skill_ids
 ):
     """@case public-export-rest-endpoint_TC_012"""
     companion_content = f"companion notes {get_random_name()}"
@@ -883,6 +886,7 @@ def test_export_skill_update_round_trip_keeps_companion_files_unchanged(
             )
         ]
     )
+    created_skill_ids.append(created.id)
 
     document = client.export.export("skill", created.id)
     spec = document["spec"]

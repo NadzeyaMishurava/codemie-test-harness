@@ -89,15 +89,3 @@ def member_skill_utils(platform_user, user_utils, skill_project):
         user_utils.remove_user_from_project(platform_user.user_id, skill_project)
     except Exception:
         pass
-
-
-@pytest.fixture
-def created_skill_ids(skill_utils):
-    """List collecting ids of skills a test created outside the `skill` factory; deleted after."""
-    ids = []
-    yield ids
-    for skill_id in ids:
-        try:
-            skill_utils.delete_skill_by_id(skill_id)
-        except Exception:
-            pass

@@ -68,6 +68,7 @@ def test_provider_datasource_fields_default_values(
     page,
     provider_with_default_values,
     datasource_utils,
+    cleanup_file_datasources,
 ):
     """
     Full DSP journey, migrated to the combined AICE provider: a provider
@@ -92,6 +93,7 @@ def test_provider_datasource_fields_default_values(
     create_page.navigate_to()
     name = get_random_name()
     description = get_random_name()
+    cleanup_file_datasources.append(name)
     create_page.fill_name(name)
     create_page.fill_description(description)
     create_page.selector.search_and_select_project(PROJECT)

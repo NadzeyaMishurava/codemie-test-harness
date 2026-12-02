@@ -84,7 +84,9 @@ class DataSourceUtils(BaseUtils):
         if not kwargs.get("wait_for_completion", True):
             return self.get_datasource(datasource.id)
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(
+            datasource, keep_on_failure=kwargs.get("keep_on_failure", False)
+        )
 
     def create_git_faq_datasource(self, **kwargs):
         create_request_params = {
@@ -107,7 +109,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=create_datasource_request.name,
         )
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def create_git_faq_datasource_without_waiting_for_indexing(self, **kwargs):
         """Create a git-FAQ datasource and return as soon as it is listed, skipping the
@@ -160,7 +162,7 @@ class DataSourceUtils(BaseUtils):
 
         self.client.datasources.update(datasource.id, update_datasource_request)
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def create_gitlab_datasource(self, **kwargs):
         return self.create_code_datasource(
@@ -171,6 +173,7 @@ class DataSourceUtils(BaseUtils):
             embeddings_model=kwargs.get("embeddings_model"),
             project_name=kwargs.get("project_name", PROJECT),
             wait_for_completion=kwargs.get("wait_for_completion", True),
+            keep_on_failure=kwargs.get("keep_on_failure", False),
         )
 
     def create_github_datasource(self, **kwargs):
@@ -222,7 +225,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=datasource_name,
         )
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def update_google_doc_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)
@@ -286,7 +289,7 @@ class DataSourceUtils(BaseUtils):
         if not kwargs.get("wait_for_completion", True):
             return self.get_datasource(datasource.id)
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def create_file_datasource_expecting_failure(self, **kwargs):
         """
@@ -313,7 +316,10 @@ class DataSourceUtils(BaseUtils):
             entity_name=datasource_name,
         )
 
-        return self.wait_for_indexing_failure(datasource.id)
+        try:
+            return self.wait_for_indexing_failure(datasource.id)
+        finally:
+            self.safe_delete_datasource(datasource)
 
     def update_file_datasource(self, datasource_id, **kwargs) -> DataSource:
         datasource = self.get_datasource(datasource_id)
@@ -418,6 +424,21 @@ class DataSourceUtils(BaseUtils):
                     f"{datasource.error_message}"
                 )
         raise TimeoutError("Datasource was not indexed within the timeout period.")
+
+    def wait_for_created_datasource(
+        self, datasource, keep_on_failure: bool = False, **wait_kwargs
+    ) -> DataSource:
+        """Wait for a just-created datasource to finish indexing. If indexing fails or
+        times out the caller never receives the datasource, so it is deleted here
+        (best effort) instead of being left behind; `keep_on_failure=True` keeps it
+        for tests that inspect a datasource in the error state.
+        """
+        try:
+            return self.wait_for_indexing(datasource.id, **wait_kwargs)
+        except Exception:
+            if not keep_on_failure:
+                self.safe_delete_datasource(datasource)
+            raise
 
     def wait_for_indexing_failure(
         self,
@@ -531,7 +552,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=name,
         )
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def update_confluence_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)
@@ -581,7 +602,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=name,
         )
 
-        return self.wait_for_indexing(datasource.id)
+        return self.wait_for_created_datasource(datasource)
 
     def update_jira_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)
@@ -599,11 +620,17 @@ class DataSourceUtils(BaseUtils):
                 "project_space_visible", datasource.shared_with_project
             ),
             "custom_fields": kwargs.get("custom_fields"),
+            # None leaves the field out of the request body (the SDK drops None values).
+            "cron_expression": kwargs.get("cron_expression"),
+            "timezone": kwargs.get("timezone"),
         }
 
         update_datasource_request = UpdateJiraDataSourceRequest(**update_request_params)
         self.client.datasources.update(datasource_id, update_datasource_request)
 
+        if update_request_params["skip_reindex"]:
+            # No reindex was requested, so there is no indexing run to wait for.
+            return self.get_datasource(datasource_id)
         return self.wait_for_indexing(datasource_id)
 
     def wait_for_fetching(
@@ -687,7 +714,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=name,
         )
 
-        return self.wait_for_indexing(datasource.id, timeout=240)
+        return self.wait_for_created_datasource(datasource, timeout=240)
 
     def update_azure_devops_wiki_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)
@@ -738,7 +765,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=name,
         )
 
-        return self.wait_for_indexing(datasource.id, timeout=180)
+        return self.wait_for_created_datasource(datasource, timeout=180)
 
     def update_azure_devops_work_items_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)
@@ -789,7 +816,7 @@ class DataSourceUtils(BaseUtils):
             entity_name=name,
         )
 
-        return self.wait_for_indexing(datasource.id, timeout=240)
+        return self.wait_for_created_datasource(datasource, timeout=240)
 
     def update_xwiki_datasource(self, datasource_id, **kwargs):
         datasource = self.get_datasource(datasource_id)

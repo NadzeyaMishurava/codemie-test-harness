@@ -393,8 +393,9 @@ def ingest_cli_sessions(
 ):
     """Factory that sends the events of session seeds to a project (the module's
     project unless another is named), each seed as its own user: hook events, OTLP logs
-    and, for a seed with an ``otlp_traces()`` payload, OTLP traces. It does not wait
-    for the rollup.
+    and, for a seed with an ``otlp_traces()`` payload, OTLP traces. A seed whose
+    ``evidence_headers()`` returns headers sends its hook events with them, as the CLI
+    does for a session it holds evidence for. It does not wait for the rollup.
 
     The BE accepts a batch only for an enabled project the sender may use and named in
     X-CodeMie-Project, so a sender is made a member of the project once
@@ -414,9 +415,16 @@ def ingest_cli_sessions(
         for seed in seeds:
             user = cli_analytics_users[seed.user]
             _ensure_member(user, project)
-            user.analytics_utils.ingest_cli_event_hooks(
-                seed.events(project), project=project
-            )
+            evidence_headers = getattr(seed, "evidence_headers", None)
+            headers = evidence_headers() if evidence_headers else None
+            if headers:
+                user.analytics_utils.ingest_cli_evidence_hooks(
+                    seed.events(project), project, headers
+                )
+            else:
+                user.analytics_utils.ingest_cli_event_hooks(
+                    seed.events(project), project=project
+                )
             otlp_logs = seed.otlp_logs(user.email)
             if otlp_logs:
                 user.analytics_utils.ingest_cli_otlp_logs(otlp_logs, project=project)

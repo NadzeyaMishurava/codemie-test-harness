@@ -65,7 +65,7 @@ def test_assistant_create_page_has_skills_section(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_attach_skill_to_assistant(page):
+def test_attach_skill_to_assistant(page, skills_to_delete):
     """
     Test #23: Attach a skill to assistant during creation.
 
@@ -73,6 +73,7 @@ def test_attach_skill_to_assistant(page):
     """
     # First create a private skill
     skill_data = get_minimal_skill_data()
+    skills_to_delete.append(skill_data.name)
     create_skill_page = CreateEditSkillPage(page)
     create_skill_page.navigate_to()
     create_skill_page.create_skill(
@@ -107,7 +108,7 @@ def test_attach_skill_to_assistant(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_attach_marketplace_skill_to_assistant(page):
+def test_attach_marketplace_skill_to_assistant(page, skills_to_delete):
     """
     Test #25: Attach a marketplace skill to assistant.
 
@@ -124,6 +125,7 @@ def test_attach_marketplace_skill_to_assistant(page):
 
     # Create a private skill
     skill_data = get_full_skill_data()
+    skills_to_delete.append(skill_data.name)
     create_skill_page = CreateEditSkillPage(page)
     create_skill_page.navigate_to()
 
@@ -167,7 +169,7 @@ def test_attach_marketplace_skill_to_assistant(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_attach_multiple_skills_to_assistant(page):
+def test_attach_multiple_skills_to_assistant(page, skills_to_delete):
     """
     Test #26: Attach 2+ skills to single assistant.
 
@@ -176,6 +178,7 @@ def test_attach_multiple_skills_to_assistant(page):
     # Create two skills
     skill1_data = get_minimal_skill_data()
     skill2_data = get_minimal_skill_data()
+    skills_to_delete.extend([skill1_data.name, skill2_data.name])
 
     for skill_data in [skill1_data, skill2_data]:
         create_skill_page = CreateEditSkillPage(page)
@@ -219,7 +222,7 @@ def test_attach_multiple_skills_to_assistant(page):
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_detach_skill_from_assistant(page):
+def test_detach_skill_from_assistant(page, skills_to_delete):
     """
     Test #27: Remove attached skill from assistant.
 
@@ -227,6 +230,7 @@ def test_detach_skill_from_assistant(page):
     """
     # Create a skill
     skill_data = get_minimal_skill_data()
+    skills_to_delete.append(skill_data.name)
     create_skill_page = CreateEditSkillPage(page)
     create_skill_page.navigate_to()
     create_skill_page.create_skill(

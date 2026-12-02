@@ -48,7 +48,7 @@ ZIP_BUNDLE_MULTI_MD = str(TEST_DATA_DIR / "bundle_two_md.zip")
 @pytest.mark.skill
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_import_skill_from_markdown_and_verify_in_list(page):
+def test_import_skill_from_markdown_and_verify_in_list(page, skills_to_delete):
     """
     Test #6-7: Import markdown file, verify form population, save, and verify in list.
 
@@ -78,6 +78,7 @@ def test_import_skill_from_markdown_and_verify_in_list(page):
     skill_name = create_page.get_skill_name()
     skill_name = skill_name + get_random_name().replace("_", "-")
     create_page.fill_name(skill_name)
+    skills_to_delete.append(skill_name)
 
     # Save the imported skill
     create_page.click_save()

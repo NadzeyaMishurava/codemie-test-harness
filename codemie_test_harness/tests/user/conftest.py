@@ -55,7 +55,7 @@ def temp_project(admin_utils, project_utils):
     name = get_random_name()
     admin_utils.create_project(name)
     yield name
-    project_utils.delete_project(name)
+    project_utils.delete_project_cascade_quietly(name)
 
 
 @pytest.fixture

@@ -42,7 +42,11 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
 @pytest.mark.ui
 @pytest.mark.prod_regression
 def test_datasource_delete_with_confirmation(
-    page, datasource_utils, gitlab_integration, default_embedding_llm
+    page,
+    datasource_utils,
+    gitlab_integration,
+    default_embedding_llm,
+    created_datasources,
 ):
     """User clicks delete, confirms in dialog, datasource is removed from UI."""
     datasource_page = DataSourcePage(page)
@@ -51,6 +55,7 @@ def test_datasource_delete_with_confirmation(
         setting_id=gitlab_integration.id,
         embeddings_model=default_embedding_llm.base_name,
     )
+    created_datasources.append(datasource)
     datasource_name = datasource.name
 
     datasource_page.navigate_to()
@@ -159,7 +164,11 @@ def test_datasource_trigger_manual_reindex(page, gitlab_datasource):
 @pytest.mark.ui
 @pytest.mark.prod_regression
 def test_datasource_sync_status_progress_to_completed(
-    page, gitlab_integration, default_embedding_llm, datasource_utils
+    page,
+    gitlab_integration,
+    default_embedding_llm,
+    datasource_utils,
+    cleanup_file_datasources,
 ):
     """Status indicator transitions to completed after datasource creation."""
     datasource_page = DataSourcePage(page)
@@ -173,6 +182,7 @@ def test_datasource_sync_status_progress_to_completed(
         branch="main",
         integration=gitlab_integration.alias,
     )
+    cleanup_file_datasources.append(datasource)
 
     datasource_page.should_see_table_row_with_values(
         name=datasource,

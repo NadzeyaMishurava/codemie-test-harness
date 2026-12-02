@@ -720,10 +720,9 @@ def user_workflow_utils(user_client):
 
 @pytest.fixture(scope="function")
 def user_workflow(default_llm, user_workflow_utils):
-    created_workflow = None
+    created_workflows = []
 
     def _create(project_name: str, shared: bool = False):
-        nonlocal created_workflow
         assistant_model = AssistantModel(
             id="budget_test_state",
             model=default_llm.base_name,
@@ -745,12 +744,16 @@ def user_workflow(default_llm, user_workflow_utils):
             project_name=project_name,
             shared=shared,
         )
+        created_workflows.append(created_workflow)
         return created_workflow
 
     yield _create
 
-    if created_workflow:
-        user_workflow_utils.delete_workflow(created_workflow)
+    for created_workflow in created_workflows:
+        try:
+            user_workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
 def _single_state_workflow_yaml(model: str, assistant=None) -> str:

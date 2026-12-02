@@ -39,7 +39,7 @@ from codemie_test_harness.tests.workflow.context_management import TEST_DATA
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_context_store_false_default(
-    data_extractor, data_processor, workflow_utils
+    data_extractor, data_processor, workflow_utils, workflow_cleanup
 ):
     """Test that context store is preserved by default (clear_context_store=false).
 
@@ -92,6 +92,7 @@ def test_workflow_clear_context_store_false_default(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(
@@ -110,7 +111,7 @@ def test_workflow_clear_context_store_false_default(
 @pytest.mark.workflow
 @pytest.mark.api
 def test_workflow_clear_context_store_true(
-    data_extractor, data_processor, workflow_utils
+    data_extractor, data_processor, workflow_utils, workflow_cleanup
 ):
     """Test that entire context store is cleared when clear_context_store=true.
 
@@ -172,6 +173,7 @@ def test_workflow_clear_context_store_true(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     # Execute workflow
     output = workflow_utils.execute_workflow(

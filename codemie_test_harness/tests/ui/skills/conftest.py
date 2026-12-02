@@ -61,6 +61,21 @@ def login(request, page):
 
 
 @pytest.fixture
+def skills_to_delete(skill_utils):
+    """Names of skills created through the UI; they are deleted through the API at teardown."""
+    names = []
+    yield names
+    for name in names:
+        try:
+            created = skill_utils.get_skill_by_name(name)
+            skill_utils.delete_skill_by_id(created.id)
+        except Exception as error:
+            logger.warning(
+                f"Could not delete skill '{name}' created by the test: {error}"
+            )
+
+
+@pytest.fixture
 def skill_to_favorite(favorites_user):
     """A private skill created and owned by ``favorites_user``, in that user's personal project.
 

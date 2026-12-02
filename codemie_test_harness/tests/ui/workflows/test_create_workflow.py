@@ -308,7 +308,9 @@ def test_create_workflow_config_panel_basic_tab(page):
 @pytest.mark.workflow
 @pytest.mark.ui
 @pytest.mark.prod_regression
-def test_create_workflow_complete_workflow_creation(page, ensure_workflow_exists):
+def test_create_workflow_complete_workflow_creation(
+    page, ensure_workflow_exists, cleanup_generated_workflow
+):
     """Test complete workflow creation from Workflows page using YAML config."""
     workflows_page = WorkflowsPage(page)
     workflows_page.navigate_to()
@@ -317,6 +319,7 @@ def test_create_workflow_complete_workflow_creation(page, ensure_workflow_exists
     create_page = workflows_page.click_create_workflow()
 
     workflow_name = get_random_name()
+    cleanup_generated_workflow(workflow_name)
 
     yaml_config = """
 assistants:

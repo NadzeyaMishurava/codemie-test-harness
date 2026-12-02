@@ -25,7 +25,9 @@ from codemie_sdk.models.llm import LLMModel, ModelStatus
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
 from codemie_test_harness.tests.utils.llm_model_status_utils import (
     AUTOTEST_MODEL_LABEL_SUFFIX,
+    wait_for_consistent_reads,
 )
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 
 def pick_override_models(count: int, *clients: CodeMieClient) -> list[str]:
@@ -146,8 +148,8 @@ class UserModelOverrideUtils(BaseUtils):
         self, project_name: str, allowed_models: list[str], default_model: str
     ):
         """Limit the project to the models, starting on the default one."""
-        return self.client.projects.update_allowed_models(
-            project_name, allowed_models=allowed_models, default_model=default_model
+        return ProjectUtils(self.client).restrict_models(
+            project_name, allowed_models, default_model
         )
 
     def set_project_default(self, project_name: str, default_model: str | None):
@@ -177,6 +179,21 @@ class UserModelOverrideUtils(BaseUtils):
                 client, project_name, include_all
             )
         ]
+
+    def wait_until_project_lists(
+        self, project_name: str, base_name: str, listed: bool
+    ) -> None:
+        """Wait until the model list of a project shows a model (`listed`) or omits it.
+
+        The state must show on several reads in a row, because the reads may be
+        served by different instances. Raises when the time is up.
+        """
+        wait_for_consistent_reads(
+            lambda: self.base_names_listed(self.client, project_name),
+            lambda names: (base_name in names) == listed,
+            f"the model list of project {project_name} to "
+            f"{'list' if listed else 'omit'} {base_name}",
+        )
 
     @staticmethod
     def default_base_names_listed(

@@ -35,7 +35,9 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 @pytest.mark.smoke
 @pytest.mark.skill
 @pytest.mark.api
-def test_import_skill_from_md(skill_utils, import_skill_file_content):
+def test_import_skill_from_md(
+    skill_utils, import_skill_file_content, created_skill_ids
+):
     """Test importing skill from markdown file."""
     file_content, skill_name = import_skill_file_content
 
@@ -43,6 +45,7 @@ def test_import_skill_from_md(skill_utils, import_skill_file_content):
         file_content=file_content,
         filename="mcp_builder.md",
     )
+    created_skill_ids.append(imported_skill.id)
 
     assert_that(imported_skill.id, not_none())
     assert_that(imported_skill.name, not_none())
@@ -53,7 +56,7 @@ def test_import_skill_from_md(skill_utils, import_skill_file_content):
 @pytest.mark.smoke
 @pytest.mark.skill
 @pytest.mark.api
-def test_import_skill_preserves_formatting(skill_utils):
+def test_import_skill_preserves_formatting(skill_utils, created_skill_ids):
     """Test that imported skill preserves markdown formatting."""
     markdown_content = f"""---
     name: test-skill-formatting-{get_random_name().replace("_", "-")}
@@ -80,6 +83,7 @@ def test_import_skill_preserves_formatting(skill_utils):
         file_content=markdown_content,
         filename="test_formatting.md",
     )
+    created_skill_ids.append(imported_skill.id)
 
     assert_that(imported_skill.content, contains_string("# Test Skill"))
     assert_that(imported_skill.content, contains_string("```python"))
@@ -112,13 +116,14 @@ def test_export_skill(skill, skill_utils):
 @pytest.mark.smoke
 @pytest.mark.skill
 @pytest.mark.api
-def test_import_and_export_roundtrip(skill_utils):
+def test_import_and_export_roundtrip(skill_utils, created_skill_ids):
     """Test importing a skill and then exporting it."""
     # Import skill
     imported_skill = skill_utils.import_skill(
         file_content=IMPORT_MD_CONTENT,
         filename=IMPORT_FILENAME,
     )
+    created_skill_ids.append(imported_skill.id)
 
     # Export the imported skill
     exported_data = skill_utils.export_skill(imported_skill.id)

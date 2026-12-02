@@ -309,10 +309,7 @@ def project_with_distributed_budget(
         )
         group_id = group["group_id"]
     except Exception:
-        try:
-            project_utils.delete_project(project.name)
-        except Exception:
-            pass
+        project_utils.delete_project_cascade_quietly(project.name)
         raise
 
     yield project.name, group_id
@@ -331,10 +328,7 @@ def project_with_distributed_budget(
         admin_project_budget_utils.delete_budget_group(group_id)
     except Exception:
         pass
-    try:
-        project_utils.delete_project(project.name)
-    except Exception:
-        pass
+    project_utils.delete_project_cascade_quietly(project.name)
 
 
 @pytest.fixture(scope="function")
@@ -359,10 +353,7 @@ def disposable_project(project_utils):
     yield _make
 
     for project_name in created:
-        try:
-            project_utils.delete_project(project_name)
-        except Exception as e:
-            logger.warning(f"Failed to delete project {project_name}: {e}")
+        project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.fixture

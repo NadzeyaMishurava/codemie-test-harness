@@ -29,23 +29,45 @@ from codemie_test_harness.tests.ui.pageobject.datasources.datasource_sidebar imp
 )
 
 
-# "Last indexed" renders as e.g. "Jul 17, 14:52 (55 days ago)": minute precision,
-# no year, in the browser's local time zone.
-LAST_INDEXED_PATTERN = re.compile(r"^\s*([A-Z][a-z]{2}\s+\d{1,2},\s+\d{1,2}:\d{2})")
-LAST_INDEXED_FORMAT = "%b %d, %H:%M"
+# "Last indexed" renders as e.g. "11/28/2026, 00:24 (2h ago)": minute precision,
+# in the browser's local time zone. UI builds before the new default date format show
+# "Jul 17, 14:52 (55 days ago)" (no year), so both are accepted.
+# The time must be followed by the relative label or the end of the text: a 12-hour
+# value such as "12:24 AM" then raises instead of parsing as a 24-hour time.
+_AFTER_TIME = r"(?=\s*(?:\(|$))"
+# (pattern, strptime format, whether the displayed text carries the year)
+_LAST_INDEXED_FORMATS = [
+    (
+        re.compile(r"^\s*(\d{1,2}/\d{1,2}/\d{4},\s+\d{1,2}:\d{2})" + _AFTER_TIME),
+        "%m/%d/%Y, %H:%M",
+        True,
+    ),
+    (
+        re.compile(r"^\s*([A-Z][a-z]{2}\s+\d{1,2},\s+\d{1,2}:\d{2})" + _AFTER_TIME),
+        "%b %d, %H:%M",
+        False,
+    ),
+]
+# Matches either format, for Playwright text assertions.
+LAST_INDEXED_PATTERN = re.compile(
+    "|".join(f"(?:{pattern.pattern})" for pattern, _, _ in _LAST_INDEXED_FORMATS)
+)
 
 
 def parse_last_indexed(text: str) -> datetime:
     """Parse the date part of a 'Last indexed' value into a naive local datetime.
 
-    The UI omits the year, so the current year is assumed. Raises ValueError when
-    the text does not start with a 'Mon D, HH:MM' timestamp.
+    Accepts '11/28/2026, 00:24 (2h ago)' (MM/DD/YYYY, HH:MM) and the older
+    'Jul 17, 14:52 (55 days ago)', which has no year, so the current year is assumed.
+    Raises ValueError for any other text, including a 12-hour time. A DD/MM date with
+    a day of 12 or less cannot be told from MM/DD and parses with day and month swapped.
     """
-    match = LAST_INDEXED_PATTERN.match(text)
-    if match is None:
-        raise ValueError(f"Unrecognised 'Last indexed' value: {text!r}")
-    parsed = datetime.strptime(match.group(1), LAST_INDEXED_FORMAT)
-    return parsed.replace(year=datetime.now().year)
+    for pattern, date_format, has_year in _LAST_INDEXED_FORMATS:
+        match = pattern.match(text)
+        if match is not None:
+            parsed = datetime.strptime(match.group(1), date_format)
+            return parsed if has_year else parsed.replace(year=datetime.now().year)
+    raise ValueError(f"Unrecognised 'Last indexed' value: {text!r}")
 
 
 class ViewDatasourcePage(BasePage):
@@ -190,7 +212,7 @@ class ViewDatasourcePage(BasePage):
 
     @property
     def last_indexed_value(self):
-        """Value element next to the 'Last indexed' label, e.g. 'Jul 17, 14:52 (55 days ago)'."""
+        """Value element next to the 'Last indexed' label, e.g. '11/28/2026, 00:24 (2h ago)'."""
         return self.last_indexed_label.locator("xpath=following-sibling::*[1]")
 
     # Configuration Section

@@ -19,15 +19,13 @@ Covers:
     TC-020  project.updated event stored when a project is modified
     TC-021  project.deleted event stored when a project is deleted
 
-Each project-lifecycle test creates and cleans up its own project so the tests
-are fully isolated from the session-scoped activity_project fixture.
+Each project-lifecycle test creates its own project (named by ``disposable_project_name``, which
+removes it afterwards) so the tests are fully isolated from the session-scoped
+activity_project fixture.
 """
 
 import pytest
 from hamcrest import assert_that, equal_to, greater_than_or_equal_to
-
-from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 
 # ---------------------------------------------------------------------------
@@ -37,10 +35,11 @@ from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 @pytest.mark.activity
 @pytest.mark.api
-def test_project_created_audit_record_stored(activity_utils, maintainer_client):
+def test_project_created_audit_record_stored(
+    activity_utils, project_utils, disposable_project_name
+):
     """TC-019: project.created audit record is stored when a project is created."""
-    project_utils = ProjectUtils(maintainer_client)
-    project_name = get_random_name()
+    project_name = disposable_project_name
     project_utils.create_project(name=project_name, description="Activity audit test")
 
     response = activity_utils.list_activity_events(
@@ -48,8 +47,6 @@ def test_project_created_audit_record_stored(activity_utils, maintainer_client):
         event_type=["project.created"],
         domain=["project_management"],
     )
-
-    project_utils.delete_project(project_name)
 
     assert_that(
         len(response.data),
@@ -81,10 +78,11 @@ def test_project_created_audit_record_stored(activity_utils, maintainer_client):
 
 @pytest.mark.activity
 @pytest.mark.api
-def test_project_updated_audit_record_stored(activity_utils, maintainer_client):
+def test_project_updated_audit_record_stored(
+    activity_utils, project_utils, disposable_project_name
+):
     """TC-020: project.updated audit record is stored when a project is modified."""
-    project_utils = ProjectUtils(maintainer_client)
-    project_name = get_random_name()
+    project_name = disposable_project_name
     project_utils.create_project(name=project_name, description="Activity audit test")
     project_utils.update_project(project_name, description="Updated description")
 
@@ -93,8 +91,6 @@ def test_project_updated_audit_record_stored(activity_utils, maintainer_client):
         event_type=["project.updated"],
         domain=["project_management"],
     )
-
-    project_utils.delete_project(project_name)
 
     assert_that(
         len(response.data),
@@ -126,10 +122,11 @@ def test_project_updated_audit_record_stored(activity_utils, maintainer_client):
 
 @pytest.mark.activity
 @pytest.mark.api
-def test_project_deleted_audit_record_stored(activity_utils, maintainer_client):
+def test_project_deleted_audit_record_stored(
+    activity_utils, project_utils, disposable_project_name
+):
     """TC-021: project.deleted audit record is stored when a project is deleted."""
-    project_utils = ProjectUtils(maintainer_client)
-    project_name = get_random_name()
+    project_name = disposable_project_name
     project_utils.create_project(name=project_name, description="Activity audit test")
     project_utils.delete_project(project_name)
 

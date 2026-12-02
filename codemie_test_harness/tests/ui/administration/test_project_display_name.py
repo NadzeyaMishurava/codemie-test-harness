@@ -79,10 +79,7 @@ def project_with_display_name(project_utils):
         display_name=_DISPLAY_NAME,
     )
     yield created
-    try:
-        project_utils.delete_project(created.name)
-    except Exception:
-        pass
+    project_utils.delete_project_cascade_quietly(created.name)
 
 
 @pytest.fixture(scope="function")

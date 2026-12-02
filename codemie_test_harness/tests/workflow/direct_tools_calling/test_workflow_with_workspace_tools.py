@@ -83,7 +83,9 @@ if __name__ == "__main__":
 @pytest.mark.direct_tool
 @pytest.mark.workspace
 @pytest.mark.api
-def test_workflow_bare_tool_states_share_workspace_across_states(workflow_utils):
+def test_workflow_bare_tool_states_share_workspace_across_states(
+    workflow_utils, workflow_cleanup
+):
     """Regression: sequential bare (non-assistant-mediated)
     tool states in one workflow execution must share the same AgentWorkspace.
 
@@ -135,6 +137,7 @@ def test_workflow_bare_tool_states_share_workspace_across_states(workflow_utils)
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     output = workflow_utils.execute_workflow(
         created_workflow.id,
@@ -169,6 +172,7 @@ def test_workflow_bare_tool_states_share_workspace_across_states(workflow_utils)
 @pytest.mark.api
 def test_workflow_execute_workspace_script_generates_simple_deck_presentation(
     workflow_utils,
+    workflow_cleanup,
 ):
     """Regression: execute_workspace_script must be able to run a
     simple_deck presentation script. simple_deck's import chain pulls in Python's
@@ -221,6 +225,7 @@ def test_workflow_execute_workspace_script_generates_simple_deck_presentation(
         workflow_type=WorkflowMode.SEQUENTIAL,
         workflow_yaml=yaml_content,
     )
+    workflow_cleanup.append(created_workflow)
 
     output = workflow_utils.execute_workflow(
         created_workflow.id,

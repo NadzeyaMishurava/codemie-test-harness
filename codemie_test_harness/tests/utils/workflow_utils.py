@@ -463,6 +463,19 @@ class WorkflowUtils(BaseUtils):
     def get_workflow(self, workflow_id):
         return self.client.workflows.get(workflow_id)
 
+    def find_workflows_by_name(self, name: str, per_page: int = 200) -> list:
+        """Every workflow of the running user named exactly ``name``, across all list pages."""
+        matches = []
+        page_num = 0
+        while True:
+            workflows = self.client.workflows.list(
+                page=page_num, per_page=per_page, filter_by_user=True
+            )
+            matches.extend(workflow for workflow in workflows if workflow.name == name)
+            if len(workflows) < per_page:
+                return matches
+            page_num += 1
+
     def upload_workflow_icon(self, file_path: Path, content_type: Optional[str] = None):
         """Upload an icon image and return the ``file_url`` to use as a workflow ``icon_url``.
 
@@ -588,7 +601,14 @@ class WorkflowUtils(BaseUtils):
         return template.format(**values) if values else template
 
     def delete_workflow(self, workflow):
-        for conversation in self.client.conversations.list():
+        try:
+            conversations = self.client.conversations.list()
+        except Exception as e:
+            logger.warning(
+                f"Failed to list conversations of workflow {workflow.id}: {e}"
+            )
+            conversations = []
+        for conversation in conversations:
             if conversation.initial_assistant_id == workflow.id:
                 try:
                     self.client.conversations.delete(conversation.id)

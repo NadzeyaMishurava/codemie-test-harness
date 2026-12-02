@@ -17,6 +17,7 @@ from codemie_test_harness.tests.utils.jira_seed import Seeded
 from codemie_test_harness.tests.utils.report_portal_seed import (
     REPORT_PORTAL_SEED,
     REPORT_PORTAL_SEED_DASHBOARD,
+    SEED_LAUNCH_ATTRIBUTE_FILTER,
 )
 
 report_portal_tools_test_data = [
@@ -57,20 +58,22 @@ report_portal_tools_test_data = [
         ),
     ),
     (
-        # Report Portal keeps adding real "Pytest Regression" launches every time
-        # this project reruns, so the page's total count and its older entries
-        # are never stable, and the seed launch (created once, reused
-        # afterwards) sinks further down the newest-first sort over time. The
-        # expected text therefore does not claim a page-1 position for it --
-        # only that page 1's launches include this one, which the similarity
-        # grader can match regardless of where it falls in the list.
+        # Report Portal keeps adding real regression launches every time this
+        # project reruns, and the seed launch (created once, reused afterwards)
+        # sinks off page 1 of the unfiltered newest-first list. The request
+        # filters by the seed attribute, so page 1 holds only seed launches and
+        # the seed launch stays on it however many other launches exist.
         Toolkit.REPORT_PORTAL,
         ReportPortalTool.GET_ALL_LAUNCHES,
-        {"page_number": 1},
+        {
+            "page_number": 1,
+            "filter_has_composite_attribute": SEED_LAUNCH_ATTRIBUTE_FILTER,
+        },
         Seeded(
             REPORT_PORTAL_SEED,
             lambda seed: f"""
-            Among the launches on page 1 is:
+            Page 1 of the launches with the attribute seed:true holds
+            {seed.attribute_launch_count} launch(es), among them:
             {{
               "owner" : "{seed.owner}",
               "id" : {seed.id},
@@ -89,7 +92,6 @@ report_portal_tools_test_data = [
                 "value" : "true"
               }} ]
             }}
-            The page also contains other launches.
         """,
         ),
     ),
