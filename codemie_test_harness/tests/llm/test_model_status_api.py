@@ -24,13 +24,16 @@ They carry ``xdist_group(name="model_status")``, so they run one after another o
 import pytest
 from hamcrest import (
     assert_that,
+    contains_inanyorder,
     contains_string,
     equal_to,
     has_entries,
+    has_item,
     has_key,
     is_,
     is_not,
     none,
+    not_none,
 )
 from requests import HTTPError
 
@@ -44,7 +47,12 @@ from codemie_test_harness.tests.test_data.llm_model_status_test_data import (
     NON_SELECTABLE_STATUSES,
     STATUS_TRANSITION_IDS,
     STATUS_TRANSITIONS,
+    allowed_model_disabled_message,
+    default_model_disabled_message,
     unknown_model_name,
+)
+from codemie_test_harness.tests.utils.user_model_override_utils import (
+    UserModelOverrideUtils,
 )
 
 
@@ -246,3 +254,127 @@ def test_bulk_status_request_rejects_invalid_input(
     response = exc_info.value.response
     assert_that(response.status_code, equal_to(422), response.text)
     assert_that(response.json()["error"]["message"], contains_string(expected_text))
+
+
+def _refusal_message(call) -> str:
+    """Run a call the platform must refuse with 400 and return the message it answers."""
+    with pytest.raises(HTTPError) as exc_info:
+        call()
+    response = exc_info.value.response
+    assert_that(response.status_code, equal_to(400), response.text)
+    return response.json()["error"]["message"]
+
+
+# @case disabled-models-project-level_TC_001
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_reenabled(
+    client, llm_model_status_utils, project_utils, project, status_test_models
+):
+    override_utils = UserModelOverrideUtils(client)
+    disabled, other = (model.base_name for model in status_test_models)
+    llm_model_status_utils.apply_status(disabled, ModelStatus.DISABLED)
+
+    # A project created while a model is disabled starts on an available default and
+    # keeps every model allowed.
+    all_models_project = project().name
+    explicit_list_project = project().name
+    created = project_utils.get_project_detail(all_models_project)
+    assert_that(created.allowed_models, is_(none()), "a new project allows all models")
+    assert_that(created.default_model, is_(not_none()))
+    available = {
+        name
+        for model in llm_model_status_utils.catalog_of(client).values()
+        for name in (model.base_name, model.deployment_name)
+    }
+    assert_that(
+        available,
+        has_item(created.default_model),
+        "the default of a new project must be an available model",
+    )
+    assert_that(
+        created.default_model,
+        is_not(equal_to(disabled)),
+        "a new project must not start on a disabled model",
+    )
+    stored_default = created.default_model
+
+    # A disabled model can be neither added to the allowed models nor chosen as default.
+    assert_that(
+        _refusal_message(
+            lambda: project_utils.restrict_models(
+                all_models_project, [other, disabled], other
+            )
+        ),
+        equal_to(allowed_model_disabled_message(disabled)),
+        "adding a disabled model to the allowed models must be refused by name",
+    )
+    assert_that(
+        _refusal_message(
+            lambda: project_utils.set_default_model(all_models_project, disabled)
+        ),
+        equal_to(default_model_disabled_message(disabled)),
+        "a disabled model must be refused as the project default",
+    )
+    unchanged = project_utils.get_project_detail(all_models_project)
+    assert_that(
+        unchanged.allowed_models, is_(none()), "a refused save must change nothing"
+    )
+    assert_that(unchanged.default_model, equal_to(stored_default))
+
+    # A project limited to an available list, while the other model is still disabled.
+    project_utils.restrict_models(explicit_list_project, [other], other)
+
+    # The model list of the project that allows all models leaves the disabled model out;
+    # every project keeps the available one.
+    override_utils.wait_until_project_lists(all_models_project, disabled, listed=False)
+    assert_that(
+        override_utils.base_names_listed(client, all_models_project),
+        has_item(other),
+        f"an available model must stay listed for project {all_models_project}",
+    )
+    assert_that(
+        override_utils.base_names_listed(client, explicit_list_project),
+        has_item(other),
+        f"an available model must stay listed for project {explicit_list_project}",
+    )
+
+    # A stored default that was disabled afterwards is refused when the save names no new default.
+    llm_model_status_utils.apply_status(other, ModelStatus.DISABLED)
+    assert_that(
+        _refusal_message(
+            lambda: project_utils.save_model_settings(explicit_list_project)
+        ),
+        equal_to(default_model_disabled_message(other)),
+        "saving over a disabled stored default must be refused by name",
+    )
+
+    # After the models are enabled again, the project that allowed all models lists them
+    # again, still allows all models, and the explicit list gains nothing.
+    llm_model_status_utils.apply_status(disabled, ModelStatus.ENABLED)
+    llm_model_status_utils.apply_status(other, ModelStatus.ENABLED)
+    override_utils.wait_until_project_lists(all_models_project, disabled, listed=True)
+    override_utils.wait_until_project_lists(explicit_list_project, other, listed=True)
+    assert_that(
+        project_utils.get_project_detail(all_models_project).allowed_models,
+        is_(none()),
+        "re-enabling must not turn an all-models project into an explicit list",
+    )
+    explicit_listed = override_utils.base_names_listed(client, explicit_list_project)
+    assert_that(explicit_listed, has_item(other))
+    assert_that(
+        explicit_listed,
+        is_not(has_item(disabled)),
+        "a project limited to an explicit list must not gain the re-enabled model",
+    )
+
+    # A save with an available default and an available list is accepted unchanged.
+    saved = project_utils.restrict_models(
+        explicit_list_project, [other, disabled], other
+    )
+    assert_that(saved.allowed_models, contains_inanyorder(other, disabled))
+    assert_that(saved.default_model, equal_to(other))
+    stored = project_utils.get_project_detail(explicit_list_project)
+    assert_that(stored.allowed_models, contains_inanyorder(other, disabled))
+    assert_that(stored.default_model, equal_to(other))
