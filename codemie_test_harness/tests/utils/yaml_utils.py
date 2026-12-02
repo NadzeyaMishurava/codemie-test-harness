@@ -53,6 +53,8 @@ class ToolModel(BaseModel):
     name: Optional[str] = None
     integration_alias: Optional[str] = None
     tool_args: Optional[dict] = None
+    # Context-store key whose value is the namespace the tool's {{...}} arguments resolve from.
+    input_key: Optional[str] = None
     datasource_ids: Optional[List[str]] = None
     # Tools a script step may call (the workspace script tool only): a list of {name, integration_alias?}.
     tool_access: Optional[List["ToolModel"]] = None
@@ -84,10 +86,16 @@ class StateModel(BaseModel):
     resolve_dynamic_values_in_prompt: Optional[bool] = True
     # Per-state retry policy: {initial_interval, backoff_factor, max_interval, max_attempts}.
     retry_policy: Optional[dict] = None
+    # Runtime contract keys: the input contract as JSON-schema text and the check mode ("strict" or "warn").
+    input_schema: Optional[str] = None
+    runtime_validation: Optional[str] = None
+    interrupt_before: Optional[bool] = None
 
 
 class WorkflowYamlModel(BaseModel):
     max_concurrency: Optional[int] = None
+    # Workflow-level runtime contract check mode ("strict" or "warn").
+    runtime_validation: Optional[str] = None
     enable_summarization_node: Optional[bool] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)

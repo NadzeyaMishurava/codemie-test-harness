@@ -15,6 +15,7 @@
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,11 +25,13 @@ import time
 
 from codemie_sdk.exceptions import ApiError
 from codemie_sdk.models.workflow import (
+    ExecutionStatus,
     WorkflowCreateRequest,
     WorkflowUpdateRequest,
     WorkflowMode,
     WorkflowExecution,
 )
+from codemie_sdk.models.workflow_validation import WorkflowFinding
 from codemie_sdk.models.workflow_state import (
     WorkflowExecutionState,
     WorkflowExecutionStatusEnum,
@@ -1038,3 +1041,104 @@ class WorkflowUtils(BaseUtils):
             tags=tags,
             modify_prompt=False,
         )
+
+    # Statuses after which a run no longer moves on by itself.
+    FINISHED_EXECUTION_STATUSES = frozenset(
+        {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.ABORTED}
+    )
+    STOPPED_EXECUTION_STATUSES = FINISHED_EXECUTION_STATUSES | {
+        ExecutionStatus.INTERRUPTED
+    }
+
+    def start_execution(self, workflow_id: str, user_input: str) -> str:
+        """Start a run with ``user_input`` sent unchanged and return its execution id.
+
+        Unlike ``start_run`` it adds no nonce, so a JSON input reaches the context store
+        exactly as given. It does not wait for the run.
+        """
+        response = self.client.workflows.executions(workflow_id).create(
+            user_input=user_input
+        )
+        return response["execution_id"]
+
+    def wait_for_execution_to_stop(
+        self,
+        workflow_id: str,
+        execution_id: str,
+        timeout: int = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120")),
+        stop_statuses: Optional[set] = None,
+    ) -> WorkflowExecution:
+        """Wait until the run succeeds, fails, is aborted or is interrupted; return it as GET shows it.
+
+        Unlike ``wait_for_completion`` a failed run is returned, not raised, so a test can
+        check a failure path. The GET response carries the run's findings. Pass
+        ``stop_statuses`` to wait for a narrower set, e.g. to wait past an interrupt
+        after a resume.
+        """
+        execution = self.poll_execution_until_status(
+            self.client.workflows.executions(workflow_id),
+            execution_id,
+            stop_statuses or self.STOPPED_EXECUTION_STATUSES,
+            timeout=timeout,
+            poll_interval=2,
+        )
+        assert execution is not None, (
+            f"Execution {execution_id} of workflow {workflow_id} did not stop within {timeout}s"
+        )
+        return execution
+
+    def get_state_rows(
+        self, workflow_id: str, execution_id: str, state_name: str
+    ) -> list:
+        """Every execution-state row of the run for the YAML state ``state_name``, one per attempt or item.
+
+        An agent node run per item names its rows ``"<state> <i> of <n>"`` (``"<state> <outer>-<i>/<n>"``
+        when nested), per the backend's ``AgentNode.get_node_name``; those rows belong to the state too.
+        """
+        row_name = re.compile(rf"{re.escape(state_name)}(?: \d+ of \d+| \d+-\d+/\d+)?")
+        states_service = self.client.workflows.executions(workflow_id).states(
+            execution_id
+        )
+        return [
+            state
+            for state in self._list_all_states(states_service)
+            if state.name and row_name.fullmatch(state.name)
+        ]
+
+    def get_state_row_output(
+        self, workflow_id: str, execution_id: str, state_row_id: str
+    ) -> str:
+        """The output recorded for one execution-state row."""
+        states_service = self.client.workflows.executions(workflow_id).states(
+            execution_id
+        )
+        return states_service.get_output(state_row_id).output or ""
+
+    def find_execution_in_list(
+        self, workflow_id: str, execution_id: str, per_page: int = 50
+    ) -> WorkflowExecution:
+        """The run as the execution list endpoint shows it."""
+        executions = self.client.workflows.executions(workflow_id).list(
+            per_page=per_page
+        )
+        listed = next(
+            (item for item in executions if item.execution_id == execution_id), None
+        )
+        assert listed is not None, (
+            f"Execution {execution_id} is not on the first {per_page} items of the list"
+        )
+        return listed
+
+    @staticmethod
+    def get_findings(
+        execution: WorkflowExecution,
+        state_id: Optional[str] = None,
+        check: Optional[str] = None,
+    ) -> List[WorkflowFinding]:
+        """The runtime contract findings of ``execution``, narrowed to one state and check when given."""
+        return [
+            finding
+            for finding in execution.findings or []
+            if (state_id is None or finding.state_id == state_id)
+            and (check is None or finding.check == check)
+        ]
