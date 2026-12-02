@@ -67,21 +67,13 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @property
     def use_project_allocation_button(self):
-        """Per-category 'Use project allocation' action of a fixed override."""
+        """The modal's single footer 'Use project allocation' action."""
         return self.dialog.get_by_role("button", name="Use project allocation")
 
     @property
     def undo_button(self):
-        """Per-category 'Undo' action shown once 'Use project allocation' is pending."""
+        """The footer action once 'Use project allocation' is pending (reads 'Undo')."""
         return self.dialog.get_by_role("button", name="Undo")
-
-    def category_card(self, label: str):
-        """One category's card (e.g. 'Platform', 'CLI'), resolved from its heading.
-
-        The card is the nearest grid ancestor of the category heading.
-        """
-        heading = self.dialog.get_by_role("heading", name=label, exact=True)
-        return heading.locator("xpath=ancestor::div[contains(@class, 'grid')][1]")
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -93,16 +85,8 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @step
     def use_project_allocation(self):
-        """Click 'Use project allocation' to drop the member's fixed override on save."""
+        """Click the footer 'Use project allocation' to stage dropping every fixed override."""
         self.use_project_allocation_button.click()
-        return self
-
-    @step
-    def use_project_allocation_for(self, label: str):
-        """Click 'Use project allocation' on one category's card only."""
-        self.category_card(label).get_by_role(
-            "button", name="Use project allocation"
-        ).click()
         return self
 
     @step
@@ -166,21 +150,20 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
-    def should_show_undo_for(self, label: str):
-        """Verify one category's card is pending 'use project allocation' ('Undo' offered)."""
-        card = self.category_card(label)
-        expect(card.get_by_role("button", name="Undo")).to_be_visible()
-        expect(card.get_by_role("button", name="Use project allocation")).to_have_count(
-            0
-        )
+    def should_offer_single_use_project_allocation(self):
+        """Verify the whole modal holds exactly one 'Use project allocation' button (the footer one)."""
+        expect(self.use_project_allocation_button).to_have_count(1)
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.undo_button).to_have_count(0)
         return self
 
     @step
-    def should_still_offer_use_project_allocation_for(self, label: str):
-        """Verify one category's card still holds its override (no 'Undo' pending)."""
-        card = self.category_card(label)
+    def should_show_reset_note(self, categories: str):
+        """Verify the note naming the categories that return to the project allocation."""
         expect(
-            card.get_by_role("button", name="Use project allocation")
+            self.dialog.get_by_text(
+                f"{categories} will return to the project allocation when you save. "
+                "Final limits are confirmed after saving."
+            )
         ).to_be_visible()
-        expect(card.get_by_role("button", name="Undo")).to_have_count(0)
         return self
