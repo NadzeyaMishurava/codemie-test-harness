@@ -26,6 +26,14 @@ from codemie_test_harness.tests.ui.pageobject.chats.chat_page import ChatPage
 from codemie_test_harness.tests.ui.test_data.assistant_test_data import (
     AssistantPopUpMessages,
 )
+from codemie_test_harness.tests.ui.test_data.chat_test_data import (
+    AI_RUN_ICONS_URL,
+    CHATBOT_ASSISTANT_SLUG,
+    CHATBOT_ICON_FILE,
+    FAQ_ASSISTANT_SLUG,
+    FAQ_ICON_FILE,
+    sidebar_assistant_name,
+)
 from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data import (
     build_catalog_mcp_server,
     build_sign_in_required_mcp_config_request,
@@ -463,3 +471,35 @@ def created_assistant_cleanup(assistant_utils, client):
             assistant_utils.delete_assistant(assistant)
         except Exception as e:
             logger.error(f"Failed to delete assistant '{name}': {e}")
+
+
+@pytest.fixture(scope="session")
+def prebuilt_assistant_names(client):
+    """Sidebar names of the prebuilt assistants whose icon the app bundles, by slug.
+
+    The navigation builds its AI/Run FAQ and Chatbot entries from the same slug-filtered
+    listing (assistantsStore.getHelpAssistants). A slug the stand does not list, or lists
+    with another icon than the AI/Run GitHub Pages one, is left out.
+    """
+    icon_urls = {
+        CHATBOT_ASSISTANT_SLUG: AI_RUN_ICONS_URL + CHATBOT_ICON_FILE,
+        FAQ_ASSISTANT_SLUG: AI_RUN_ICONS_URL + FAQ_ICON_FILE,
+    }
+    # The SDK declares two scopes; together they cover what the app's own "all" scope returns
+    # (global assistants and the ones visible to the user). The minimal response drops the
+    # slug, so ask for the full one.
+    listed = [
+        item
+        for scope in ("marketplace", "visible_to_user")
+        for item in client.assistants.list(
+            minimal_response=False,
+            scope=scope,
+            per_page=len(icon_urls),
+            filters={"slug": list(icon_urls)},
+        )
+    ]
+    return {
+        item.slug: sidebar_assistant_name(item.name)
+        for item in listed
+        if icon_urls.get(item.slug) == item.icon_url
+    }
