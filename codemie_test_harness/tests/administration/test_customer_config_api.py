@@ -19,6 +19,7 @@ Covers:
   SC-02 — Declarations endpoint structure and namespace (AC-4, 9, 12)
   SC-03 — Activity log records config change (AC-22)
   SC-06 — Non-admin write rejected with 403 (AC-21)
+  User management is always reported as enabled
 
 Tests that mutate shared deployment state (customer config overrides) are
 marked ``not_for_parallel_run``, except ``test_activity_log_records_
@@ -65,6 +66,7 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _COMPONENT_ID = "chatDisclaimer"
+_USER_MANAGEMENT_COMPONENT_ID = "features:userManagement"
 _ACTIVITY_DOMAIN = "customer_config"
 _ACTIVITY_ENTITY_TYPE = "customer_config_setting"
 _ACTIVITY_EVENT_UPDATED = "customer_config.setting.updated"
@@ -547,4 +549,31 @@ def test_non_admin_write_rejected_with_403(
         chat_decl_after["overridden"],
         equal_to(overridden_before),
         "config override state must be unchanged after rejected write (AC-21)",
+    )
+
+
+# ── User management is always on ──────────────────────────────────────────────
+
+
+# @case remove-enable-user-management-switch_TC_003
+@pytest.mark.customer_configuration
+@pytest.mark.api
+def test_config_reports_user_management_enabled(customer_config_utils):
+    """GET /v1/config always carries features:userManagement with enabled=true:
+    user management can no longer be switched off, and the UI reads this flag.
+    """
+    # Grounding: customer_config.py:199 emits the component with a constant enabled=True.
+    component = customer_config_utils.get_config_component(
+        _USER_MANAGEMENT_COMPONENT_ID
+    )
+
+    assert_that(
+        component,
+        is_not(none()),
+        f"GET /v1/config must list the {_USER_MANAGEMENT_COMPONENT_ID} component",
+    )
+    assert_that(
+        component["settings"]["enabled"],
+        equal_to(True),
+        f"{_USER_MANAGEMENT_COMPONENT_ID} must report settings.enabled=true",
     )

@@ -55,7 +55,12 @@ LEDGER_CHARGE_TIMEOUT = 300
 
 @pytest.fixture(scope="function")
 def user_with_own_username(keycloak_utils, lite_llm_budget_utils):
-    """Platform admin whose username differs from the e-mail, logged in by the username."""
+    """Platform admin whose username differs from the e-mail, logged in by the username.
+
+    The platform stores the admin flag and the e-mail project membership once, on the first
+    login, from the auth server's admin role and ``applications`` attribute; later logins do
+    not re-read them, so the account is created with both before it ever signs in.
+    """
     email = user_email("budget")
     username = f"autotest_budget_{secrets.token_hex(4)}"
     password = keycloak_utils.create_test_user(

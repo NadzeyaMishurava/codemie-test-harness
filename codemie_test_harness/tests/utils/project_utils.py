@@ -415,6 +415,10 @@ class ProjectUtils(BaseUtils):
             project_name, allowed_models=allowed_models, default_model=default_model
         )
 
+    def save_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
+        """Save the model settings with no field, which keeps the stored ones."""
+        return self.client.projects.update_allowed_models(project_name)
+
     def reset_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
         """Remove the project's model restriction and default model."""
         return self.client.projects.reset_allowed_models(project_name)

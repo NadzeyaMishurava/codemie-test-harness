@@ -15,8 +15,8 @@
 """API tests for the cost center budget rollup.
 
 GET /v1/admin/cost-centers/{costCenterId}/budget-rollup sums the budgets of every project
-linked to a cost center, per category and overall. It needs ENABLE_USER_MANAGEMENT on the
-target environment and a build that includes the rollup endpoint.
+linked to a cost center, per category and overall. It needs a build of the target environment
+that includes the rollup endpoint.
 
 Covered cases:
     TC-001  Per-category and overall sums across linked projects (AC-1, AC-2, AC-5)

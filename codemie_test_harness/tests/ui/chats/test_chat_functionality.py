@@ -38,10 +38,19 @@ Architecture:
 """
 
 import pytest
-from hamcrest import equal_to, assert_that
+from hamcrest import equal_to, assert_that, has_key
 
 from codemie_test_harness.tests.ui.pageobject.chats.chats_sidebar import ChatsSidebar
+from codemie_test_harness.tests.ui.pageobject.components.external_host_traffic import (
+    ExternalHostTraffic,
+)
 from codemie_test_harness.tests.ui.test_data.chat_test_data import (
+    BUNDLED_AI_RUN_ICON_FILES,
+    CHATBOT_ASSISTANT_SLUG,
+    CHATBOT_ICON_FILE,
+    FAQ_ASSISTANT_SLUG,
+    FAQ_ICON_FILE,
+    bundled_icon_stem,
     get_simple_test_message,
     get_coding_question_message,
     get_coding_help_message,
@@ -584,3 +593,61 @@ def test_chat_displays_assistant_description(page, chat_with_described_assistant
     chat_page.should_have_chat_input_visible()
     chat_page.should_show_chat_description(description_text)
     chat_page.should_not_show_empty_description_placeholder()
+
+
+# @case faq-chatbot-icons-not-displayed_TC_001
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "github_pages_blocked",
+    [False, True],
+    ids=["github_io_reachable", "github_io_blocked"],
+)
+@pytest.mark.parametrize(
+    "assistant_slug, icon_file",
+    [
+        (CHATBOT_ASSISTANT_SLUG, CHATBOT_ICON_FILE),
+        (FAQ_ASSISTANT_SLUG, FAQ_ICON_FILE),
+    ],
+    ids=["chatbot", "faq"],
+)
+def test_prebuilt_assistant_icons_come_from_the_app_bundle(
+    page, prebuilt_assistant_names, assistant_slug, icon_file, github_pages_blocked
+):
+    """The AI/Run Chatbot and FAQ icons never depend on github.io.
+
+    The stand's prebuilt assistant stores the github.io icon URL. The app must show its own
+    bundled copy whether or not github.io is reachable, and an icon that fails to load must
+    be replaced by a fallback, never left as a broken image. Blocking github.io in the
+    browser approximates a client network that cannot reach it. The FAQ assistant is
+    optional on a stand: the case is skipped, visibly, when the stand does not list it.
+    """
+    if (
+        assistant_slug == FAQ_ASSISTANT_SLUG
+        and assistant_slug not in prebuilt_assistant_names
+    ):
+        pytest.skip(
+            f"The stand does not list the assistant with the '{assistant_slug}' slug "
+            "using the AI/Run GitHub Pages icon."
+        )
+    assert_that(
+        prebuilt_assistant_names,
+        has_key(assistant_slug),
+        f"The stand must list the assistant with the '{assistant_slug}' slug, "
+        f"with the AI/Run GitHub Pages {icon_file} as its icon.",
+    )
+
+    traffic = ExternalHostTraffic(page).start_watching(block=github_pages_blocked)
+    chats_sidebar = ChatsSidebar(page)
+    chats_sidebar.go_to_chats_page()
+    # The login happened before the block was installed: reload so the navigation asks for
+    # its icons again under the block.
+    chats_sidebar.refresh_page()
+    chats_sidebar.should_have_sidebar_visible()
+
+    chats_sidebar.menu.should_show_bundled_assistant_icon(
+        prebuilt_assistant_names[assistant_slug],
+        bundled_icon_stem(icon_file),
+    )
+    chats_sidebar.menu.should_have_no_broken_assistant_icons()
+    traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
