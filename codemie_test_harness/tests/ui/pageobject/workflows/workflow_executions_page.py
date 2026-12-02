@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from typing import List, Optional
 
 from playwright.sync_api import Locator, expect
@@ -27,6 +28,15 @@ from codemie_test_harness.tests.ui.pageobject.components.expanded_yaml_dialog im
 from codemie_test_harness.tests.ui.pageobject.components.workflow_execution_history_item import (
     WorkflowExecutionHistoryItem,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.execution_findings_section import (
+    ExecutionFindingsSection,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    workflow_canvas,
+)
+
+# Route the New Workflow Execution dialog opens after "Create" (WorkflowStartExecutionPopup.tsx).
+EXECUTION_URL_PATTERN = re.compile(r"/workflow-executions/([0-9a-f-]{36})")
 
 
 class WorkflowExecutionsPage(BasePage):
@@ -35,6 +45,7 @@ class WorkflowExecutionsPage(BasePage):
     def __init__(self, page):
         super().__init__(page)
         self.page = page
+        self.findings = ExecutionFindingsSection(page)
 
     # ==================== HEADER ELEMENTS ====================
 
@@ -119,12 +130,17 @@ class WorkflowExecutionsPage(BasePage):
         """Run workflow button."""
         return self.page.get_by_role("button", name="Run workflow")
 
+    @property
+    def new_execution_dialog(self) -> Locator:
+        """'New Workflow Execution' dialog opened by Run workflow."""
+        return self.page.get_by_role("dialog", name="New Workflow Execution")
+
     # ==================== WORKFLOW GRAPH ====================
 
     @property
     def workflow_graph(self) -> Locator:
         """React Flow workflow graph visualization."""
-        return self.page.get_by_role("application")
+        return workflow_canvas(self.page)
 
     @property
     def control_panel(self) -> Locator:
@@ -480,6 +496,22 @@ class WorkflowExecutionsPage(BasePage):
         """Click the Run workflow button."""
         self.rerun_workflow_button.click()
 
+    @step
+    def start_run_from_ui(self, workflow_id: str) -> str:
+        """Start a run from the executions page and return its execution id.
+
+        Opens the bare executions route, clicks Run workflow and Create in the New Workflow
+        Execution dialog, and waits for the route of the new execution.
+        """
+        self.navigate_to_executions_list(workflow_id)
+        self.rerun_workflow_button.first.click()
+        expect(self.new_execution_dialog).to_be_visible()
+        self.new_execution_dialog.get_by_role(
+            "button", name="Create", exact=True
+        ).click()
+        self.page.wait_for_url(EXECUTION_URL_PATTERN)
+        return EXECUTION_URL_PATTERN.search(self.page.url).group(1)
+
     # ==================== EXECUTION HISTORY METHODS ====================
 
     @step
@@ -673,6 +705,11 @@ class WorkflowExecutionsPage(BasePage):
         expect(self.execution_steps.first).to_be_visible()
         if expected_count:
             expect(self.execution_steps).to_have_count(expected_count)
+
+    @step
+    def should_have_step_result_containing(self, text: str):
+        """The Result code block of the selected step contains ``text``."""
+        expect(self.step_result_code).to_contain_text(text)
 
     @step
     def should_have_step_result_visible(self):

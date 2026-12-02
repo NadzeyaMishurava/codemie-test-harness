@@ -24,6 +24,9 @@ from codemie_test_harness.tests.ui.pageobject.components.uploaded_icon import (
 from codemie_test_harness.tests.ui.pageobject.workflows.assistant_node_panel_page import (
     AssistantNodePanelPage,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
+)
 
 
 class WorkflowDetailsPage(BasePage):
@@ -154,6 +157,19 @@ class WorkflowDetailsPage(BasePage):
         self.workflow_id_copy_button.click()
 
     # ==================== VERIFICATION METHODS ====================
+
+    @property
+    def canvas_nodes(self) -> Locator:
+        """Nodes of the read-only workflow graph (React Flow)."""
+        return self.page.locator(".react-flow__node")
+
+    @step
+    def should_have_no_node_findings_badge(self, node_count: int):
+        """The read-only graph renders ``node_count`` nodes (Start and End included)
+        without a runtime findings badge or summary."""
+        expect(self.canvas_nodes).to_have_count(node_count)
+        expect_no_findings_badge(self.page)
+        return self
 
     @step
     def should_be_on_workflow_details_page(self):

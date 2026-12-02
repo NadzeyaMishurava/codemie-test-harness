@@ -16,9 +16,11 @@
 
 Covers:
     TC_006 — Version History button accessible from the visual editor YAML panel.
+    A node's runtime_validation change counts as a change in the graph comparison.
 """
 
 import pytest
+from hamcrest import assert_that, equal_to
 from playwright.sync_api import expect
 
 from codemie_test_harness.tests.ui.pageobject.workflows.edit_workflow_page import (
@@ -26,6 +28,14 @@ from codemie_test_harness.tests.ui.pageobject.workflows.edit_workflow_page impor
 )
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
     WorkflowVersionHistoryPopup,
+)
+from codemie_test_harness.tests.ui.test_data.workflow_execution_findings_test_data import (
+    MODIFIED_DIFF_TAG,
+    RUNTIME_CHECKS_COMPONENT_ID,
+    RUNTIME_MODE_STATE_ID,
+    STRICT_MODE,
+    build_runtime_mode_yaml,
+    stored_runtime_validation,
 )
 
 
@@ -69,3 +79,36 @@ def test_version_history_button_accessible_from_visual_editor(page, test_workflo
 
     popup = WorkflowVersionHistoryPopup(page)
     popup.should_be_visible()
+
+
+@pytest.mark.requires_capability(RUNTIME_CHECKS_COMPONENT_ID)
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_runtime_validation_change_shows_as_modified_node_in_version_comparison(
+    page, workflow_factory, workflow_utils
+):
+    # @case runtime-contract-findings-execution-view_TC_014
+    """Changing only a node's runtime_validation (warn to strict) in the editor and saving
+    makes that node, and only that node, MODIFIED in the version comparison
+    (runtime_validation is a semantic state field, diffWorkflowGraphSnapshot.ts)."""
+    workflow = workflow_factory(build_runtime_mode_yaml())
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    panel = edit_page.open_node_config_panel(RUNTIME_MODE_STATE_ID)
+    panel.select_runtime_validation(STRICT_MODE)
+    panel.click_save()
+    edit_page.save_workflow()
+
+    assert_that(
+        stored_runtime_validation(
+            workflow_utils.get_workflow(workflow.id).yaml_config, RUNTIME_MODE_STATE_ID
+        ),
+        equal_to(STRICT_MODE),
+        f"the UI save must store runtime_validation '{STRICT_MODE}' "
+        f"on '{RUNTIME_MODE_STATE_ID}'",
+    )
+
+    edit_page.navigate_to(workflow.id)
+    popup = edit_page.open_visual_version_history()
+    popup.should_show_node_diff_tag(RUNTIME_MODE_STATE_ID, MODIFIED_DIFF_TAG)

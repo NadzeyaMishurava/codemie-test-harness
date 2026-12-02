@@ -71,12 +71,18 @@ def open_execution(page, executions):
 @pytest.mark.ui
 @pytest.mark.prod_regression
 def test_workflow_executions_page_structure(open_execution, test_workflow):
-    """Test that all main page elements are visible and properly structured."""
+    # @case runtime-contract-findings-execution-view_TC_011
+    """Test that all main page elements are visible and properly structured.
+
+    The workflow has no contracts, so its run renders as before runtime findings: no
+    findings summary, no row chip and no canvas badge.
+    """
     executions_page, _ = open_execution()
 
     executions_page.should_be_on_workflow_executions_page()
     executions_page.should_have_all_main_sections_visible()
     executions_page.should_have_workflow_title(test_workflow.name)
+    executions_page.findings.should_have_no_findings()
 
 
 @pytest.mark.workflow

@@ -23,6 +23,11 @@ Contracts evidence (frontend): ContractFields.tsx (labels, placeholders, select 
 ``node_validation_mode_select``), CommonStateFields.tsx (the "Contracts" accordion,
 expanded by default), Textarea.tsx / FieldAnnouncer.tsx (amber warning and red error
 styling of a field).
+
+Runtime validation (frontend): ContractFields.tsx select id
+``node_runtime_validation_select``, shown only while runtime contract checks are on and a
+check runs on the node (CommonStateFields.tsx); its help is the "More information" button
+next to the label (Select.tsx, TooltipButton.tsx ``data-tooltip-content``).
 """
 
 import re
@@ -32,10 +37,14 @@ from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_runtime_validation_hint,
+)
 
 CUSTOM_NODE_TYPE_PLACEHOLDER = "Select a custom node type"
 REQUIRED_FIELD_ERROR = "Field is required"
 NODE_SAVE_VALIDATION_SELECT_ID = "node_validation_mode_select"
+NODE_RUNTIME_VALIDATION_SELECT_ID = "node_runtime_validation_select"
 FIELD_WARNING_BORDER_CLASS = "border-aborted-secondary"
 FIELD_ERROR_BORDER_CLASS = "border-border-error"
 FIELD_WARNING_TEXT_CLASS = "text-aborted-primary"
@@ -88,6 +97,11 @@ class NodeStateSettingsPanel(BasePage):
     def save_validation_select(self) -> Locator:
         """Node-level 'Save validation' select of the Contracts block."""
         return self.config_panel.locator(f"#{NODE_SAVE_VALIDATION_SELECT_ID}")
+
+    @property
+    def runtime_validation_select(self) -> Locator:
+        """Node-level 'Runtime validation' select of the Contracts block."""
+        return self.config_panel.locator(f"#{NODE_RUNTIME_VALIDATION_SELECT_ID}")
 
     @property
     def contracts_heading(self) -> Locator:
@@ -150,6 +164,14 @@ class NodeStateSettingsPanel(BasePage):
     # ==============================================
     # METHODS - ACTIONS
     # ==============================================
+
+    @step
+    def select_runtime_validation(self, mode: str):
+        """Choose a 'Runtime validation' option ('warn' or 'strict') without saving."""
+        self.runtime_validation_select.click()
+        self.page.get_by_role("option", name=mode, exact=True).click()
+        expect(self.runtime_validation_select).to_contain_text(mode)
+        return self
 
     @step
     def select_custom_node_type(self, label: str):
@@ -248,12 +270,21 @@ class NodeStateSettingsPanel(BasePage):
 
     @step
     def should_have_no_contract_controls(self):
-        """Verify the panel has no Contracts accordion, Input contract, Output contract or
-        Save validation."""
+        """Verify the panel has no Contracts accordion, Input contract, Output contract,
+        Save validation or Runtime validation."""
         expect(self.contracts_heading).to_have_count(0)
         expect(self.input_contract_textarea).to_have_count(0)
         expect(self.output_schema_textarea).to_have_count(0)
         expect(self.save_validation_select).to_have_count(0)
+        expect(self.runtime_validation_select).to_have_count(0)
+        return self
+
+    @step
+    def should_have_runtime_validation_hint(self, hint: str):
+        """The 'Runtime validation' select is shown and its help reads exactly ``hint``."""
+        expect_runtime_validation_hint(
+            self.config_panel, NODE_RUNTIME_VALIDATION_SELECT_ID, hint
+        )
         return self
 
     @step

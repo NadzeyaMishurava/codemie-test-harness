@@ -60,6 +60,18 @@ class EditWorkflowPage(BaseWorkflowFormPage):
         self.toast.should_show("Workflow has been updated successfully!", ("info",))
         return self
 
+    @step
+    def save_workflow_with_warnings(self, count: int):
+        """Save the workflow from the header when the save reports ``count`` contract warnings.
+
+        Such a save succeeds, but the info toast reads 'Workflow saved with <n> warning(s)'
+        instead of the update confirmation (EditWorkflowPage.tsx warningsToast).
+        """
+        self.click_save()
+        noun = "warning" if count == 1 else "warnings"
+        self.toast.should_show(f"Workflow saved with {count} {noun}", ("info",))
+        return self
+
     # ====================
     # VERIFICATION METHODS
     # ====================
