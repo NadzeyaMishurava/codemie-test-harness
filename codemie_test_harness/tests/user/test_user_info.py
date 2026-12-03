@@ -28,6 +28,7 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 
 
 @pytest.mark.user
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.sanity
@@ -57,6 +58,7 @@ def test_about_me(user_utils):
 
 
 @pytest.mark.user
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.sanity

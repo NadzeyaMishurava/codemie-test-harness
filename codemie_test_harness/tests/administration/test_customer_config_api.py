@@ -248,6 +248,7 @@ def test_customer_config_crud_lifecycle(customer_config_utils, ensure_disclaimer
 
 
 @pytest.mark.customer_configuration
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_declarations_endpoint_structure_and_namespace(customer_config_utils):
     """SC-02: GET /v1/config/declarations returns well-structured entries with

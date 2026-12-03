@@ -292,6 +292,7 @@ def test_patch_scheduler_with_integration_id_is_not_found(
 
 
 @pytest.mark.scheduler
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.skipif(
     EnvironmentResolver.is_sandbox(),
@@ -392,6 +393,7 @@ def test_patch_project_scheduler_as_other_project_admin_is_forbidden(
 
 
 @pytest.mark.scheduler
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.skipif(
     EnvironmentResolver.is_sandbox(),

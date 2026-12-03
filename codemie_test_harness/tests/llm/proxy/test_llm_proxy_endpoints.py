@@ -45,6 +45,7 @@ pytestmark = [
 # /v1/messages endpoint tests
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -113,6 +114,7 @@ def test_messages_endpoint_without_authentication(proxy_utils, default_llm):
     assert_that(response.status_code, equal_to(302))
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -192,6 +194,7 @@ def test_messages_endpoint_rejects_integration_not_owned_by_caller(
     assert_that(response.json()["error"]["message"], equal_to(row.expected_message))
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy

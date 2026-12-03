@@ -178,6 +178,7 @@ def test_list_revisions_rejects_invalid_paging(
 
 
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_rollback_to_valid_revision_restores_active_config_immediately(
     workflow_with_revisions, revision_utils
@@ -209,6 +210,7 @@ def test_rollback_to_valid_revision_restores_active_config_immediately(
 
 @pytest.mark.parametrize("saves, expected_message", OUT_OF_RANGE_ROLLBACK_CASES)
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_rollback_out_of_range_revision_is_rejected_and_workflow_unchanged(
     workflow_with_revisions, revision_utils, saves, expected_message

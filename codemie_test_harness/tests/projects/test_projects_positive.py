@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 
 @pytest.mark.project
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.oss_standalone
@@ -217,6 +218,7 @@ def test_update_project_with_whitespace_only_description_normalizes_to_none(
 
 
 @pytest.mark.project
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.sanity
@@ -305,6 +307,7 @@ def test_list_projects_with_search_finds_project_by_name_when_display_name_set(
 
 
 @pytest.mark.project
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.oss_standalone
@@ -339,6 +342,7 @@ def test_get_project_detail_members_list(project_utils, project):
 
 
 @pytest.mark.project
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 @pytest.mark.oss_standalone

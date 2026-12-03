@@ -59,6 +59,7 @@ from codemie_test_harness.tests.test_data.webhook_secret_test_data import (
 class TestWebhookBasicOperations:
     """Basic webhook operations tests - verify webhook creation and triggering for different resource types."""
 
+    @pytest.mark.prod_regression
     def test_webhook_with_assistant(
         self, assistant, webhook_integration, webhook_utils, conversation_utils
     ):
@@ -227,6 +228,7 @@ class TestWebhookBasicOperations:
 class TestWebhookErrorHandling:
     """Tests for webhook error handling - invalid IDs and disabled webhooks."""
 
+    @pytest.mark.prod_regression
     def test_webhook_trigger_with_invalid_id(self, webhook_utils):
         """Test that triggering webhook with invalid ID returns error."""
         invalid_webhook_id = "non_existent_webhook_" + get_random_name()
@@ -245,6 +247,7 @@ class TestWebhookErrorHandling:
             ),
         )
 
+    @pytest.mark.prod_regression
     def test_webhook_trigger_with_disabled_webhook(
         self, assistant, webhook_integration, webhook_utils, conversation_utils
     ):
@@ -272,6 +275,7 @@ class TestWebhookErrorHandling:
         )
         assert_that(len(conversations), equal_to(0))
 
+    @pytest.mark.prod_regression
     @pytest.mark.parametrize(
         "resource_type, error",
         [

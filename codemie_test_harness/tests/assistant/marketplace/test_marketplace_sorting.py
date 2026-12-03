@@ -124,6 +124,7 @@ def test_marketplace_assistants_sorted_by_name_correctly(
 
 @pytest.mark.marketplace
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_marketplace_sort_invalid_sort_by_returns_422(assistant_utils):
     """TC-05(a): Passing sort_by='invalid_field' to GET /v1/assistants must return HTTP 422."""
@@ -139,6 +140,7 @@ def test_marketplace_sort_invalid_sort_by_returns_422(assistant_utils):
 
 @pytest.mark.marketplace
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_marketplace_no_sort_by_returns_200(assistant_utils):
     """TC-05(b): Calling GET /v1/assistants with no sort_by must return HTTP 200 with a non-empty list."""

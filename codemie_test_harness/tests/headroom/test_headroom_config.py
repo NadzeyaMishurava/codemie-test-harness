@@ -44,6 +44,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 # @case headroom-per-assistant-workflow-configuration_TC_002
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_assistant_headroom_config_is_saved_on_that_assistant_only(
     assistant_factory, assistant_utils
@@ -83,6 +84,7 @@ def test_assistant_headroom_config_is_saved_on_that_assistant_only(
 
 # @case headroom-per-assistant-workflow-configuration_TC_003
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_workflow_headroom_block_is_saved_on_that_workflow_only(
     client, workflow_with_virtual_assistant, workflow_utils
@@ -121,6 +123,7 @@ def test_workflow_headroom_block_is_saved_on_that_workflow_only(
 
 # @case headroom-per-assistant-workflow-configuration_TC_004
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_assistant_with_unknown_headroom_strategy_is_rejected(assistant_utils):
     with pytest.raises(HTTPError) as error:

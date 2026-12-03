@@ -38,6 +38,7 @@ from codemie_sdk.models.user import (
 
 
 @pytest.mark.user
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_list_admin_users_returns_paginated_response(user_utils):
@@ -213,6 +214,7 @@ def test_assign_and_remove_user_from_project(user_utils, temp_project):
 
 
 @pytest.mark.user
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_get_admin_user_with_nonexistent_id_returns_404(user_utils):
@@ -222,6 +224,7 @@ def test_get_admin_user_with_nonexistent_id_returns_404(user_utils):
 
 
 @pytest.mark.user
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_list_admin_users_with_invalid_filters_returns_400(user_utils):

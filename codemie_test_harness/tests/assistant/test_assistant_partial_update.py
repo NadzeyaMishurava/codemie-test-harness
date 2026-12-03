@@ -25,6 +25,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 @pytest.mark.sanity
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_partial_update_preserves_omitted_optional_fields(
     assistant_factory, assistant_utils, default_llm

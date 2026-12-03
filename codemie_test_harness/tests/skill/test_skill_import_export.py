@@ -93,6 +93,7 @@ def test_import_skill_preserves_formatting(skill_utils, created_skill_ids):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.skill
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_export_skill(skill, skill_utils):
     """Test exporting a skill."""

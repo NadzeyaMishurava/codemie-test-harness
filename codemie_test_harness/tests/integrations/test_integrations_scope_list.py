@@ -406,6 +406,7 @@ def test_project_admin_scope_all_omits_project_budget_litellm_integrations(
 
 # @case unified-integrations-list_TC_006
 @pytest.mark.integration
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_unknown_scope_is_rejected_with_the_allowed_values(integration_utils):
@@ -431,6 +432,7 @@ def test_unknown_scope_is_rejected_with_the_allowed_values(integration_utils):
     "per_page", list(OUT_OF_RANGE_PER_PAGE.values()), ids=list(OUT_OF_RANGE_PER_PAGE)
 )
 @pytest.mark.integration
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_out_of_range_per_page_is_rejected(per_page, integration_utils):
@@ -445,6 +447,7 @@ def test_out_of_range_per_page_is_rejected(per_page, integration_utils):
     "filters", list(MALFORMED_FILTERS.values()), ids=list(MALFORMED_FILTERS)
 )
 @pytest.mark.integration
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_malformed_filters_are_rejected_with_a_help_message(filters, integration_utils):

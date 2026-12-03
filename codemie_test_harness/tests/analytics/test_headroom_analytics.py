@@ -115,6 +115,7 @@ def test_headroom_summary_reports_savings_and_mode_after_a_compressed_chat(
     ids=["by_strategy", "timeseries"],
 )
 @pytest.mark.analytics
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_headroom_tabular_endpoints_return_their_columns(
     analytics_utils, endpoint_method, column_ids

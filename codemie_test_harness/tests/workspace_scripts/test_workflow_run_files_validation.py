@@ -94,6 +94,7 @@ def test_run_with_unsafe_file_reference_is_rejected(
 
 @pytest.mark.workflow
 @pytest.mark.workspace
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_run_with_malformed_file_reference_is_rejected(workflow_utils, idle_workflow):
     """A token that is not a file reference at all is refused with 400."""

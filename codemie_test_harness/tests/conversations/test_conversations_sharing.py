@@ -39,6 +39,7 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_share_conversation_basic(assistant, assistant_utils, conversation_utils):
     """Test basic conversation sharing - create share link for a conversation."""
@@ -352,6 +353,7 @@ def test_share_workflow_conversation(
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_share_nonexistent_conversation(conversation_utils):
     """Test sharing a conversation that doesn't exist returns appropriate error."""
