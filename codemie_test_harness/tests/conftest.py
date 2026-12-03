@@ -99,6 +99,7 @@ from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
 from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    CATALOG_TEST_SERVER_URL,
     catalog_entry_create_request,
 )
 from codemie_test_harness.tests.utils.gitlab_seed import (
@@ -683,9 +684,9 @@ def catalog_mcp_config(client):
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True):
+    def _create(name=None, is_public=True, is_active=True, url=CATALOG_TEST_SERVER_URL):
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public)
+            catalog_entry_create_request(name=name, is_public=is_public, url=url)
         )
         created.append(config)
         # Create stores is_public=True whatever the request says; update applies it.

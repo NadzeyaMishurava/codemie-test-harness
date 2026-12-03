@@ -56,6 +56,12 @@ UNAVAILABLE_WORKFLOW_MCP_TEMPLATE = (
     "Remove it, choose another server, or set `enabled: false`."
 )
 
+# A tool-node server the catalogue accepts but that did not answer the tool probe:
+# transient, so the issue never advises removing it.
+UNREACHABLE_WORKFLOW_MCP_TEMPLATE = (
+    "MCP server '{name}' could not be reached. Try again or check its address."
+)
+
 # Rollback responses list the links they disabled after the base message.
 DISABLED_ON_RESTORE_SUFFIX = " Disabled MCP servers that are unavailable: {labels}."
 
@@ -85,6 +91,10 @@ NULL_COUNTS = dict.fromkeys(LINKED_COUNT_FIELDS)
 
 def unavailable_workflow_mcp_message(name: str) -> str:
     return UNAVAILABLE_WORKFLOW_MCP_TEMPLATE.format(name=name)
+
+
+def unreachable_workflow_mcp_message(name: str) -> str:
+    return UNREACHABLE_WORKFLOW_MCP_TEMPLATE.format(name=name)
 
 
 def assistant_rollback_message(target: int, created: int, labels: str = "") -> str:

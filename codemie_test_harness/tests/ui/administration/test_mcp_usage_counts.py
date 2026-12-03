@@ -134,22 +134,7 @@ def test_count_badge_opens_list_filtered_by_the_mcp_server(
     filtered_list.should_not_show_assets([link_asset.name, custom_copy_asset.name])
 
 
-@pytest.mark.parametrize(
-    "asset_type",
-    [
-        # Strict xfail on the known defect, scoped to this test only: XPASS fails the run
-        # once the product is fixed.
-        pytest.param(
-            "assistant",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Clear all puts the mcp_config_ids filter back in the URL; known product defect",
-            ),
-        ),
-        "skill",
-        "workflow",
-    ],
-)
+@pytest.mark.parametrize("asset_type", ["assistant", "skill", "workflow"])
 @pytest.mark.mcp
 @pytest.mark.ui
 def test_clear_all_drops_the_mcp_filter_from_url_and_saved_filter(

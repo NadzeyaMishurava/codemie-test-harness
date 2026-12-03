@@ -25,13 +25,14 @@ With ``error_format=json`` every unavailable link is reported as its own
 
 import yaml
 import pytest
-from hamcrest import assert_that, contains_inanyorder, equal_to
+from hamcrest import assert_that, contains_inanyorder, equal_to, instance_of
 from requests import HTTPError
 
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     DUPLICATE_CATALOG_MESSAGE,
+    UNREACHABLE_SERVER_URL,
     link_server,
 )
 from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
@@ -39,6 +40,7 @@ from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
     line_of,
     unavailable_mcp_validation_yaml,
     unavailable_workflow_mcp_message,
+    unreachable_workflow_mcp_message,
 )
 from codemie_test_harness.tests.test_data.workflow_validation_messages import (
     ERR_MSG_RESOURCE_NOT_FOUND,
@@ -47,6 +49,8 @@ from codemie_test_harness.tests.test_data.workflow_validation_messages import (
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.mcp_linked_assets_utils import (
+    mcp_workflow_yaml,
+    tool_mcp_server,
     unavailable_catalog_config,
 )
 from codemie_test_harness.tests.utils.yaml_utils import (
@@ -356,4 +360,56 @@ def test_text_errors_keep_catalogue_refusal_for_unavailable_mcp_links(
                 [names["link_one"], names["link_two"], names["tool_link"]]
             )
         ),
+    )
+
+
+@pytest.mark.parametrize("endpoint", ["save", "validate"])
+@pytest.mark.workflow
+@pytest.mark.mcp
+@pytest.mark.api
+def test_json_errors_report_unreachable_tool_node_server_as_resource_issue(
+    client, catalog_mcp_config, default_llm, endpoint
+):
+    """An active, public catalogue server that does not answer the tool probe of a tool
+    node is reported as a located ``resource_validation`` issue, not as a plain string."""
+    config = catalog_mcp_config(url=UNREACHABLE_SERVER_URL)
+    entry = link_server(name=get_random_name(), mcp_config_id=config.id)
+    yaml_config = mcp_workflow_yaml(
+        default_llm.base_name,
+        tool_servers=[tool_mcp_server(entry, skip_tool_probe=False)],
+    )
+
+    with pytest.raises(HTTPError) as exc_info:
+        _send_json(client, endpoint, yaml_config)
+
+    response = exc_info.value.response
+    assert_that(response.status_code, equal_to(400), response.text)
+    details = response.json()["error"]["details"]
+    assert_that(
+        details, instance_of(dict), "structured details, not the probe's error text"
+    )
+    assert_that(details["error_type"], equal_to(ERROR_TYPE_RESOURCE_VALIDATION))
+    assert_that(
+        [
+            (
+                issue["message"],
+                issue.get("state_id"),
+                issue.get("config_line"),
+                issue.get("path"),
+                issue["meta"]["mcp_name"],
+            )
+            for issue in details["errors"]
+        ],
+        equal_to(
+            [
+                (
+                    unreachable_workflow_mcp_message(config.name),
+                    "mcp_tool_0",
+                    line_of(yaml_config, f"name: {entry.name}"),
+                    "mcp_server.name",
+                    config.name,
+                )
+            ]
+        ),
+        "one issue at the tool node's server, named after its catalogue entry",
     )
