@@ -89,6 +89,8 @@ class StateModel(BaseModel):
     # Runtime contract keys: the input contract as JSON-schema text and the check mode ("strict" or "warn").
     input_schema: Optional[str] = None
     runtime_validation: Optional[str] = None
+    # Save-time contract check mode of this state ("strict" or "warn"); unset inherits the workflow's.
+    save_validation: Optional[str] = None
     interrupt_before: Optional[bool] = None
 
 
@@ -96,6 +98,10 @@ class WorkflowYamlModel(BaseModel):
     max_concurrency: Optional[int] = None
     # Workflow-level runtime contract check mode ("strict" or "warn").
     runtime_validation: Optional[str] = None
+    # Workflow-level save-time contract check mode ("strict" or "warn").
+    save_validation: Optional[str] = None
+    # When true, a save is rejected for every reachable state with no input contract.
+    require_input_contracts: Optional[bool] = None
     enable_summarization_node: Optional[bool] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)

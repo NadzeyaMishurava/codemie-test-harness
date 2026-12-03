@@ -31,7 +31,11 @@ from codemie_sdk.models.workflow import (
     WorkflowMode,
     WorkflowExecution,
 )
-from codemie_sdk.models.workflow_validation import WorkflowFinding
+from codemie_sdk.models.workflow_validation import (
+    WorkflowDryRunResult,
+    WorkflowFinding,
+    WorkflowSaveResult,
+)
 from codemie_sdk.models.workflow_state import (
     WorkflowExecutionState,
     WorkflowExecutionStatusEnum,
@@ -576,6 +580,74 @@ class WorkflowUtils(BaseUtils):
 
     def get_prebuilt_workflows(self):
         return self.client.workflows.get_prebuilt()
+
+    def dry_run_workflow(
+        self, yaml_config: str, mode: Optional[WorkflowMode] = None
+    ) -> WorkflowDryRunResult:
+        """Pre-save dry-run (``POST /v1/workflows/validate``) in the test project; nothing is saved.
+
+        Raises ``ContractValidationError`` on a contract rejection, ``requests.HTTPError`` on any other.
+        """
+        return self.client.workflows.dry_run_workflow(
+            yaml_config=yaml_config, project=PROJECT, mode=mode
+        )
+
+    def _update_request(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowUpdateRequest:
+        stored = self.get_workflow(workflow_id)
+        return WorkflowUpdateRequest(
+            name=stored.name,
+            project=stored.project,
+            description=stored.description or "Test Workflow",
+            yaml_config=yaml_config,
+            mode=stored.mode,
+        )
+
+    def dry_run_saved_workflow(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowDryRunResult:
+        """Dry-run of an update of a saved workflow (``POST /v1/workflows/{id}/validate``); nothing is saved."""
+        return self.client.workflows.dry_run_saved_workflow(
+            workflow_id, self._update_request(workflow_id, yaml_config)
+        )
+
+    def create_workflow_with_report(
+        self, yaml_config: str, workflow_name: Optional[str] = None
+    ) -> WorkflowSaveResult:
+        """Create a workflow in the test project and return the whole save response.
+
+        The result is the saved workflow (``result["id"]``) with ``warnings``, ``coverage`` and
+        ``warnings_truncated``. A contract rejection raises ``ContractValidationError``.
+        """
+        request = WorkflowCreateRequest(
+            name=workflow_name or get_random_name(),
+            description="Test Workflow",
+            project=PROJECT,
+            yaml_config=yaml_config,
+        )
+        return self.client.workflows.create_workflow(request, typed_errors=True)
+
+    def update_workflow_with_report(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowSaveResult:
+        """Update the YAML of a saved workflow and return the whole save response (see ``create_workflow_with_report``)."""
+        return self.client.workflows.update(
+            workflow_id,
+            self._update_request(workflow_id, yaml_config),
+            typed_errors=True,
+        )
+
+    def find_prebuilt_workflow(self, name: str):
+        """The built-in template named ``name``; ``None`` when the stand has none."""
+        return next(
+            (
+                template
+                for template in self.get_prebuilt_workflows()
+                if template.name == name
+            ),
+            None,
+        )
 
     def publish_workflow_to_marketplace(
         self, workflow_id: str, categories: List[str]

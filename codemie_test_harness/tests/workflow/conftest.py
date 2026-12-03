@@ -15,10 +15,12 @@
 """Pytest fixtures shared by the workflow API tests."""
 
 import logging
+from types import SimpleNamespace
 
 import pytest
-from codemie_sdk.models.workflow import WorkflowMode
+from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode
 
+from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
@@ -53,3 +55,59 @@ def yaml_workflow(workflow_utils):
             workflow_utils.delete_workflow(workflow)
         except Exception as e:
             logger.warning(f"Failed to delete workflow {workflow.id}: {e}")
+
+
+def _delete_workflow_ids(workflow_utils, workflow_ids):
+    """Delete each workflow, newest first, with its conversations, as ``yaml_workflow`` does."""
+    for workflow_id in reversed(workflow_ids):
+        try:
+            workflow_utils.delete_workflow(SimpleNamespace(id=workflow_id))
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {workflow_id}: {e}")
+
+
+@pytest.fixture
+def save_workflow_yaml(workflow_utils):
+    """Factory ``(yaml_config) -> WorkflowSaveResult``: create a workflow and return the whole save response.
+
+    A contract rejection raises ``ContractValidationError`` and creates nothing; every workflow it did
+    create is deleted after the test.
+    """
+    created = []
+
+    def _save(yaml_config: str):
+        result = workflow_utils.create_workflow_with_report(yaml_config)
+        created.append(result["id"])
+        return result
+
+    yield _save
+    _delete_workflow_ids(workflow_utils, created)
+
+
+@pytest.fixture
+def send_workflow_yaml(workflow_utils):
+    """Factory ``(yaml_config, error_format=None) -> dict``: the raw create response, without raising on 4xx.
+
+    Without ``error_format`` the backend answers in its default string format. A workflow the request
+    created after all is deleted after the test.
+    """
+    created = []
+
+    def _send(yaml_config: str, error_format: str = None):
+        response = workflow_utils.send_request_to_create_workflow_endpoint(
+            WorkflowCreateRequest(
+                name=get_random_name(),
+                description="Test Workflow",
+                project=PROJECT,
+                yaml_config=yaml_config,
+            ),
+            error_format=error_format,
+        )
+        # The handler may return the body or its unwrapped ``data``; an error body has neither id.
+        workflow_id = (response.get("data") or {}).get("id") or response.get("id")
+        if workflow_id:
+            created.append(workflow_id)
+        return response
+
+    yield _send
+    _delete_workflow_ids(workflow_utils, created)
