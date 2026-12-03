@@ -25,6 +25,8 @@ Evidence:
   VersionedFieldHistoryTab.tsx:100     — ConfirmationModal with restore warning text
 """
 
+import re
+
 from hamcrest import assert_that, greater_than_or_equal_to, matches_regexp
 from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
@@ -231,6 +233,21 @@ class WorkflowVersionHistoryPopup:
             f"Expected version entry to contain a [NN] zero-padded label, "
             f"but got: {option_text!r}",
         )
+
+    @step
+    def should_have_version_entry_dates_in_format(self, date_shape: re.Pattern):
+        """Assert every version entry reads '[NN] - <date> - <author>' with the date in the shape.
+
+        Opens the dropdown, checks every option, then closes it via the toggle button.
+        """
+        self.version_selector_toggle.click()
+        expect(self.version_entries.first).to_be_visible()
+        entry = re.compile(rf"^\[\d{{2}}\] - {date_shape.pattern} - ")
+        expect(self.version_entries).to_have_text(
+            [entry] * self.version_entries.count()
+        )
+        self.version_selector_toggle.click()
+        self.version_entries.first.wait_for(state="hidden")
 
     @step
     def should_have_diff_tabs_visible(self):

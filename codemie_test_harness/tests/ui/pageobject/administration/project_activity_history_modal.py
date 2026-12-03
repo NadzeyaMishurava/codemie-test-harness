@@ -390,7 +390,7 @@ class ProjectActivityHistoryModal(BasePage):
 
     @step
     def should_show_formatted_timestamps(self):
-        """Every When cell reads like 'MM/DD/YYYY, HH:mm', not as an ISO timestamp."""
+        """Every When cell reads like 'MM/DD/YYYY, HH:mm:ss', not as an ISO timestamp."""
         expect(self.data_rows.first).to_be_visible(timeout=20000)
         expect(
             self.data_rows.filter(has_not_text=re.compile(rf"^\s*{TIMESTAMP_PATTERN}"))

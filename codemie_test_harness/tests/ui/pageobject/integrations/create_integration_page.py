@@ -541,6 +541,23 @@ class CreateIntegrationPage(BasePage):
         self.schedule_input.fill(cron_expression)
         return self
 
+    @property
+    def next_run_preview(self) -> Locator:
+        """'Next run: <date> (<timezone>)' line under the cron input (CronInputField.tsx)."""
+        return self.page.locator("output").get_by_text(re.compile(r"^Next run: "))
+
+    @step
+    def leave_schedule_field(self):
+        """Blur the cron input: the preview is computed when it loses focus."""
+        self.schedule_input.blur()
+        return self
+
+    @step
+    def should_show_next_run(self, expected: str):
+        """The cron preview reads exactly 'Next run: <expected>'."""
+        expect(self.next_run_preview).to_have_text(f"Next run: {expected}")
+        return self
+
     # Timezone autocomplete (Scheduler credential type)
     @property
     def timezone_autocomplete_input(self) -> Locator:

@@ -167,6 +167,22 @@ class DataSourcePage(BasePage):
     def get_created_by_in_row(self, row_locator):
         return self.get_cell_in_row(row_locator, 4).locator("span")
 
+    def get_created_in_row(self, row_locator):
+        """'Created' cell of a row (Name, Project, Type, Created By, Created, ...)."""
+        return self.get_cell_in_row(row_locator, 5)
+
+    def get_updated_in_row(self, row_locator):
+        """'Updated' cell of a row."""
+        return self.get_cell_in_row(row_locator, 6)
+
+    @step
+    def should_see_row_dates(self, name: str, created: str, updated: str):
+        """The row of the datasource shows Created and Updated as the exact texts, on one line."""
+        row = self.get_table_row_by_name(name)
+        expect(self.get_created_in_row(row)).to_have_text(created)
+        expect(self.get_updated_in_row(row)).to_have_text(updated)
+        return self
+
     @step
     def click_datasource_row_by_name(self, name: str):
         self.get_table_row_by_name(name).locator("button.font-bold").click()

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import pytest
 import yaml
 from codemie_sdk.models.workflow import WorkflowMode
-from hamcrest import assert_that, greater_than
+from hamcrest import assert_that, equal_to, greater_than, is_not
 
 from codemie_test_harness.tests.test_data.workflow_icon_test_data import write_png_icon
 from codemie_test_harness.tests.ui import conversation_ids
@@ -456,6 +456,22 @@ def conversation_linked_execution(test_workflow, conversation_utils, workflow_ut
         )
     except Exception:
         pass
+
+
+@pytest.fixture(scope="function")
+def workflow_with_history(test_workflow, workflow_utils):
+    """The test workflow after one semantic YAML change, so its version history has an entry.
+
+    A change that does not alter the YAML's meaning adds no history entry, so the system
+    prompt is edited. The workflow is deleted by ``test_workflow``.
+    """
+    original = test_workflow.yaml_config
+    edited = original.replace(
+        "You are helpful assistant", "You are a helpful assistant (edited)"
+    )
+    assert_that(edited, is_not(equal_to(original)), "the YAML edit should change it")
+    workflow_utils.update_workflow(test_workflow, yaml_config=edited)
+    return test_workflow
 
 
 @pytest.fixture(scope="function")
