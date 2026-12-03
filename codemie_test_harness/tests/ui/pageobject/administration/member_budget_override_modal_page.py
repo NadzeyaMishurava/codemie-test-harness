@@ -158,6 +158,35 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
+    def should_offer_disabled_use_project_allocation(self):
+        """Verify the single 'Use project allocation' action is visible but disabled (nothing to reset)."""
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.use_project_allocation_button).to_be_disabled()
+        return self
+
+    @step
+    def should_enable_use_project_allocation(self):
+        """Verify the single 'Use project allocation' action is visible and enabled."""
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.use_project_allocation_button).to_be_enabled()
+        return self
+
+    @step
+    def read_limits(self):
+        """Return the (hard, soft) limit input values of the first category."""
+        return (
+            self.hard_limit_input.first.input_value(),
+            self.soft_limit_input.first.input_value(),
+        )
+
+    @step
+    def should_show_limits(self, hard: str, soft: str):
+        """Verify the first category's hard and soft limit inputs hold the given values."""
+        expect(self.hard_limit_input.first).to_have_value(hard)
+        expect(self.soft_limit_input.first).to_have_value(soft)
+        return self
+
+    @step
     def should_show_reset_note(self, categories: str):
         """Verify the note naming the categories that return to the project allocation."""
         expect(

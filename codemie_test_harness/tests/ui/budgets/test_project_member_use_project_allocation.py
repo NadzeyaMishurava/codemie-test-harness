@@ -141,3 +141,49 @@ def test_use_project_allocation_is_one_staged_action_for_all_overridden_categori
         equal_to("fixed"),
         "Cancel must leave the cli override saved",
     )
+
+
+@pytest.mark.budget
+@pytest.mark.ui
+def test_use_project_allocation_without_saved_override_follows_unsaved_changes(
+    page,
+    project_admin_setup,
+    project_admin_setup_client,
+    member_override_ui_ready,
+    platform_budget_id,
+):
+    project_name, _, _, _ = project_admin_setup
+    member_email, _, member_id = member_override_ui_ready
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+    assert_that(
+        budget_utils.get_member_allocation(platform_budget_id, member_id)[
+            "allocation_mode"
+        ],
+        is_not(equal_to("fixed")),
+        "Precondition: the member must have no saved override",
+    )
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    modal = members.open_override_modal(member_email)
+    project_hard, project_soft = modal.read_limits()
+    modal.should_offer_disabled_use_project_allocation()
+
+    modal.set_hard_limit(MEMBER_OVERRIDE_MAX)
+    modal.set_soft_limit(MEMBER_OVERRIDE_SOFT)
+    modal.should_enable_use_project_allocation()
+
+    modal.use_project_allocation()
+    modal.should_show_limits(project_hard, project_soft)
+    # Nothing is saved: the member still has no override.
+    modal.cancel()
+    modal.should_be_closed()
+    assert_that(
+        budget_utils.get_member_allocation(platform_budget_id, member_id)[
+            "allocation_mode"
+        ],
+        is_not(equal_to("fixed")),
+        "Discarding unsaved limits must not create an override",
+    )
