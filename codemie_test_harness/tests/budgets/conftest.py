@@ -476,6 +476,24 @@ def keycloak_user_2(keycloak_utils, lite_llm_budget_utils):
 
 
 @pytest.fixture(scope="function")
+def regular_budget_user(keycloak_utils, lite_llm_budget_utils):
+    """Logged-in user with no platform role (not an admin), so analytics reads use the
+    restricted access scope; yields a LoggedInUser.
+
+    After the user is deleted, the LiteLLM customers the budgets created for it are removed.
+    """
+    email = user_email("budget")
+    with new_logged_in_user(keycloak_utils, email, admin=False, strict=True) as user:
+        yield user
+    for customer_id in (
+        email,
+        f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}",
+        f"{email}_{DEFAULT_CLI_BUDGET_ID}",
+    ):
+        lite_llm_budget_utils.delete_customer(customer_id)
+
+
+@pytest.fixture(scope="function")
 def mixed_case_keycloak_user(keycloak_utils, lite_llm_budget_utils):
     """Same shape as keycloak_user_2, but the email contains uppercase letters."""
     uid = secrets.token_hex(4)
