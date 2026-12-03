@@ -459,6 +459,65 @@ class AnalyticsUtils(BaseUtils):
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_llms_usage(params)
 
+    def workflow_llm_calls(self, **filters) -> int:
+        """LLM calls of the workflow runs in scope, as listed by workflows-executions.
+
+        A run writes one usage document per LLM call, and the row of an execution counts
+        them (``usage_records``). Meant for a scope with few runs: reads one page.
+        """
+        rows = self.get_workflows_executions(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(row.get("usage_records") or 0 for row in rows)
+
+    def wait_for_workflow_llm_calls(
+        self, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``workflow_llm_calls`` until it is above zero; returns the last value."""
+        return poll_until(
+            lambda: self.workflow_llm_calls(**filters),
+            lambda calls: calls > 0,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
+    def assistant_llm_requests(self, **filters) -> int:
+        """Assistant requests that name their LLM model, as listed by assistants-requests.
+
+        Each row is one conversation_assistant_usage document; the LLM Model Distribution
+        counts such a document under its model. Meant for a scope with few rows: reads
+        one page.
+        """
+        rows = self.get_assistants_requests(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(1 for row in rows if row.get("llm_model"))
+
+    def llms_usage_total_requests(self, **filters) -> int:
+        """Sum of ``total_requests`` over every model row of the LLM Model Distribution."""
+        filters = _period_filters(filters)
+        total = 0
+        page = 0
+        while True:
+            rows = self.get_llms_usage(
+                page=page, per_page=MAX_PER_PAGE, **filters
+            ).data.rows
+            total += sum(row.get("total_requests") or 0 for row in rows)
+            if len(rows) < MAX_PER_PAGE:
+                return total
+            page += 1
+
+    def wait_for_llms_usage_total_requests(
+        self, at_least: int, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``llms_usage_total_requests`` until it reaches ``at_least``; returns the last value."""
+        return poll_until(
+            lambda: self.llms_usage_total_requests(**filters),
+            lambda total: total >= at_least,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
     def get_users_spending(self, **kwargs) -> TabularResponse:
         """Get money spent by users.
 
