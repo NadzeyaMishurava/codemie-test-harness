@@ -459,6 +459,39 @@ class AnalyticsUtils(BaseUtils):
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_llms_usage(params)
 
+    def get_llms_expenses(self, **kwargs) -> TabularResponse:
+        """Get LLM expenses per model.
+
+        Args:
+            **kwargs: Query parameters including pagination and client_source
+
+        Returns:
+            TabularResponse with one row per model (model_name, total_cost_usd)
+            ordered by cost; with client_source set every total_cost_usd is None
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_llms_expenses(params)
+
+    def wait_for_llms_with_cost(
+        self, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> TabularResponse:
+        """Poll llms-expenses until at least one model row carries a positive cost.
+
+        The ledger settles a request's cost after the chat reply, so a page opened just after
+        a chat can show no cost yet. Returns the last response whether or not the condition
+        held; the caller asserts.
+        """
+
+        def has_cost(response: TabularResponse) -> bool:
+            return any((row["total_cost_usd"] or 0) > 0 for row in response.data.rows)
+
+        return poll_until(
+            lambda: self.get_llms_expenses(**filters),
+            has_cost,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
     def workflow_llm_calls(self, **filters) -> int:
         """LLM calls of the workflow runs in scope, as listed by workflows-executions.
 

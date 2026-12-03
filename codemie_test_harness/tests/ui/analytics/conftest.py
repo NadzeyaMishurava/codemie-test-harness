@@ -266,6 +266,21 @@ def insights_activity(
 
 
 @pytest.fixture
+def insights_llm_cost(insights_activity, analytics_utils):
+    """The ``insights_activity`` runs, waited for until llms-expenses shows a model cost.
+
+    The ledger settles a chat's cost after the reply, so the cost chart of a page opened
+    before that has no slice. Request this fixture before ``recent_insights_page``.
+    """
+    response = analytics_utils.wait_for_llms_with_cost(time_period=INSIGHTS_TIME_PERIOD)
+    assert_that(
+        any((row["total_cost_usd"] or 0) > 0 for row in response.data.rows),
+        is_(True),
+        "llms-expenses should show a model with a cost for the seeded runs",
+    )
+
+
+@pytest.fixture
 def analytics_page(page) -> AnalyticsPage:
     """The Analytics page, open on its default tab."""
     return AnalyticsPage(page).navigate_to()

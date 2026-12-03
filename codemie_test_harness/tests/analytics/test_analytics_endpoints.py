@@ -117,6 +117,7 @@ def test_get_users(analytics_utils):
         "get_mcp_servers_by_users",
         "get_projects_spending",
         "get_llms_usage",
+        "get_llms_expenses",  # @case implement-analytics-visualization-for-expenses_TC_001
         "get_users_spending",
         "get_budget_soft_limit",
         "get_budget_hard_limit",
@@ -207,6 +208,7 @@ def test_cli_summary_all_time_periods(analytics_utils, time_period):
         "get_workflows",
         "get_tools_usage",
         "get_llms_usage",
+        "get_llms_expenses",  # @case implement-analytics-visualization-for-expenses_TC_001
         "get_users_activity",
     ],
 )
@@ -236,6 +238,7 @@ def test_tabular_endpoints_with_time_periods(
         "get_workflows",
         "get_tools_usage",
         "get_llms_usage",
+        "get_llms_expenses",  # @case implement-analytics-visualization-for-expenses_TC_001
     ],
 )
 def test_tabular_endpoints_with_pagination(analytics_utils, endpoint_method):
@@ -358,6 +361,8 @@ def test_cli_endpoints_with_time_periods(analytics_utils, endpoint_method, time_
         "get_assistants_requests",  # @case individual-assistant-run-analytics_TC_003
         "get_workflows",
         "get_tools_usage",
+        "get_llms_usage",  # @case implement-analytics-visualization-for-expenses_TC_001
+        "get_llms_expenses",  # @case implement-analytics-visualization-for-expenses_TC_001
     ],
 )
 def test_endpoints_with_users_filter(analytics_utils, endpoint_method, client):
@@ -383,6 +388,8 @@ def test_endpoints_with_users_filter(analytics_utils, endpoint_method, client):
         "get_assistants_requests",  # @case individual-assistant-run-analytics_TC_003
         "get_workflows",
         "get_tools_usage",
+        "get_llms_usage",  # @case implement-analytics-visualization-for-expenses_TC_001
+        "get_llms_expenses",  # @case implement-analytics-visualization-for-expenses_TC_001
     ],
 )
 def test_endpoints_with_projects_filter(analytics_utils, endpoint_method):
