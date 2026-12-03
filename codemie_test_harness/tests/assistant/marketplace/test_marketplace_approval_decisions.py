@@ -445,7 +445,7 @@ def test_unapproved_assistants_are_never_verified(
 @pytest.mark.api
 @pytest.mark.parametrize("decision", ["approve", "reject"])
 def test_moderation_decision_leaves_mcp_servers_unchanged(
-    pending_assistant, marketplace_management_utils, catalog_mcp_config, decision
+    catalog_mcp_config, pending_assistant, marketplace_management_utils, decision
 ):
     # @case mcp-link-predicate-save-validation_TC_009
     config = catalog_mcp_config()

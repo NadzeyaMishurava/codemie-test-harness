@@ -34,6 +34,14 @@ from codemie_test_harness.tests.test_data.workflow_revision_test_data import (
     parsed_config,
     revision_prompt,
 )
+from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
+    ASSISTANT_NODE_ADDRESS,
+    TOOL_NODE_ADDRESS,
+    rollback_assistant_node_yaml,
+    rollback_tool_node_yaml,
+    with_entry_disabled,
+    workflow_rollback_message,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.workflow_revision_utils import (
@@ -371,6 +379,16 @@ def test_rollback_disables_unavailable_link_and_leaves_yaml_byte_identical(
         assert_that(disabled["name"], equal_to(server_name))
         assert_that(disabled["mcp_config_id"], equal_to(config.id))
         assert_that(disabled["reason"], equal_to(expected_reason))
+        # @case mcp-servers-as-rows-catalog_TC_011
+        assert_that(
+            response["message"],
+            equal_to(
+                workflow_rollback_message(
+                    workflow.id, 0, f"{server_name} ({ASSISTANT_NODE_ADDRESS})"
+                )
+            ),
+            "the message names each disabled server with its location",
+        )
 
         expected_yaml_config = original_yaml_config.replace(
             "enabled: true  # link to the shared catalog entry",
@@ -393,3 +411,87 @@ def test_rollback_disables_unavailable_link_and_leaves_yaml_byte_identical(
         )
     finally:
         revision_utils.delete_workflow(workflow)
+
+
+def _rollback_yaml_pair(kind, llm_model, server_name, config_id):
+    """``(revision 0 YAML, YAML expected after the rollback, expected report)`` for an
+    entry of ``kind`` whose catalogue config was deleted."""
+    if kind == "tool_link":
+        original = rollback_tool_node_yaml(server_name, config_id)
+        report = [(server_name, config_id, "missing", TOOL_NODE_ADDRESS)]
+        return original, with_entry_disabled(original), report
+    custom = kind == "custom_copy"
+    original = rollback_assistant_node_yaml(
+        llm_model, server_name, config_id, enabled=custom, custom=custom
+    )
+    return original, original, []
+
+
+@pytest.fixture
+def rollback_workflows(revision_utils):
+    """Workflows created by a rollback test; deleted before the catalog config fixture's
+    own cleanup (request this fixture after ``catalog_mcp_config``)."""
+    created = []
+    yield created
+    for workflow in created:
+        try:
+            revision_utils.delete_workflow(workflow)
+        except Exception:
+            pass
+
+
+@pytest.mark.parametrize("entry_kind", ["tool_link", "disabled_entry", "custom_copy"])
+@pytest.mark.workflow
+@pytest.mark.mcp
+@pytest.mark.api
+def test_rollback_with_deleted_config_reports_disabled_links_and_keeps_yaml(
+    catalog_mcp_config,
+    rollback_workflows,
+    revision_utils,
+    client,
+    default_llm,
+    entry_kind,
+):
+    # @case mcp-servers-as-rows-catalog_TC_011
+    config = catalog_mcp_config()
+    server_name = get_random_name()
+    original_yaml, expected_yaml, expected_report = _rollback_yaml_pair(
+        entry_kind, default_llm.base_name, server_name, config.id
+    )
+    workflow = revision_utils.create_workflow(
+        workflow_name=get_random_name(),
+        workflow_type=WorkflowMode.SEQUENTIAL,
+        shared=True,
+        workflow_yaml=original_yaml,
+    )
+    rollback_workflows.append(workflow)
+    revision_utils.save_workflow_yaml(
+        workflow, build_revision_yaml(default_llm.base_name, 1)
+    )
+    client.mcp_configs.delete(config.id)
+
+    response = revision_utils.rollback_workflow(workflow.id, 0)
+
+    assert_that(
+        [
+            (item["name"], item["mcp_config_id"], item["reason"], item["address"])
+            for item in response["disabled_mcp_servers"]
+        ],
+        equal_to(expected_report),
+        "only links are disabled and reported; disabled entries and custom copies are not",
+    )
+    assert_that(
+        response["message"],
+        equal_to(
+            workflow_rollback_message(
+                workflow.id,
+                0,
+                ", ".join(f"{item[0]} ({item[3]})" for item in expected_report),
+            )
+        ),
+    )
+    assert_that(
+        revision_utils.get_workflow(workflow.id).yaml_config,
+        equal_to(expected_yaml),
+        "only a reported link's enabled value may change; comments stay",
+    )

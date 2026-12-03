@@ -45,8 +45,8 @@ from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
     ui_date,
 )
 
-# 'MM/dd/yyyy, HH:mm' (DEFAULT_DATE_FORMAT of the frontend)
-TIMESTAMP_PATTERN = r"\d{2}/\d{2}/\d{4},? \d{2}:\d{2}"
+# 'MM/dd/yyyy, HH:mm:ss' (DATETIME_FORMAT of the frontend's activity events)
+TIMESTAMP_PATTERN = r"\d{2}/\d{2}/\d{4},? \d{2}:\d{2}:\d{2}"
 ISO_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 JSON_BRACES = re.compile(r"[{}]")
 # Cells of a row: expand control, When, Event, Entity, Actor

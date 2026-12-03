@@ -677,14 +677,14 @@ rich = "14.0.0"
 
 [[package]]
 name = "codemie-sdk-python"
-version = "0.1.728"
+version = "0.1.729"
 description = "CodeMie SDK for Python"
 optional = false
 python-versions = "<4.0,>=3.12"
 groups = ["main"]
 files = [
-    {file = "codemie_sdk_python-0.1.728-py3-none-any.whl", hash = "sha256:4179779c5bd2aacccc19248d9db6fb528250937b31178b6f074f06e5e0de4081"},
-    {file = "codemie_sdk_python-0.1.728.tar.gz", hash = "sha256:3cdcb52efd76a2fbfa3814d6139aead87218250ddb6bda0b0fb3c9a9fa1cdce7"},
+    {file = "codemie_sdk_python-0.1.729-py3-none-any.whl", hash = "sha256:770be2a060f0ede4d34038b524afa825592cf4983f81436b95a16db064fb4797"},
+    {file = "codemie_sdk_python-0.1.729.tar.gz", hash = "sha256:3af6b6d2d93bea085d78093e3490046ea84d6aebe24b9f35be3e11ffbeaa6d8b"},
 ]
 
 [package.dependencies]
@@ -5177,4 +5177,4 @@ cffi = ["cffi (>=1.17,<2.0) ; platform_python_implementation != \"PyPy\" and pyt
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.12"
-content-hash = "933fb62e2661f4abea5ba7a5c022c8956847d4304f76a00bc1d1359f7985993e"
+content-hash = "41b51808c754c9ef1eb0aadb18e7789bcc9d5495ed33dfc0943f722ad3373264"

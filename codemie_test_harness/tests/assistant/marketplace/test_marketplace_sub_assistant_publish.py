@@ -32,9 +32,9 @@ from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data im
     PENDING_REVIEW,
     build_marketplace_submission,
 )
-from codemie_test_harness.tests.test_data.mcp_link_test_data import (
-    catalog_unavailable_message,
-    link_server,
+from codemie_test_harness.tests.test_data.mcp_link_test_data import link_server
+from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
+    assistant_catalog_unavailable_message,
 )
 from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
     CLI_LS_ENTRIES,
@@ -83,8 +83,8 @@ def test_publish_rejects_unavailable_sub_assistant_mcp_link(
         assistant_ids=[sub.id],
     )
 
-    # The catalog config's usage_count only reaches zero once the sub-assistant's own
-    # stored mcp_servers no longer references it, so drop that stored link first; the
+    # A catalog config an enabled entry still uses cannot be deleted (409), so drop the
+    # sub-assistant's own stored link first; the
     # publish call's own SubAssistantPublishSettings payload below re-asserts an
     # enabled link to the (now dead) config id, which is what the publish-time catalog
     # check actually validates -- confirmed live (the payload's mcp_servers are applied
@@ -119,7 +119,7 @@ def test_publish_rejects_unavailable_sub_assistant_mcp_link(
     assert_that(response.status_code, equal_to(400), response.text)
     assert_that(
         response.json()["error"]["message"],
-        equal_to(catalog_unavailable_message(server_name)),
+        equal_to(assistant_catalog_unavailable_message(server_name)),
     )
 
     # No sub-assistant copy was saved: the rejected publish must not apply the

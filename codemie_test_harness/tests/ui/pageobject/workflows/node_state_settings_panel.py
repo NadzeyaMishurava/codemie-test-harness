@@ -48,6 +48,7 @@ NODE_RUNTIME_VALIDATION_SELECT_ID = "node_runtime_validation_select"
 FIELD_WARNING_BORDER_CLASS = "border-aborted-secondary"
 FIELD_ERROR_BORDER_CLASS = "border-border-error"
 FIELD_WARNING_TEXT_CLASS = "text-aborted-primary"
+FIELD_ERROR_TEXT_CLASS = "text-text-error"
 
 
 class NodeStateSettingsPanel(BasePage):
@@ -117,6 +118,12 @@ class NodeStateSettingsPanel(BasePage):
     def field_errors(self) -> Locator:
         """Inline error messages under the panel fields."""
         return self.config_panel.get_by_role("alert")
+
+    @property
+    def tool_field_errors(self) -> Locator:
+        """Inline error paragraphs under the Tool node form fields (the MCP server field
+        included); rendered as a plain ``<p class="text-text-error">``, without a role."""
+        return self.config_panel.locator(f"p.{FIELD_ERROR_TEXT_CLASS}")
 
     @property
     def other_state_settings_switches(self) -> list[Locator]:
@@ -346,3 +353,106 @@ class NodeStateSettingsPanel(BasePage):
         """Verify the node configuration panel is still open (the save did not close it)."""
         expect(self.config_panel).to_be_visible()
         return self
+
+    # ------ MCP servers of the node ------
+
+    @property
+    def mcp_servers_section_header(self) -> Locator:
+        """'MCP Servers' accordion header of an assistant node panel."""
+        return self.node_section_header("MCP Servers")
+
+    @step
+    def open_configure_mcp_servers(self):
+        """Open the 'Configure MCP Servers' popup of the node's MCP section."""
+        self.config_panel.get_by_role("button", name="Configure MCP Servers").click()
+        return self
+
+    @step
+    def close_configure_mcp_servers(self, card_text: str):
+        """Close the 'Configure MCP Servers' popup with Escape and wait until its content
+        (``card_text``, a text shown inside it) and any modal mask are gone, so the
+        editor takes clicks again."""
+        self.page.keyboard.press("Escape")
+        expect(self.page.get_by_text(card_text, exact=True)).to_have_count(0)
+        expect(self.page.locator(".p-dialog-mask")).to_have_count(0)
+        return self
+
+    @step
+    def should_have_mcp_section_expanded(self):
+        """The 'MCP Servers' accordion is expanded (as Go to Issue leaves it)."""
+        expect(self.mcp_servers_section_header).to_have_attribute(
+            "aria-expanded", "true"
+        )
+        return self
+
+    @step
+    def should_show_page_text(self, text: str):
+        """``text`` is shown on the page, e.g. inside a popup opened from the panel."""
+        expect(self.page.get_by_text(text, exact=True).first).to_be_visible()
+        return self
+
+    @property
+    def select_mcp_server_dialog(self) -> Locator:
+        """'Select MCP Server' popup of a Tool node; Go to Issue on an ``mcp_server.*``
+        issue opens it by itself (ToolSelector)."""
+        return self.page.get_by_role("dialog").filter(has_text="Select MCP Server")
+
+    @step
+    def should_mark_server_in_select_mcp_server_dialog(
+        self, server_name: str, notice: str
+    ):
+        """The 'Select MCP Server' popup is open, shows the unavailable-servers ``notice``
+        and the card of ``server_name``."""
+        dialog = self.select_mcp_server_dialog
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_text(notice, exact=True)).to_be_visible()
+        expect(dialog.get_by_text(server_name, exact=True).first).to_be_visible()
+        return self
+
+    @step
+    def cancel_select_mcp_server_dialog(self):
+        """Close the 'Select MCP Server' popup with Cancel and wait until it and its modal
+        mask are gone, so the editor takes clicks again."""
+        dialog = self.select_mcp_server_dialog
+        dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(dialog).to_be_hidden()
+        expect(self.page.locator(".p-dialog-mask")).to_have_count(0)
+        return self
+
+    @step
+    def should_have_field_error(self, message: str):
+        """An inline error under a panel field contains ``message``: an ``alert`` on the
+        state panel, or the Tool node form's error paragraph."""
+        expect(
+            self.field_errors.or_(self.tool_field_errors).filter(has_text=message).first
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_mark_unavailable_mcp_server(
+        self,
+        node_type: str,
+        message: str,
+        server_name: str,
+        section_notice: str,
+        card_text: str,
+    ):
+        """After Go to Issue on an unavailable MCP server, the node points at it.
+
+        A tool node shows ``message`` under its MCP server field and opens the 'Select MCP
+        Server' popup with ``section_notice`` and the server card; an assistant node
+        expands its MCP Servers section with ``section_notice``, and its 'Configure MCP
+        Servers' popup shows the card marked with ``card_text``. The popup is closed
+        again so the editor takes clicks.
+        """
+        if node_type == "tool":
+            self.should_have_field_error(message)
+            self.should_mark_server_in_select_mcp_server_dialog(
+                server_name, section_notice
+            )
+            return self.cancel_select_mcp_server_dialog()
+        self.should_have_mcp_section_expanded()
+        self.should_show_panel_text(section_notice)
+        self.open_configure_mcp_servers()
+        self.should_show_page_text(card_text)
+        return self.close_configure_mcp_servers(card_text)

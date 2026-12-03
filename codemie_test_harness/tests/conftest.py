@@ -97,6 +97,7 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     catalog_entry_create_request,
 )
@@ -677,7 +678,8 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
@@ -685,20 +687,50 @@ def catalog_mcp_config(client):
         config = client.mcp_configs.create(
             catalog_entry_create_request(name=name, is_public=is_public)
         )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
-            )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
