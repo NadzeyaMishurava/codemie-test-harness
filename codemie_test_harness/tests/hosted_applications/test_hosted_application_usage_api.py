@@ -19,6 +19,8 @@ the metrics store, so the tests poll until the opens they made show up; all-time
 application projection are read from the database and are current at once.
 """
 
+import json
+
 import pytest
 from hamcrest import (
     assert_that,
@@ -338,6 +340,9 @@ def test_usage_responses_carry_no_opener_name_email_or_id(
         source.endpoint.format(app_id=world.app_id),
         source.params_for(opener.email),
     )
+
+    if source.scope:
+        body = json.dumps(json.loads(body)[source.scope], ensure_ascii=False)
 
     assert_that(
         body,

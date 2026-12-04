@@ -19,6 +19,7 @@ through are tables, so a test body stays linear.
 """
 
 from dataclasses import dataclass
+from typing import Optional
 
 # A launch of an application with no live version is refused as a conflict.
 NO_ACTIVE_VERSION_STATUS = 409
@@ -117,13 +118,15 @@ class UsageSource:
     """A response that must name no opener, read by the person in ``role``.
 
     A string in ``params`` may hold ``{opener_email}``; the list is narrowed to the opener's opens
-    so the test application is on the page whatever else the stand holds.
+    so the test application is on the page whatever else the stand holds. That filter is echoed
+    back in ``metadata.filters_applied``, so such a response is checked under its ``scope`` key only.
     """
 
     id: str
     role: str
     endpoint: str
     params: dict
+    scope: Optional[str] = None
 
     def params_for(self, opener_email: str) -> dict:
         """The query parameters with the opener's e-mail filled in."""
@@ -142,6 +145,7 @@ USAGE_SOURCES = [
         "platform_admin",
         ANALYTICS_ROUTE + "/usage",
         {"per_page": LIST_PAGE_SIZE, "users": "{opener_email}"},
+        scope="data",
     ),
     UsageSource(
         "app_projection", "marketplace_viewer", APPLICATION_ROUTE + "/{app_id}", {}
