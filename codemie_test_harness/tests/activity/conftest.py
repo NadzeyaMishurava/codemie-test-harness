@@ -106,11 +106,9 @@ def admin_project_budget_utils(maintainer_client):
 
 
 @pytest.fixture
-def disposable_budget(admin_budget_utils):
-    """Function-scoped platform budget"""
-    budget_id = f"autotest-act-{secrets.token_hex(4)}"
-    admin_budget_utils.create_budget(budget_id, "platform")
-    return budget_id
+def disposable_budget(manual_budgets):
+    """Function-scoped platform budget; ``manual_budgets`` deletes it after the test."""
+    return manual_budgets.create()["budget_id"]
 
 
 @pytest.fixture

@@ -1257,8 +1257,10 @@ def maintainer_client(maintainer_user):
 
 
 @pytest.fixture
-def orphaned_creator_budget(keycloak_utils, user_utils, client):
+def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """Platform budget whose creator's backend record is deleted right after creation.
+    The budget is deleted after the test (as the maintainer behind ``manual_budgets``, since
+    its creator is gone).
 
     AC-7/AC-13: ``created_by`` keeps the (now unresolvable) id, so every endpoint that
     returns ``created_by_name`` must come back falsy with no error. Deleting only the
@@ -1278,6 +1280,7 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
             UserUtils(user.client).wait_until_user_management_effective()
             budget_id = f"autotest-orphan-{uid}"
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
+            manual_budgets.track(budget_id)
         finally:
             # The backend row goes first; leaving the block then removes the auth-server user.
             LocalUserUtils(client).delete_user_by_id(user.user_id)
