@@ -83,9 +83,10 @@ def test_budget_created_audit_record_stored(
 def test_budget_deleted_audit_record_stored(activity_utils):
     """TC-013b: budget.deleted audit record exists in the system.
 
-    budget.deleted is emitted by provider sync when orphaned budgets are cleaned up,
-    not via a REST DELETE endpoint. This test verifies the event type is recorded
-    in the audit trail without requiring direct API-triggered deletion.
+    budget.deleted is emitted by DELETE /v1/admin/budgets/{budget_id} and by provider
+    sync when orphaned budgets are cleaned up. This test only reads the audit trail for
+    an existing event and does not delete a budget itself; the event of a manual delete
+    is asserted in tests/budgets/test_budget_delete.py.
     """
     response = activity_utils.list_activity_events(
         event_type=["budget.deleted"],
@@ -96,7 +97,7 @@ def test_budget_deleted_audit_record_stored(activity_utils):
     assert_that(
         len(response.data),
         greater_than_or_equal_to(1),
-        "At least one budget.deleted event should exist (emitted by provider sync)",
+        "At least one budget.deleted event should exist (manual delete or provider sync)",
     )
     record = response.data[0]
     assert_that(

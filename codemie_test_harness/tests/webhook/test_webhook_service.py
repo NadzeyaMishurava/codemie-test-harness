@@ -20,18 +20,23 @@ This module contains tests for webhook functionality including:
 - Webhook triggering verification
 """
 
+import secrets
+
 import pytest
 from codemie_sdk.models.datasource import DataSourceStatus
 from requests import HTTPError
 
+from codemie_sdk.models.integration import CredentialValues
 from codemie_sdk.models.workflow import ExecutionStatus
 from hamcrest import (
     assert_that,
     equal_to,
     greater_than,
     has_length,
+    has_entries,
     has_item,
     any_of,
+    not_none,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -40,6 +45,13 @@ from codemie_test_harness.tests.utils.base_utils import (
 from codemie_test_harness.tests.test_data.webhook_cross_user_test_data import (
     cross_user_execution_visibility_test_data,
 )
+from codemie_test_harness.tests.test_data.webhook_secret_test_data import (
+    MASKED_VALUE,
+    SECRET_VISIBILITY_ROLES,
+    SIGNED_CALL_PROVIDERS,
+    WEBHOOK_SECRET_KEY_BY_PROVIDER,
+    WEBHOOK_SECRET_KEYS,
+)
 
 
 @pytest.mark.webhook
@@ -47,6 +59,7 @@ from codemie_test_harness.tests.test_data.webhook_cross_user_test_data import (
 class TestWebhookBasicOperations:
     """Basic webhook operations tests - verify webhook creation and triggering for different resource types."""
 
+    @pytest.mark.prod_regression
     def test_webhook_with_assistant(
         self, assistant, webhook_integration, webhook_utils, conversation_utils
     ):
@@ -215,6 +228,7 @@ class TestWebhookBasicOperations:
 class TestWebhookErrorHandling:
     """Tests for webhook error handling - invalid IDs and disabled webhooks."""
 
+    @pytest.mark.prod_regression
     def test_webhook_trigger_with_invalid_id(self, webhook_utils):
         """Test that triggering webhook with invalid ID returns error."""
         invalid_webhook_id = "non_existent_webhook_" + get_random_name()
@@ -233,6 +247,7 @@ class TestWebhookErrorHandling:
             ),
         )
 
+    @pytest.mark.prod_regression
     def test_webhook_trigger_with_disabled_webhook(
         self, assistant, webhook_integration, webhook_utils, conversation_utils
     ):
@@ -260,6 +275,7 @@ class TestWebhookErrorHandling:
         )
         assert_that(len(conversations), equal_to(0))
 
+    @pytest.mark.prod_regression
     @pytest.mark.parametrize(
         "resource_type, error",
         [
@@ -492,6 +508,308 @@ class TestGitLabWebhookEventFilter:
         )
 
         assert_that(response.status_code, equal_to(401))
+
+
+# Grounding: codemie src/codemie/triggers/bindings/webhook.py — the detail
+# message constants, the order of checks in verify_security_header (provider
+# check, then legacy header, then rejection of an unmatched secret),
+# _verify_legacy_header and _reject_unmatched_secret.
+_UNVERIFIED_REQUEST_DETAIL = (
+    "Webhook secret configured but request could not be verified"
+)
+_INVALID_SECURITY_HEADER_DETAIL = "Invalid security header"
+_WEBHOOK_INVOKED_MESSAGE = "Webhook invoked successfully"
+_LEGACY_HEADER_NAME = "X-Autotest-Webhook-Key"
+_PROVIDER_SECRET_KEYS = {
+    "gitlab": "gitlab_webhook_token",
+    "github": "github_webhook_secret",
+}
+
+# (provider, legacy header sent, expected status, response field, expected text)
+# legacy header sent: None = no legacy header configured or sent,
+# "valid" / "wrong" = legacy header configured and sent with that value.
+_SECRET_WITHOUT_PROVIDER_HEADERS_CASES = [
+    pytest.param(
+        "gitlab",
+        None,
+        401,
+        "detail",
+        _UNVERIFIED_REQUEST_DETAIL,
+        id="gitlab-token-no-legacy-header",
+    ),
+    pytest.param(
+        "github",
+        None,
+        401,
+        "detail",
+        _UNVERIFIED_REQUEST_DETAIL,
+        id="github-secret-no-legacy-header",
+    ),
+    pytest.param(
+        "gitlab",
+        "valid",
+        200,
+        "message",
+        _WEBHOOK_INVOKED_MESSAGE,
+        id="gitlab-token-valid-legacy-header",
+    ),
+    pytest.param(
+        "github",
+        "valid",
+        200,
+        "message",
+        _WEBHOOK_INVOKED_MESSAGE,
+        id="github-secret-valid-legacy-header",
+    ),
+    pytest.param(
+        "gitlab",
+        "wrong",
+        401,
+        "detail",
+        _INVALID_SECURITY_HEADER_DETAIL,
+        id="gitlab-token-wrong-legacy-header",
+    ),
+    pytest.param(
+        "github",
+        "wrong",
+        401,
+        "detail",
+        _INVALID_SECURITY_HEADER_DETAIL,
+        id="github-secret-wrong-legacy-header",
+    ),
+]
+
+
+# @case webhook-secret-header-omission-bypass_TC_001
+@pytest.mark.webhook
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "provider,legacy_header,expected_status,response_field,expected_text",
+    _SECRET_WITHOUT_PROVIDER_HEADERS_CASES,
+)
+def test_request_without_provider_headers_needs_valid_legacy_header(
+    assistant,
+    webhook_integration,
+    webhook_utils,
+    conversation_utils,
+    provider,
+    legacy_header,
+    expected_status,
+    response_field,
+    expected_text,
+):
+    """A webhook with a GitLab token or GitHub secret configured must not
+    dispatch a request that omits the provider headers, unless the request
+    carries the valid legacy security header configured on the same webhook."""
+    _assistant = assistant()
+    webhook_id = get_random_name()
+    legacy_value = get_random_name()
+
+    extra_credentials = {_PROVIDER_SECRET_KEYS[provider]: get_random_name()}
+    request_headers = {}
+    if legacy_header is not None:
+        extra_credentials["secure_header_name"] = _LEGACY_HEADER_NAME
+        extra_credentials["secure_header_value"] = legacy_value
+        request_headers[_LEGACY_HEADER_NAME] = (
+            legacy_value if legacy_header == "valid" else get_random_name()
+        )
+
+    webhook_integration(
+        webhook_id,
+        "assistant",
+        _assistant.id,
+        extra_credentials=extra_credentials,
+    )
+
+    # No X-Gitlab-*, X-GitHub-* or X-Hub-Signature header is sent.
+    response = webhook_utils.trigger_webhook(
+        webhook_id,
+        data={"message": f"Secret verification check for {webhook_id}"},
+        extra_headers=request_headers,
+    )
+
+    assert_that(response.status_code, equal_to(expected_status))
+    assert_that(response.json()[response_field], equal_to(expected_text))
+
+    if expected_status == 200:
+        wait_for_entity(
+            lambda: conversation_utils.list_conversations(),
+            entity_name=f"Webhook: {_assistant.id}",
+        )
+    else:
+        conversations = conversation_utils.get_conversation_by_assistant_id(
+            _assistant.id
+        )
+        assert_that(conversations, has_length(0))
+
+
+def _send_signed_call(webhook_utils, provider, webhook_id, secret):
+    """Send the provider's authenticated delivery, signed or tokened with ``secret``."""
+    if provider == "github":
+        return webhook_utils.trigger_github_webhook(webhook_id, secret=secret)
+    return webhook_utils.trigger_gitlab_webhook(webhook_id, token=secret, action="open")
+
+
+def _credentials_by_key(integration):
+    return {cv.key: cv.value for cv in integration.credential_values}
+
+
+def _with_masked_secrets(integration):
+    """Return the integration as a UI re-save sends it: webhook secrets replaced by the mask."""
+    return integration.model_copy(
+        update={
+            "credential_values": [
+                CredentialValues(
+                    key=cv.key,
+                    value=MASKED_VALUE if cv.key in WEBHOOK_SECRET_KEYS else cv.value,
+                )
+                for cv in integration.credential_values
+            ]
+        }
+    )
+
+
+@pytest.mark.webhook
+@pytest.mark.api
+@pytest.mark.parametrize("is_platform_admin,is_project_admin", SECRET_VISIBILITY_ROLES)
+def test_webhook_secrets_are_masked_for_every_role(
+    is_platform_admin,
+    is_project_admin,
+    project_with_member_factory,
+    assistant,
+    webhook_integration,
+):
+    """A project member, a project admin and a platform admin all get both secrets masked."""
+    # @case webhook-secrets-stored-plaintext_TC_002
+    project_name, member_utils = project_with_member_factory(
+        is_platform_admin, is_project_admin
+    )
+    project_assistant = assistant(project_name=project_name)
+    created = webhook_integration(
+        get_random_name(),
+        "assistant",
+        project_assistant.id,
+        project_name=project_name,
+        extra_credentials={
+            "github_webhook_secret": get_random_name(),
+            "gitlab_webhook_token": get_random_name(),
+        },
+    )
+
+    available = member_utils.client.integrations.list_available()
+
+    listed = next((row for row in available if row.id == created.id), None)
+    assert_that(
+        listed, not_none(), "The role cannot see the project's WEBHOOK integration."
+    )
+    assert_that(
+        _credentials_by_key(listed),
+        has_entries(
+            github_webhook_secret=MASKED_VALUE,
+            gitlab_webhook_token=MASKED_VALUE,
+        ),
+        "A webhook secret is not masked in GET /v1/settings/user/available.",
+    )
+
+
+@pytest.mark.webhook
+@pytest.mark.api
+@pytest.mark.parametrize("provider", SIGNED_CALL_PROVIDERS)
+def test_signed_call_is_accepted_and_wrong_secret_is_rejected(
+    provider, assistant, webhook_integration, webhook_utils
+):
+    """A call authenticated with the saved secret is accepted; a wrong secret gets 401."""
+    # @case webhook-secrets-stored-plaintext_TC_004
+    project_assistant = assistant()
+    webhook_id = get_random_name()
+    secret = get_random_name()
+    webhook_integration(
+        webhook_id,
+        "assistant",
+        project_assistant.id,
+        extra_credentials={WEBHOOK_SECRET_KEY_BY_PROVIDER[provider]: secret},
+    )
+
+    accepted = _send_signed_call(webhook_utils, provider, webhook_id, secret)
+    rejected = _send_signed_call(webhook_utils, provider, webhook_id, f"{secret}-wrong")
+
+    assert_that(accepted.status_code, equal_to(200))
+    assert_that(accepted.json()["message"], equal_to("Webhook invoked successfully"))
+    assert_that(rejected.status_code, equal_to(401))
+
+
+@pytest.mark.webhook
+@pytest.mark.api
+@pytest.mark.parametrize("provider", SIGNED_CALL_PROVIDERS)
+def test_resave_with_masked_secrets_keeps_stored_secrets(
+    provider, assistant, webhook_integration, integration_utils, webhook_utils
+):
+    """Saving the integration as listed (secrets sent as the mask) leaves the stored secrets unchanged."""
+    # @case webhook-secrets-stored-plaintext_TC_005
+    project_assistant = assistant()
+    webhook_id = get_random_name()
+    stored_secrets = {
+        "github_webhook_secret": get_random_name(),
+        "gitlab_webhook_token": get_random_name(),
+    }
+    created = webhook_integration(
+        webhook_id,
+        "assistant",
+        project_assistant.id,
+        extra_credentials=stored_secrets,
+    )
+
+    update_response = integration_utils.update_integration(
+        _with_masked_secrets(created)
+    )
+
+    assert_that(update_response["message"], equal_to("Specified credentials updated"))
+    original = _send_signed_call(
+        webhook_utils,
+        provider,
+        webhook_id,
+        stored_secrets[WEBHOOK_SECRET_KEY_BY_PROVIDER[provider]],
+    )
+    overwritten = _send_signed_call(webhook_utils, provider, webhook_id, MASKED_VALUE)
+    assert_that(
+        original.status_code,
+        equal_to(200),
+        f"The original {provider} secret is no longer accepted after the masked re-save.",
+    )
+    assert_that(
+        overwritten.status_code,
+        equal_to(401),
+        f"The mask was stored as the {provider} secret by the re-save.",
+    )
+
+
+@pytest.mark.webhook
+@pytest.mark.api
+def test_numeric_gitlab_token_is_saved_and_accepted(
+    assistant, webhook_integration, webhook_utils
+):
+    """A JSON number sent as gitlab_webhook_token is stored as its string form and authenticates."""
+    # @case webhook-secrets-stored-plaintext_TC_006
+    project_assistant = assistant()
+    webhook_id = get_random_name()
+    numeric_token = 1_000_000_000 + secrets.randbelow(9_000_000_000)
+
+    created = webhook_integration(
+        webhook_id,
+        "assistant",
+        project_assistant.id,
+        extra_credentials={"gitlab_webhook_token": numeric_token},
+    )
+
+    assert_that(created, not_none(), "The integration was not created.")
+    accepted = webhook_utils.trigger_gitlab_webhook(
+        webhook_id, token=str(numeric_token), action="open"
+    )
+    rejected = webhook_utils.trigger_gitlab_webhook(
+        webhook_id, token=str(numeric_token + 1), action="open"
+    )
+    assert_that(accepted.status_code, equal_to(200))
+    assert_that(rejected.status_code, equal_to(401))
 
 
 @pytest.mark.webhook

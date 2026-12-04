@@ -39,12 +39,15 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     StateModel,
     prepare_yaml_content,
 )
+from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data import (
+    WORKFLOW_CONTRACTS,
+)
 
 # ---------------------------------------------------------------------------
 # State ids. The backend names them in its messages, so the expected texts below use them.
 # ---------------------------------------------------------------------------
 # /v1/config component behind the contract controls, the Issues panel and Check.
-WORKFLOW_CONTRACTS_COMPONENT_ID = "features:workflowContracts"
+WORKFLOW_CONTRACTS_COMPONENT_ID = WORKFLOW_CONTRACTS
 
 ASSISTANT_ID = "contract_assistant"
 PRODUCER_STATE_ID = "s1"

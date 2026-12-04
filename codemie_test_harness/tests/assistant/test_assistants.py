@@ -50,6 +50,12 @@ from codemie_test_harness.tests.test_data.file_test_data import (
     file_test_data,
     RESPONSE_FOR_TWO_FILES_UPLOADED,
 )
+from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
+    MASK,
+    SENSITIVE_VARIABLE_QUESTION,
+    SENSITIVE_VARIABLE_SYSTEM_PROMPT,
+    build_sensitive_prompt_variable,
+)
 from codemie_test_harness.tests.test_data.output_schema_test_data import output_schema
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -84,6 +90,7 @@ def test_create_assistant(assistant_utils, default_llm):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_all_assistants(search_utils):
     response = search_utils.list_assistants(filters=None)
@@ -95,6 +102,7 @@ def test_get_all_assistants(search_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_prebuilt_assistants(assistant_utils):
     response = assistant_utils.get_prebuilt_assistant()
@@ -144,6 +152,7 @@ def test_get_assistant_context(assistant_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_available_tools(assistant_utils):
     response = assistant_utils.get_assistant_tools()
@@ -188,6 +197,7 @@ def test_get_assistant_by_slug(assistant_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_list_assistants_minimal_response(assistant_utils):
     assistants = assistant_utils.get_assistants()
@@ -601,3 +611,29 @@ def test_docx_tool_extended_functionality(
 
     assert_tool_triggered(Default.DOCX_TOOL, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
+
+
+@pytest.mark.assistant
+@pytest.mark.api
+def test_detail_masks_sensitive_prompt_variable_and_chat_uses_stored_value(
+    assistant_factory, assistant_utils
+):
+    # @case assistant-responses-return-inline-mcp_TC_017
+    variable = build_sensitive_prompt_variable()
+    created = assistant_factory.create(
+        system_prompt=SENSITIVE_VARIABLE_SYSTEM_PROMPT, prompt_variables=[variable]
+    )
+
+    detail = assistant_utils.get_assistant_by_id(created.id)
+
+    assert_that(
+        [(entry.key, entry.default_value) for entry in detail.prompt_variables or []],
+        equal_to([(variable.key, MASK)]),
+        "the detail must mask the sensitive prompt variable",
+    )
+    answer = assistant_utils.ask_assistant(created, SENSITIVE_VARIABLE_QUESTION)
+    assert_that(
+        answer,
+        contains_string(variable.default_value),
+        "the chat must use the stored value of the sensitive variable",
+    )

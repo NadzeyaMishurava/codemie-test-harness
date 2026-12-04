@@ -56,6 +56,11 @@ STANDARD_TABS_PATTERN = re.compile(
 # percent sign (formatMetricValue: toLocaleString, or toFixed(2) + "%").
 HEADROOM_TILE_NUMBER = re.compile(r"^\s*\d[\d,.\s\u00a0\u202f]*%?\s*$")
 
+# What a donut chart widget shows instead of the chart when it has no data (DonutChartWidget).
+CHART_EMPTY_STATE = "No data available"
+# Charts below the fold load once scrolled into view, and a busy stand answers slowly.
+CHART_LOAD_TIMEOUT = 60_000
+
 
 class AnalyticsPage(BasePage):
     """Analytics Dashboard page object."""
@@ -307,6 +312,71 @@ class AnalyticsPage(BasePage):
             expect(self.headroom_summary_tile_value(label)).to_have_text(
                 HEADROOM_TILE_NUMBER
             )
+        return self
+
+    # ── LLM Usage section of the Insights tab ─────────────────────────────────
+
+    def section_heading(self, title: str) -> Locator:
+        """Heading (h2) of an Insights section: LLM Usage, Context Compression, ..."""
+        return self.page.get_by_role("heading", name=title, exact=True, level=2)
+
+    def chart_widget_heading(self, title: str) -> Locator:
+        """Heading (h3) of a chart widget: Requests by Model, Top LLMs by Cost, ..."""
+        return self.page.get_by_role("heading", name=title, exact=True, level=3)
+
+    def chart_widget_card(self, title: str) -> Locator:
+        """Card of a chart widget (AnalyticsWidget).
+
+        The nearest ancestor of the heading that holds the widget's 'Expand widget'
+        button is the card's header row; the card is that row's parent, which also
+        holds the widget content (the chart or its no-data text).
+        """
+        return self.chart_widget_heading(title).locator(
+            "xpath=ancestor::*[.//button[@aria-label='Expand widget']][1]/.."
+        )
+
+    def chart_widget_canvas(self, title: str) -> Locator:
+        """The chart drawn in a chart widget card (a canvas, it has no accessible name)."""
+        return self.chart_widget_card(title).locator("canvas")
+
+    def chart_widget_empty_state(self, title: str) -> Locator:
+        """The no-data text a chart widget shows instead of its chart."""
+        return self.chart_widget_card(title).get_by_text(CHART_EMPTY_STATE)
+
+    def chart_widget_top_n(self, title: str, option: str) -> Locator:
+        """The Top N select of a chart widget, read by the option it shows.
+
+        Scoped to the dropdown's visible label: the same text also sits in a
+        hidden native <option>, which would make a plain text match ambiguous.
+        """
+        return (
+            self.chart_widget_card(title)
+            .locator(".p-dropdown-label")
+            .filter(has_text=re.compile(rf"^{re.escape(option)}$"))
+        )
+
+    @step
+    def should_show_charts_in_section(self, section: str, chart_titles: list[str]):
+        """Verify an Insights section heading and the headings of its chart widgets."""
+        expect(self.section_heading(section)).to_be_visible(timeout=30000)
+        for title in chart_titles:
+            expect(self.chart_widget_heading(title)).to_be_visible()
+        return self
+
+    @step
+    def should_draw_chart_with_data(self, title: str):
+        """Verify a chart widget draws its chart, not the no-data text."""
+        self.chart_widget_heading(title).scroll_into_view_if_needed()
+        expect(self.chart_widget_canvas(title)).to_be_visible(
+            timeout=CHART_LOAD_TIMEOUT
+        )
+        expect(self.chart_widget_empty_state(title)).to_have_count(0)
+        return self
+
+    @step
+    def should_show_top_n_option(self, title: str, option: str):
+        """Verify the Top N select of a chart widget shows the given option."""
+        expect(self.chart_widget_top_n(title, option)).to_be_visible()
         return self
 
     @step

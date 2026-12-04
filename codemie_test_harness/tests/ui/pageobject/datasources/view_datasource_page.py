@@ -24,6 +24,9 @@ from hamcrest import (
 )
 from playwright.sync_api import expect
 from reportportal_client import step
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    RELATIVE_NOTE,
+)
 from codemie_test_harness.tests.ui.pageobject.datasources.datasource_sidebar import (
     DataSourceSidebar,
 )
@@ -632,6 +635,65 @@ class ViewDatasourcePage(BasePage):
             less_than_or_equal_to(upper),
             "Last indexed must equal the reindex trigger time, not a later completion time",
         )
+        return self
+
+    @property
+    def updated_date_value(self):
+        """Date after 'Updated by <name> |' in the header of the details sidebar.
+
+        DataSourceDetails.tsx draws the line only when the datasource has `updated_by`
+        (`<p>Updated by <name></p><span>|</span><p>date</p>`), and the date only when it has
+        `update_date`. A datasource nobody has updated has no such line.
+        """
+        return self.page.get_by_text(re.compile(r"^Updated by ")).locator(
+            "xpath=following-sibling::p[1]"
+        )
+
+    @step
+    def should_see_last_indexed_in_format(
+        self,
+        date_format,
+        trigger_started: datetime,
+        trigger_finished: datetime,
+        tolerance: timedelta = timedelta(minutes=1),
+    ):
+        """'Last indexed' reads '<date in the format> (<relative>)' and is the reindex trigger time.
+
+        The date is read back with the format's own pattern, so the check does not depend on
+        the default format. The relative note must stay.
+        """
+        expect(self.last_indexed_value).to_have_text(
+            re.compile(rf"^{date_format.shape.pattern} {RELATIVE_NOTE}$")
+        )
+        shown = datetime.strptime(
+            self.last_indexed_value.inner_text().split(" (")[0], date_format.strptime
+        )
+        lower = trigger_started.replace(second=0, microsecond=0) - tolerance
+        upper = trigger_finished.replace(second=0, microsecond=0) + tolerance
+        assert_that(
+            shown,
+            greater_than_or_equal_to(lower),
+            "Last indexed must not be earlier than the reindex trigger time",
+        )
+        assert_that(
+            shown,
+            less_than_or_equal_to(upper),
+            "Last indexed must equal the reindex trigger time",
+        )
+        return self
+
+    @step
+    def should_see_updated_date_in_format(self, date_format):
+        """The 'Updated by' line of the details ends with a date in the format, with no relative note."""
+        expect(self.updated_date_value).to_have_text(
+            re.compile(rf"^{date_format.shape.pattern}$")
+        )
+        return self
+
+    @step
+    def should_see_updated_date_equal_to(self, expected: str):
+        """The date of the 'Updated by' line reads exactly the expected, already formatted, text."""
+        expect(self.updated_date_value).to_have_text(expected)
         return self
 
     @step

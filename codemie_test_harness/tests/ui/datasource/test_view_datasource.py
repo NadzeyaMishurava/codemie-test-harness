@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from datetime import datetime
+
 import pytest
 from playwright.sync_api import expect
 
@@ -22,6 +24,13 @@ from codemie_test_harness.tests.ui.pageobject.datasources.datasource_page import
 from codemie_test_harness.tests.ui.pageobject.datasources.view_datasource_page import (
     ViewDatasourcePage,
 )
+from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card import (
+    DateTimeFormatCard,
+)
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    DMY_DOT,
+    to_local,
+)
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     TITLE_VIEW_DATASOURCE,
     SUBTITLE_VIEW_DATASOURCE,
@@ -29,6 +38,8 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceType,
     DataSourceFilterType,
 )
+
+REINDEX_TIMEOUT_SECONDS = 180
 
 
 @pytest.mark.datasource
@@ -174,3 +185,97 @@ def test_view_datasource_delete_button_opens_confirmation_dialog(
     view_page.delete_button.click()
 
     datasource_page.should_see_delete_dialog()
+
+
+# @case consistent-date-format-across-codemie_TC_003
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_datasource_list_dates_follow_chosen_format(page, file_datasource):
+    """Created and Updated of the Data Sources list use the format chosen in Profile, on one line."""
+    DateTimeFormatCard(page).choose_format(DMY_DOT)
+    datasource = file_datasource
+    datasource_page = DataSourcePage(page)
+
+    datasource_page.navigate_to()
+    datasource_page.search_for(datasource.name)
+
+    datasource_page.should_see_row_dates(
+        name=datasource.name,
+        created=DMY_DOT.render(to_local(datasource.created_date)),
+        updated=DMY_DOT.render(to_local(datasource.update_date)),
+    )
+
+
+# @case consistent-date-format-across-codemie_TC_003
+@pytest.mark.gitlab
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_datasource_details_dates_follow_chosen_format_and_keep_relative_note(
+    page, datasource_utils, code_datasource
+):
+    """Last indexed of the details uses the format chosen in Profile and keeps its '(<relative>)' note.
+
+    The reindex is triggered here so that Last indexed exists, as the reindex test of this
+    suite does. The Updated date of the details needs an updated datasource, so it is
+    checked by the test that follows.
+    """
+    DateTimeFormatCard(page).choose_format(DMY_DOT)
+    datasource_page = DataSourcePage(page)
+    view_page = ViewDatasourcePage(page)
+
+    datasource_page.navigate_to()
+    datasource_page.should_see_table_row_with_values(
+        name=code_datasource.name, status=DataSourceStatus.COMPLETED
+    )
+    update_date_before = code_datasource.update_date
+    trigger_started = datetime.now()
+    datasource_page.open_row_action_menu(code_datasource.name)
+    datasource_page.should_see_full_reindex_menu_item()
+    datasource_page.click_full_reindex()
+    trigger_finished = datetime.now()
+    # The shared datasource is COMPLETED before the click: wait for the reindex to start
+    # (update_date changes) so wait_for_indexing cannot return on the old status.
+    datasource_utils.wait_for_update_date_change(
+        code_datasource.id,
+        timeout=REINDEX_TIMEOUT_SECONDS,
+        initial_update_date=update_date_before,
+    )
+    datasource_utils.wait_for_indexing(
+        code_datasource.id, timeout=REINDEX_TIMEOUT_SECONDS
+    )
+
+    datasource_page.navigate_to()
+    datasource_page.should_see_table_row_with_values(
+        name=code_datasource.name, status=DataSourceStatus.COMPLETED
+    )
+    datasource_page.click_datasource_row_by_name(code_datasource.name)
+
+    view_page.should_see_last_indexed_in_format(
+        DMY_DOT, trigger_started, trigger_finished
+    )
+
+
+# @case consistent-date-format-across-codemie_TC_003
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_datasource_details_updated_date_follows_chosen_format(
+    page, updated_file_datasource
+):
+    """The Updated date of the details uses the format chosen in Profile, with no relative note.
+
+    The details draw the 'Updated by' line only for a datasource that has been updated, so
+    the `updated_file_datasource` fixture changes its description through the SDK first.
+    """
+    updated = updated_file_datasource
+    DateTimeFormatCard(page).choose_format(DMY_DOT)
+    datasource_page = DataSourcePage(page)
+    view_page = ViewDatasourcePage(page)
+
+    datasource_page.navigate_to()
+    datasource_page.search_for(updated.name)
+    datasource_page.click_datasource_row_by_name(updated.name)
+
+    view_page.should_see_updated_date_in_format(DMY_DOT)
+    view_page.should_see_updated_date_equal_to(
+        DMY_DOT.render(to_local(updated.update_date))
+    )

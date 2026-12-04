@@ -20,9 +20,29 @@ This module tests the health and accessibility of the Swagger/OpenAPI documentat
 
 import pytest
 import requests
-from hamcrest import assert_that, equal_to, is_in, less_than
+from hamcrest import (
+    assert_that,
+    contains_string,
+    equal_to,
+    has_key,
+    is_in,
+    is_not,
+    less_than,
+)
+
+# The removed user management switch and the sentence that described it in the OpenAPI
+# document; the user_id description the budget usage route carries without it
+# (router_guards/baselines/openapi.json, /v1/analytics/budget_usage).
+REMOVED_SWITCH_NAME = "ENABLE_USER_MANAGEMENT"
+BUDGET_USAGE_PATH = "/v1/analytics/budget_usage"
+BUDGET_USAGE_USER_ID_DESCRIPTION = (
+    "Optional target user ID. When provided, returns budget usage for that user. "
+    "Requires the caller to be a global admin, maintainer, or project admin "
+    "for at least one project the target user belongs to."
+)
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke
@@ -41,6 +61,7 @@ def test_swagger_endpoint_is_accessible(swagger_utils):
 
 
 @pytest.mark.sanity
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke
@@ -111,4 +132,37 @@ def test_openapi_json_endpoint(swagger_utils):
     assert_that(
         openapi_spec.get("info", {}).get("description"),
         equal_to("Smart AI assistant 'CodeMie'"),
+    )
+
+
+# @case remove-enable-user-management-switch_TC_004
+@pytest.mark.smoke
+@pytest.mark.swagger
+@pytest.mark.api
+def test_openapi_json_has_no_user_management_switch(swagger_utils):
+    """The OpenAPI document no longer mentions the removed user management switch.
+
+    The user_id parameter of the budget usage route is always accepted, so its
+    description drops the "Only valid when ENABLE_USER_MANAGEMENT=True." sentence.
+    """
+    response = swagger_utils.get_openapi_json()
+    assert_that(response.status_code, equal_to(200))
+
+    assert_that(
+        response.text,
+        is_not(contains_string(REMOVED_SWITCH_NAME)),
+        f"The OpenAPI document must not mention {REMOVED_SWITCH_NAME}",
+    )
+
+    paths = response.json().get("paths", {})
+    assert_that(paths, has_key(BUDGET_USAGE_PATH))
+    user_id_param = next(
+        param
+        for param in paths[BUDGET_USAGE_PATH]["get"]["parameters"]
+        if param["name"] == "user_id"
+    )
+    assert_that(
+        user_id_param["description"],
+        equal_to(BUDGET_USAGE_USER_ID_DESCRIPTION),
+        "The budget usage user_id description must not carry the switch condition",
     )

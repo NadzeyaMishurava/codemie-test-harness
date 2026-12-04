@@ -41,6 +41,19 @@ def not_selectable_details(base_name: str, reason: str) -> str:
     return f"Model '{base_name}' is not selectable: {reason}"
 
 
+def allowed_model_disabled_message(base_name: str) -> str:
+    """What the platform answers when a Disabled model is added to a project's allowed models."""
+    return (
+        f"Model '{base_name}' is disabled and cannot be added to allowed_models; "
+        "choose an available model"
+    )
+
+
+def default_model_disabled_message(base_name: str) -> str:
+    """What the platform answers when a Disabled model is the project default being saved."""
+    return f"default_model '{base_name}' is disabled; choose an available default model"
+
+
 def unknown_model_name() -> str:
     """A base name that is in no catalog."""
     return f"{get_random_name()}-unknown-model"

@@ -27,6 +27,7 @@ Following the same architecture as other page objects in the framework:
 - Robust error handling and graceful degradation
 """
 
+import json
 import re
 from typing import List
 
@@ -45,6 +46,9 @@ from codemie_test_harness.tests.ui.pageobject.components.generated_files import 
 )
 from codemie_test_harness.tests.ui.pageobject.components.tool_output_preview import (
     ToolOutputPreview,
+)
+from codemie_test_harness.tests.ui.pageobject.chats.chat_datasource_selector import (
+    ChatDatasourceSelector,
 )
 from codemie_test_harness.tests.ui.pageobject.chats.configuration_panel import (
     ConfigurationPanel,
@@ -485,6 +489,11 @@ class ChatPage(BasePage):
     def chat_configuration_panel(self):
         """Chat configuration component."""
         return ConfigurationPanel(self.page)
+
+    @property
+    def datasources(self) -> ChatDatasourceSelector:
+        """Datasource selector of the chat: the Configuration panel field and the toolbar button."""
+        return ChatDatasourceSelector(self.page)
 
     # ==================== NAVIGATION METHODS ====================
 
@@ -992,6 +1001,74 @@ class ChatPage(BasePage):
     def type_message_without_sending(self, message: str):
         """Type a message without sending it."""
         self.chat_input.fill(message)
+        return self
+
+    @step
+    def tag_assistant_without_sending(self, assistant_name: str):
+        """Type `@` and pick the assistant from the mention list; nothing is sent."""
+        self.chat_input.fill(f"@{assistant_name}")
+        self._dismiss_release_notification_if_present()
+        self.get_assistant_item_in_list(assistant_name).click()
+        return self
+
+    @step
+    def remove_assistant_tag(self):
+        """Delete the tag from the prompt: the prompt held only the tag, so emptying it removes it."""
+        self.chat_input.fill("")
+        return self
+
+    @step
+    def should_have_empty_prompt(self):
+        """The prompt holds no text, so no tag is left in it."""
+        expect(self.chat_input).to_have_text("")
+        return self
+
+    @step
+    def seed_local_storage(self, key: str, value):
+        """Write `value`, serialized as JSON, under `key` in the local storage of the current page."""
+        self.page.evaluate(
+            "([key, value]) => localStorage.setItem(key, value)",
+            [key, json.dumps(value)],
+        )
+        return self
+
+    @step
+    def should_show_shared_conversation_view(self):
+        """The read-only shared conversation page is open (so an absent control is not an empty page)."""
+        expect(
+            self.page.get_by_role("heading", name="Shared Conversation")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_show_workflow_details_button(self):
+        """The header shows the workflow variant (Workflow Details instead of Configuration)."""
+        expect(
+            self.page.get_by_role("button", name="View workflow details")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_carry_context_override(self, request: Request, datasource_ids: list):
+        """The captured model request carries `context_override` with exactly these ids."""
+        sent = request.post_data_json.get("context_override") or []
+        # The app sends a flat list of ids; an object entry is read by its id
+        sent_ids = [item["id"] if isinstance(item, dict) else item for item in sent]
+        assert_that(
+            sorted(sent_ids),
+            equal_to(sorted(datasource_ids)),
+            "context_override of the model request",
+        )
+        return self
+
+    @step
+    def should_not_carry_context_override(self, request: Request):
+        """The captured model request has no `context_override` field."""
+        assert_that(
+            "context_override" in request.post_data_json,
+            equal_to(False),
+            f"model request body has context_override: {request.post_data_json}",
+        )
         return self
 
     @step
@@ -1671,6 +1748,12 @@ class ChatPage(BasePage):
         counter_text = self.get_message_history_counter_text()
         # Counter format is "X / Y" where Y is the total count
         assert_that(counter_text, equal_to(f"{expected_count} / {expected_count}"))
+        return self
+
+    @step
+    def should_have_left_chat(self, chat_id: str):
+        """The browser is no longer on the page of the chat with this id."""
+        expect(self.page).not_to_have_url(f"{self.page_url}/{chat_id}")
         return self
 
     @step

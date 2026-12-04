@@ -30,6 +30,7 @@ from codemie_test_harness.tests.test_data.skill_test_data import (
 
 @pytest.mark.smoke
 @pytest.mark.skill
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.sanity
 def test_create_skill(skill):
@@ -48,6 +49,7 @@ def test_create_skill(skill):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.skill
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_skill_by_id(skill, skill_utils):
     """Test retrieving skill by ID."""
@@ -79,6 +81,7 @@ def test_list_skills(skill, skill_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.skill
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_update_skill_all_fields(skill, skill_utils):
     """Test updating all skill fields at once."""

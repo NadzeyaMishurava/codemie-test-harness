@@ -22,6 +22,7 @@ reusable data factories for consistent testing.
 Architecture follows the same patterns as other test data modules in the framework.
 """
 
+import os
 from dataclasses import dataclass
 
 
@@ -145,3 +146,33 @@ COMMON_TEST_MESSAGES = {
 
 # Draft preservation tests
 DRAFT_TEXT = "Draft prompt not yet submitted"
+
+
+# ==================== BUNDLED AI/RUN ASSISTANT ICONS ====================
+
+# The frontend serves these three AI/Run icons from its own bundle instead of the public
+# GitHub Pages site (src/utils/iconUrl.ts, BUNDLED_AI_RUN_ASSETS).
+AI_RUN_ICONS_URL = "https://epam-gen-ai-run.github.io/ai-run-install/docs/assets/ai/"
+BUNDLED_AI_RUN_ICON_FILES = (
+    "chat_bot.png",
+    "ai-run-codemie-new.png",
+    "ai-run-codemie-logo-dark_bg.svg",
+)
+# The app takes this slug from its build setting (VITE_CHATBOT_ASSISTANT_SLUG), so it differs per
+# deployment: set CHATBOT_ASSISTANT_SLUG when the stand uses another one, "chatbot" is the default.
+CHATBOT_ASSISTANT_SLUG = os.getenv("CHATBOT_ASSISTANT_SLUG", "chatbot")
+CHATBOT_ICON_FILE = "chat_bot.png"
+# Legacy FAQ slug of the navigation menu page object (Menu.faq_assistant_link)
+FAQ_ASSISTANT_SLUG = "codemie-onboarding"
+FAQ_ICON_FILE = "ai-run-codemie-new.png"
+
+
+def sidebar_assistant_name(assistant_name: str) -> str:
+    """Name the navigation shows for a prebuilt assistant: the 'AI/Run' prefix is removed
+    (NavigationPinnedSection.tsx, normalizeName)."""
+    return " ".join(assistant_name.replace("AI/Run", "").split())
+
+
+def bundled_icon_stem(icon_file: str) -> str:
+    """File name without its extension; the bundler adds a content hash to it."""
+    return icon_file.rsplit(".", 1)[0]

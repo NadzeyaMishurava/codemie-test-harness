@@ -125,6 +125,30 @@ def public_git_datasource_with_integration(
 
 
 @pytest.fixture
+def updated_file_datasource(datasource_utils, default_embedding_llm):
+    """Function-scoped file datasource whose description was changed through the SDK.
+
+    The details page draws the 'Updated by' line only for an updated datasource. The
+    yielded entity is read back after the update, so its `update_date` is the current one.
+    Teardown deletes it via the API and never raises.
+    """
+    datasource = datasource_utils.create_file_datasource(
+        name=get_random_name(),
+        description="[Autotest] Updated date format",
+        files=[_TXT_FILE],
+        embeddings_model=default_embedding_llm.base_name,
+    )
+    try:
+        datasource_utils.update_file_datasource(
+            datasource.id,
+            description="[Autotest] Updated date format, description changed",
+        )
+        yield datasource_utils.get_datasource(datasource.id)
+    finally:
+        datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
 def cleanup_file_datasources():
     """Track datasource names created during a test and delete them in teardown.
 

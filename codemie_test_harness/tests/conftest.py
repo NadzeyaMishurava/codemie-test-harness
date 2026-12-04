@@ -97,7 +97,9 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    CATALOG_TEST_SERVER_URL,
     catalog_entry_create_request,
 )
 from codemie_test_harness.tests.utils.gitlab_seed import (
@@ -677,28 +679,59 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True):
+    def _create(name=None, is_public=True, is_active=True, url=CATALOG_TEST_SERVER_URL):
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public)
+            catalog_entry_create_request(name=name, is_public=is_public, url=url)
         )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
-            )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
@@ -1224,8 +1257,10 @@ def maintainer_client(maintainer_user):
 
 
 @pytest.fixture
-def orphaned_creator_budget(keycloak_utils, user_utils, client):
+def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """Platform budget whose creator's backend record is deleted right after creation.
+    The budget is deleted after the test (as the maintainer behind ``manual_budgets``, since
+    its creator is gone).
 
     AC-7/AC-13: ``created_by`` keeps the (now unresolvable) id, so every endpoint that
     returns ``created_by_name`` must come back falsy with no error. Deleting only the
@@ -1245,6 +1280,7 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
             UserUtils(user.client).wait_until_user_management_effective()
             budget_id = f"autotest-orphan-{uid}"
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
+            manual_budgets.track(budget_id)
         finally:
             # The backend row goes first; leaving the block then removes the auth-server user.
             LocalUserUtils(client).delete_user_by_id(user.user_id)
@@ -2679,7 +2715,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
 def workflow_with_assistant(workflow, default_llm):
     """Create workflow with specific assistant id"""
 
-    def _create_workflow(assistant, prompt):
+    def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
             id=assistant.name,
             model=default_llm.base_name,
@@ -2691,7 +2727,11 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(assistant_model=assistant_model, state_model=state_model)
+        return workflow(
+            assistant_model=assistant_model,
+            state_model=state_model,
+            project_name=project_name,
+        )
 
     return _create_workflow
 
@@ -3367,13 +3407,14 @@ def draft_assistant(
 ):
     """Factory: an assistant of the submitter that was never published."""
 
-    def _create(name=None, categories=None, mcp_servers=None):
+    def _create(name=None, categories=None, mcp_servers=None, assistant_ids=None):
         assistant = marketplace_submitter.create_assistant(
             build_marketplace_submission(
                 marketplace_core_gates,
                 name=name,
                 categories=categories,
                 mcp_servers=mcp_servers,
+                assistant_ids=assistant_ids,
             )
         )
         marketplace_assistants_to_delete.append(assistant)
@@ -3441,8 +3482,10 @@ def approved_assistant(
     background after the approval, and the UI tests look for the card straight away.
     """
 
-    def _create(name=None, categories=None):
-        assistant = pending_assistant(name=name, categories=categories)
+    def _create(name=None, categories=None, mcp_servers=None):
+        assistant = pending_assistant(
+            name=name, categories=categories, mcp_servers=mcp_servers
+        )
         version = marketplace_management_utils.get_detail(
             assistant.id
         ).marketplace_version

@@ -22,8 +22,14 @@ from codemie_test_harness.tests.ui.pageobject.analytics.analytics_page import (
 from codemie_test_harness.tests.ui.pageobject.analytics.cli_analytics_page import (
     CLIAnalyticsPage,
 )
+from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card import (
+    DateTimeFormatCard,
+)
 from codemie_test_harness.tests.ui.test_data.analytics_test_data import (
     CLIAnalyticsSection,
+)
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    MDY_SLASH_12H,
 )
 
 
@@ -89,3 +95,21 @@ def test_cli_analytics_tool_success_dash_when_no_tool_calls(
 
     user_modal = cli_analytics.open_first_user_modal()
     user_modal.should_show_tool_success_dash()
+
+
+# @case consistent-date-format-across-codemie_TC_008
+@pytest.mark.ui
+@pytest.mark.cli_analytics
+def test_cli_analytics_dates_follow_chosen_twelve_hour_format(
+    page, cli_analytics_session
+):
+    """The Sessions table and the date filter use the 12-hour format chosen in Profile."""
+    DateTimeFormatCard(page).choose_format(MDY_SLASH_12H)
+    cli_analytics = CLIAnalyticsPage(page).navigate_to()
+
+    cli_analytics.filter_by_project(cli_analytics_session.project)
+    cli_analytics.pick_filter_start_time()
+    cli_analytics.should_show_filter_start_in_format(MDY_SLASH_12H.picker_shape)
+
+    cli_analytics.open_section(CLIAnalyticsSection.SESSIONS)
+    cli_analytics.should_show_session_dates_in_format(MDY_SLASH_12H.shape)

@@ -586,6 +586,14 @@ class AssistantViewPage:
     # --------------------------
 
     @step
+    def open_by_id(self, assistant_id: str):
+        """Open the details page of an assistant by its id (/assistants/<id>), the route the
+        app keeps next to the readable /assistants/<project>/<slug> one."""
+        self.page.goto(f"/assistants/{assistant_id}")
+        expect(self.page_title).to_be_visible(timeout=15000)
+        return self
+
+    @step
     def click_assistant_id_copy_button(self):
         """Click the copy button for assistant ID."""
         self.overview_assistant_id_copy_button.click()

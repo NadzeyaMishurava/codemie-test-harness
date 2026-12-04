@@ -48,6 +48,9 @@ from codemie_test_harness.tests.ui.pageobject.analytics.analytics_page import (
     AnalyticsPage,
 )
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
+    OptionsMenu,
+)
 
 
 class ProjectDetailsPage(BasePage):
@@ -400,6 +403,20 @@ class ProjectDetailsPage(BasePage):
         modal = UnifiedProjectBudgetModalPage(self.page)
         modal.should_be_visible()
         return modal
+
+    @step
+    def open_member_details(self, email: str):
+        """On the Members tab, open the row action menu of the member with this e-mail and
+        choose 'Details'."""
+        menu_button = self.member_row(email).get_by_role(
+            "button", name=re.compile(r"^More options")
+        )
+        expect(menu_button).to_be_visible(timeout=15000)
+        menu_button.click()
+        options_menu = OptionsMenu(self.page)
+        options_menu.should_list_item("Details")
+        options_menu.choose_item("Details")
+        return self
 
     # ── Assertions ────────────────────────────────────────────────────────────
 

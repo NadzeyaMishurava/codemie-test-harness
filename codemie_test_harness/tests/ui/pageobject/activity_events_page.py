@@ -26,6 +26,10 @@ from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    ACTIVITY_EVENT_PICKER_VALUE,
+    ACTIVITY_EVENT_TIMESTAMP,
+)
 
 # A humanized attribute label of the expanded detail: 'Project name: ', never 'project_name: '
 HUMANIZED_LABEL = re.compile(r"[A-Z][A-Za-z]*( [A-Za-z]+)*: ")
@@ -77,6 +81,14 @@ class ActivityEventsPage(BasePage):
             domain: Option text to select, e.g. 'user_management'.
         """
         return self.page.get_by_role("option", name=domain)
+
+    def date_picker_input(self, label: str):
+        """Text input of the 'From' or 'To' date picker (the label wraps the input)."""
+        return (
+            self.page.locator("label")
+            .filter(has=self.page.get_by_text(label, exact=True))
+            .locator("input")
+        )
 
     @property
     def first_row(self):
@@ -169,6 +181,26 @@ class ActivityEventsPage(BasePage):
         expect(self.first_row_detail).to_contain_text(HUMANIZED_LABEL)
         expect(self.first_row_detail).not_to_contain_text(RAW_KEY_LABEL)
         expect(self.first_row_detail).not_to_contain_text(JSON_BRACES)
+        return self
+
+    @step
+    def should_show_timestamps_in_fixed_format(self):
+        """Every 'When' cell reads 'MM/DD/YYYY, HH:mm:ss', whatever date format the user chose."""
+        expect(self.table_rows.first).to_be_visible(timeout=15000)
+        expect(self.first_row).to_contain_text(ACTIVITY_EVENT_TIMESTAMP)
+        expect(
+            self.table_rows.filter(has_not_text=ACTIVITY_EVENT_TIMESTAMP),
+            "Every row should show its timestamp in the fixed format",
+        ).to_have_count(0)
+        return self
+
+    @step
+    def should_keep_picker_format(self):
+        """After a date is picked, the 'From' picker reads 'MM/DD/YYYY HH:mm' (24 h)."""
+        field = self.date_picker_input("From")
+        field.click()
+        self.page.locator(".react-datepicker__time-list-item").first.click()
+        expect(field).to_have_value(ACTIVITY_EVENT_PICKER_VALUE)
         return self
 
     @step

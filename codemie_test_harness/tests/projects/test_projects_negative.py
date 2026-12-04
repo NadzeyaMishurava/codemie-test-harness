@@ -28,6 +28,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 
 @pytest.mark.project
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.oss_standalone
 def test_create_project_with_duplicate_name(project_utils, project):

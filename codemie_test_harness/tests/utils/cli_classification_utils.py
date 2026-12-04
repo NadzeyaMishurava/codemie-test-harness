@@ -66,7 +66,6 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.cli_gate_utils import Batch, make_batch
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.logger_util import setup_logger
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 logger = setup_logger(__name__)
 
@@ -515,9 +514,9 @@ class Provisioner:
         name = get_project_create_data()["name"]
         self._admin_utils.create_project(name)
         self._projects.append(name)
-        ProjectUtils(self._admin_client).update_project(
-            name, cli_analytics_enabled=enabled
-        )
+        # The platform admin that created the project sets the flag. The run's own admin was
+        # promoted seconds ago, and a replica whose user cache is stale still answers it 403.
+        self._project_utils.update_project(name, cli_analytics_enabled=enabled)
         for member in members:
             self._user_utils.assign_user_to_project(member.user_id, name)
         if members:

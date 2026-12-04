@@ -179,8 +179,9 @@ def budget_for_creator_state(request, budget_creator, admin_budget_utils):
 
     ``request.param`` is one of ``"named"``, ``"system"``, ``"unresolved"``.
     ``orphaned_creator_budget`` (tests/conftest.py) is requested lazily, only for the
-    ``"unresolved"`` state, so the other two states don't pay for provisioning and
-    deleting an extra user. There is no "unnamed" (username-fallback) state here: see
+    ``"unresolved"`` state, and ``manual_budgets`` (which provisions a maintainer user) only
+    for ``"named"``, so the other states don't pay for provisioning and deleting an extra
+    user. There is no "unnamed" (username-fallback) state here: see
     ``budget_creator``'s docstring for why that state cannot be produced live on this
     stand.
     """
@@ -189,6 +190,7 @@ def budget_for_creator_state(request, budget_creator, admin_budget_utils):
         user_client, display_name = budget_creator(get_random_name())
         budget_id = f"autotest-cs-{secrets.token_hex(4)}"
         AdminBudgetUtils(user_client).create_budget(budget_id, "platform")
+        request.getfixturevalue("manual_budgets").track(budget_id)
         return budget_id, display_name
     if state == "system":
         return admin_budget_utils.find_preconfigured_budget()["budget_id"], None
@@ -252,6 +254,20 @@ def user_id(user_client):
     return user_client.users.about_me().user_id
 
 
+def _release_budget(
+    admin_budget_utils, lite_llm_budget_utils, user_id, category, budget_id
+):
+    """Unassign the user, delete the budget in CodeMie and LiteLLM, then sync.
+
+    Every step runs even when an earlier one raises; the failure is raised at the end.
+    """
+    with ExitStack() as steps:
+        steps.callback(admin_budget_utils.sync_budgets)
+        steps.callback(lite_llm_budget_utils.delete_budget, budget_id)
+        steps.callback(admin_budget_utils.delete_budget_quietly, budget_id)
+        steps.callback(admin_budget_utils.unassign_user_budget, user_id, category)
+
+
 @pytest.fixture(scope="function")
 def assigned_platform_budget(
     admin_budget_utils,
@@ -273,9 +289,9 @@ def assigned_platform_budget(
     admin_budget_utils.create_budget(budget_id, "platform")
     admin_budget_utils.assign_user_budget(user_id, "platform", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "platform")
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "platform", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
@@ -302,9 +318,9 @@ def assigned_cli_budget(
     admin_budget_utils.create_budget(budget_id, "cli")
     admin_budget_utils.assign_user_budget(user_id, "cli", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "cli")
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "cli", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
@@ -325,9 +341,9 @@ def assigned_premium_budget(
     admin_budget_utils.create_budget(budget_id, "premium_models")
     admin_budget_utils.assign_user_budget(user_id, "premium_models", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "premium_models")
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "premium_models", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
@@ -473,6 +489,24 @@ def keycloak_user_1(keycloak_utils, lite_llm_budget_utils):
 @pytest.fixture(scope="function")
 def keycloak_user_2(keycloak_utils, lite_llm_budget_utils):
     yield from _budget_user(keycloak_utils, lite_llm_budget_utils)
+
+
+@pytest.fixture(scope="function")
+def regular_budget_user(keycloak_utils, lite_llm_budget_utils):
+    """Logged-in user with no platform role (not an admin), so analytics reads use the
+    restricted access scope; yields a LoggedInUser.
+
+    After the user is deleted, the LiteLLM customers the budgets created for it are removed.
+    """
+    email = user_email("budget")
+    with new_logged_in_user(keycloak_utils, email, admin=False, strict=True) as user:
+        yield user
+    for customer_id in (
+        email,
+        f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}",
+        f"{email}_{DEFAULT_CLI_BUDGET_ID}",
+    ):
+        lite_llm_budget_utils.delete_customer(customer_id)
 
 
 @pytest.fixture(scope="function")

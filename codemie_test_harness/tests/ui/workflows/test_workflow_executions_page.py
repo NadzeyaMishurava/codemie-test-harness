@@ -31,7 +31,20 @@ import pytz
 from playwright.sync_api import expect
 from tzlocal import get_localzone
 
-from codemie_test_harness.tests.ui.pageobject.workflows import WorkflowExecutionsPage
+from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card import (
+    DateTimeFormatCard,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows import (
+    WorkflowExecutionsPage,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
+    WorkflowsPage,
+)
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    DEFAULT_FORMAT,
+    NON_DEFAULT_FORMATS,
+    to_local,
+)
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 
@@ -71,12 +84,18 @@ def open_execution(page, executions):
 @pytest.mark.ui
 @pytest.mark.prod_regression
 def test_workflow_executions_page_structure(open_execution, test_workflow):
-    """Test that all main page elements are visible and properly structured."""
+    # @case runtime-contract-findings-execution-view_TC_011
+    """Test that all main page elements are visible and properly structured.
+
+    The workflow has no contracts, so its run renders as before runtime findings: no
+    findings summary, no row chip and no canvas badge.
+    """
     executions_page, _ = open_execution()
 
     executions_page.should_be_on_workflow_executions_page()
     executions_page.should_have_all_main_sections_visible()
     executions_page.should_have_workflow_title(test_workflow.name)
+    executions_page.findings.should_have_no_findings()
 
 
 @pytest.mark.workflow
@@ -185,12 +204,65 @@ def test_execution_status_and_metadata_display(open_execution):
     utc_created = pytz.utc.localize(executions[0].created_date)
     utc_updated = pytz.utc.localize(executions[0].updated_date)
 
+    # A fresh browser has no stored preference, so the dialog shows the default format.
     executions_page.should_have_started_time(
-        utc_created.astimezone(get_localzone()).strftime("%m/%d/%Y, %H:%M")
+        DEFAULT_FORMAT.render(utc_created.astimezone(get_localzone()))
     )
     executions_page.should_have_finished_time(
-        utc_updated.astimezone(get_localzone()).strftime("%m/%d/%Y, %H:%M")
+        DEFAULT_FORMAT.render(utc_updated.astimezone(get_localzone()))
     )
+
+
+# @case consistent-date-format-across-codemie_TC_002
+@pytest.mark.workflow
+@pytest.mark.workflow_execution
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "date_format", NON_DEFAULT_FORMATS, ids=[f.id for f in NON_DEFAULT_FORMATS]
+)
+def test_execution_dates_follow_chosen_format_and_survive_reload(
+    page, open_execution, date_format
+):
+    """Started and Finished of the Info dialog use the format chosen in Profile, also after a reload."""
+    profile = DateTimeFormatCard(page).choose_format(date_format)
+    profile.should_store_format(date_format.id)
+
+    executions_page, executions = open_execution()
+    started = date_format.render(to_local(executions[0].created_date))
+    finished = date_format.render(to_local(executions[0].updated_date))
+
+    executions_page.open_info_dialog()
+    executions_page.should_have_started_time(started)
+    executions_page.should_have_finished_time(finished)
+
+    executions_page.refresh_page()
+    executions_page.open_info_dialog()
+    executions_page.should_have_started_time(started)
+    executions_page.should_have_finished_time(finished)
+
+
+# @case consistent-date-format-across-codemie_TC_002
+@pytest.mark.workflow
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "date_format", NON_DEFAULT_FORMATS, ids=[f.id for f in NON_DEFAULT_FORMATS]
+)
+def test_workflow_version_selector_dates_follow_format_chosen_without_reload(
+    page, workflow_with_history, date_format
+):
+    """The version selector shows '[NN] - <date>' in the format picked in Profile.
+
+    The format is picked, then the workflow screen is reached by menu and card clicks only
+    (no page.goto and no reload), so the choice has to apply to the already running app.
+    """
+    DateTimeFormatCard(page).choose_format(date_format).go_to_workflows_page()
+    workflows_page = WorkflowsPage(page)
+    workflows_page.search_workflows(workflow_with_history.name)
+    edit_page = workflows_page.edit_workflow(workflow_with_history.name)
+    edit_page.should_be_on_edit_workflow_page()
+
+    popup = edit_page.open_yaml_panel().open_version_history_popup()
+    popup.should_have_version_entry_dates_in_format(date_format.shape)
 
 
 @pytest.mark.workflow

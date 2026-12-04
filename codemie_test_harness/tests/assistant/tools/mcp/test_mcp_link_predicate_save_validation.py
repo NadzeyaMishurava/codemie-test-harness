@@ -17,20 +17,29 @@
 A link is an mcp_servers entry that is enabled, carries ``mcp_config_id`` and does not
 use its own configuration. Only links are run through the catalog-availability and
 duplicate checks on save; a disabled or custom-config entry is never checked, even
-when its ``mcp_config_id`` points at a catalog entry that no longer exists.
+when its ``mcp_config_id`` points at a catalog entry that no longer exists. Such an entry
+still saves, but is stored by the delete rule: a disabled entry of a missing config is not
+stored, a custom copy is stored without the id. An assistant save refused for an
+unavailable link tells the user where to remove the server.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, has_length
 from requests import HTTPError
 
 from codemie_sdk.models.assistant import AssistantUpdateRequest
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     DUPLICATE_CATALOG_MESSAGE,
-    catalog_unavailable_message,
     link_server,
 )
+from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
+    assistant_catalog_unavailable_message,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import (
+    entry_shape,
+    unavailable_catalog_config,
+)
 
 
 @pytest.fixture
@@ -56,14 +65,33 @@ def _update_mcp_servers(assistant_utils, assistant, mcp_servers):
     )
 
 
+def _save_with_servers(assistant_factory, assistant_utils, mcp_servers, write_path):
+    """Save ``mcp_servers`` on a new assistant (create) or on an existing one (update, as a
+    stale editor would); returns the full stored assistant."""
+    if write_path == "create":
+        created = assistant_factory.create(mcp_servers=mcp_servers)
+        return assistant_utils.get_assistant_by_id(created.id)
+    created = assistant_factory.create()
+    _update_mcp_servers(
+        assistant_utils, assistant_utils.get_assistant_by_id(created.id), mcp_servers
+    )
+    return assistant_utils.get_assistant_by_id(created.id)
+
+
 @pytest.mark.assistant
 @pytest.mark.mcp
 @pytest.mark.api
+@pytest.mark.parametrize("write_path", ["create", "update"])
 @pytest.mark.parametrize(
-    "enabled, use_custom_config",
+    "enabled, use_custom_config, expected_stored",
     [
-        pytest.param(False, False, id="disabled_dead_id_saves"),
-        pytest.param(True, True, id="custom_config_dead_id_saves"),
+        pytest.param(False, False, lambda name: [], id="disabled_dead_id_saves"),
+        pytest.param(
+            True,
+            True,
+            lambda name: [(name, True, True, None)],
+            id="custom_config_dead_id_saves",
+        ),
     ],
 )
 def test_disabled_or_custom_config_dead_catalog_id_saves(
@@ -72,8 +100,11 @@ def test_disabled_or_custom_config_dead_catalog_id_saves(
     dead_catalog_config_id,
     enabled,
     use_custom_config,
+    expected_stored,
+    write_path,
 ):
     # @case mcp-link-predicate-save-validation_TC_001
+    # @case mcp-servers-as-rows-catalog_TC_008
     server_name = get_random_name()
     server = link_server(
         name=server_name,
@@ -82,17 +113,18 @@ def test_disabled_or_custom_config_dead_catalog_id_saves(
         use_custom_config=use_custom_config,
     )
 
-    created = assistant_factory.create(mcp_servers=[server])
-    # assistant_factory.create()/assistant_utils.create_assistant() returns the
-    # minimal list-response entity (client.assistants.list(minimal_response=True) by
-    # default); mcp_servers only exists on the full Assistant detail object.
-    full = assistant_utils.get_assistant_by_id(created.id)
+    # The save itself must succeed (never a 500): the entry is not a link.
+    full = _save_with_servers(assistant_factory, assistant_utils, [server], write_path)
 
-    assert_that(len(full.mcp_servers), equal_to(1))
-    stored = full.mcp_servers[0]
-    assert_that(stored.mcp_config_id, equal_to(dead_catalog_config_id))
-    assert_that(stored.enabled, equal_to(enabled))
-    assert_that(stored.use_custom_config, equal_to(use_custom_config))
+    # A disabled entry of a missing config is not stored; a custom copy is stored
+    # without the dead id.
+    expected = expected_stored(server_name)
+    assert_that(full.mcp_servers, has_length(len(expected)))
+    assert_that(
+        entry_shape(full.mcp_servers),
+        equal_to(expected),
+        "stored entries after the delete rule",
+    )
 
 
 @pytest.mark.assistant
@@ -121,7 +153,32 @@ def test_re_enabling_dead_catalog_id_entry_fails(
     assert_that(response.status_code, equal_to(400), response.text)
     assert_that(
         response.json()["error"]["message"],
-        equal_to(catalog_unavailable_message(server_name)),
+        equal_to(assistant_catalog_unavailable_message(server_name)),
+    )
+
+
+@pytest.mark.assistant
+@pytest.mark.mcp
+@pytest.mark.api
+@pytest.mark.parametrize("catalog_state", ["missing", "inactive", "not_public"])
+def test_assistant_save_refused_for_unavailable_catalog_link_names_where_to_look(
+    client, assistant_utils, catalog_mcp_config, catalog_state
+):
+    # @case mcp-servers-as-rows-catalog_TC_013
+    config = unavailable_catalog_config(client, catalog_mcp_config, catalog_state)
+    server_name = get_random_name()
+
+    with pytest.raises(HTTPError) as exc_info:
+        assistant_utils.create_assistant(
+            mcp_servers=[link_server(name=server_name, mcp_config_id=config.id)]
+        )
+
+    response = exc_info.value.response
+    assert_that(response.status_code, equal_to(400), response.text)
+    assert_that(
+        response.json()["error"]["message"],
+        equal_to(assistant_catalog_unavailable_message(server_name)),
+        "one message, with the location hint, for every reason",
     )
 
 

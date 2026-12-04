@@ -96,6 +96,7 @@ def pytest_generate_tests(metafunc):
 @pytest.mark.smoke
 @pytest.mark.workflow
 @pytest.mark.search
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_search_workflows_by_filters(
     search_utils, test_case_data, workflow_name_for_search

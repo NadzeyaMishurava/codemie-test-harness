@@ -65,6 +65,10 @@ from codemie_test_harness.tests.test_data.workflow_validation_messages import (
     JSON_MISSING_STATES_NEXT_SWITCH_CASES_CONDITION,
     JSON_MISSING_STATES_NEXT_SWITCH_CASES_STATE_ID,
     JSON_INVALID_YAML_FORMAT,
+    JSON_INPUT_SCHEMA_NOT_PARSEABLE,
+    JSON_INPUT_SCHEMA_NO_PROPERTIES,
+    JSON_INPUT_SCHEMA_TOO_LARGE,
+    JSON_INPUT_SCHEMA_TOO_DEEP,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
@@ -161,6 +165,16 @@ JSON_VALIDATION_TEST_DATA = [
         JSON_MISSING_STATES_NEXT_SWITCH_CASES_STATE_ID,
     ),
     ("invalid_yaml_format.yaml", JSON_INVALID_YAML_FORMAT),
+    # @case workflow-node-contract-save-validation_TC_021
+    ("invalid_assistant_id_with_contract_error.yaml", JSON_INVALID_ASSISTANT_ID),
+    # @case workflow-node-contract-save-validation_TC_021
+    ("invalid_input_schema_unparseable.yaml", JSON_INPUT_SCHEMA_NOT_PARSEABLE),
+    # @case workflow-node-contract-save-validation_TC_021
+    ("invalid_input_schema_shape.yaml", JSON_INPUT_SCHEMA_NO_PROPERTIES),
+    # @case workflow-node-contract-save-validation_TC_029
+    ("invalid_input_schema_too_large.yaml", JSON_INPUT_SCHEMA_TOO_LARGE),
+    # @case workflow-node-contract-save-validation_TC_029
+    ("invalid_input_schema_too_deep.yaml", JSON_INPUT_SCHEMA_TOO_DEEP),
 ]
 
 # Path to invalid config yamls (relative to repo root)

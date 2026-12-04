@@ -23,6 +23,8 @@ Locators derived from live UI inspection on 2026-08-18.
 The sidebar renders as a complementary landmark with nested navigation lists.
 """
 
+import re
+
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -32,7 +34,23 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 class SettingsSidebarPage(BasePage):
     """Settings sidebar shared component — Administration navigation items."""
 
+    # The Settings page itself: '/settings/administration' alone is not a page, the
+    # sidebar with the Administration items is rendered on the profile tab.
+    PATH = "/settings/profile"
+
     # ── Locators ──────────────────────────────────────────────────────────────
+
+    @property
+    def settings_heading(self):
+        """'Settings' heading at the top of the sidebar."""
+        return self.page.get_by_role("heading", name="Settings", exact=True, level=2)
+
+    @property
+    def profile_user_id(self):
+        """User id line of the profile card on the Profile tab. It is empty until the current
+        user (GET v1/user) is loaded; the role flags the sidebar is built from arrive in the
+        same response."""
+        return self.page.locator('[data-onboarding="profile-card"]').locator("p")
 
     @property
     def administration_section_button(self):
@@ -69,6 +87,26 @@ class SettingsSidebarPage(BasePage):
         return self.page.get_by_role("button", name=item_name)
 
     # ── Actions ───────────────────────────────────────────────────────────────
+
+    @step
+    def navigate_to(self):
+        """Open the Settings page and wait for its sidebar and for the current user.
+
+        Before the user is loaded the sidebar already lists 'Projects management' (it is
+        added for every role), so the role-dependent items can only be checked, present or
+        absent, once the profile card shows the user id.
+        """
+        self.page.goto(self.PATH)
+        expect(self.settings_heading).to_be_visible(timeout=15000)
+        expect(self.profile_user_id).to_have_text(re.compile(r"\S"), timeout=15000)
+        return self
+
+    @step
+    def open_sidebar_item(self, item: str):
+        """Click a named sidebar item, e.g. 'Users management'."""
+        expect(self._sidebar_item(item)).to_be_visible(timeout=10000)
+        self._sidebar_item(item).click()
+        return self
 
     @step
     def expand_administration_section(self):

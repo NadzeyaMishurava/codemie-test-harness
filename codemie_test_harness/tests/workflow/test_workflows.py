@@ -50,6 +50,7 @@ from codemie_test_harness.tests.utils.yaml_utils import AssistantModel, StateMod
 
 
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 def test_list_workflows(search_utils):
@@ -159,6 +160,7 @@ def test_list_workflows(search_utils):
 
 
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.smoke
 def test_workflow_with_json_output_schema(default_llm, workflow, workflow_utils):

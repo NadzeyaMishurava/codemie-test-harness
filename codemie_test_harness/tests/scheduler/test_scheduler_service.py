@@ -221,6 +221,7 @@ class TestSchedulerValidIntegrations:
 class TestSchedulerInvalidIntegrations:
     """Tests for invalid scheduler integrations - verify proper error handling."""
 
+    @pytest.mark.prod_regression
     @pytest.mark.parametrize(
         "invalid_cron",
         [
@@ -269,6 +270,7 @@ class TestSchedulerInvalidIntegrations:
             ),
         )
 
+    @pytest.mark.prod_regression
     @pytest.mark.parametrize(
         "resource_type, error",
         [

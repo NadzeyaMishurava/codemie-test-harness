@@ -120,6 +120,7 @@ def rejected_workflow_name(workflow_utils):
 
 
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.parametrize("categories_count", CREATE_CATEGORIES_PARAMS)
 def test_create_workflow_persists_categories(
@@ -210,6 +211,7 @@ def test_update_workflow_categories(
 
 
 @pytest.mark.workflow
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.parametrize("invalid_case", INVALID_CATEGORIES_PARAMS)
 def test_create_workflow_rejects_invalid_categories(

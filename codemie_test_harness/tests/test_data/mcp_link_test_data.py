@@ -40,16 +40,22 @@ def catalog_unavailable_message(server_name: str) -> str:
     )
 
 
+# The catalogue test server: never contacted, because link tests skip the tool probe.
+CATALOG_TEST_SERVER_URL = "https://mcp.example.com/mcp"
+# Nothing listens on the discard port, so a tool probe fails at once with a refused connection.
+UNREACHABLE_SERVER_URL = "http://127.0.0.1:9/mcp"
+
+
 def catalog_entry_create_request(
-    name: str | None = None, is_public: bool = True
+    name: str | None = None,
+    is_public: bool = True,
+    url: str = CATALOG_TEST_SERVER_URL,
 ) -> MCPConfigCreateRequest:
     """A minimal, valid request to create a catalog MCP config used as a link target."""
     return MCPConfigCreateRequest(
         name=name or get_random_name(),
         description="Catalog entry created for MCP link-predicate save validation tests",
-        config=MCPServerConfigData(
-            url="https://mcp.example.com/mcp", type="streamable-http"
-        ),
+        config=MCPServerConfigData(url=url, type="streamable-http"),
         is_public=is_public,
     )
 

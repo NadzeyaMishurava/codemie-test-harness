@@ -39,7 +39,9 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 @pytest.mark.budget
 @pytest.mark.api
-def test_created_by_name_resolves_across_admin_endpoints(budget_creator):
+def test_created_by_name_resolves_across_admin_endpoints(
+    budget_creator, manual_budgets
+):
     """@case budget-created-by-column_TC_005
 
     AC-4/AC-5/AC-9: created_by_name resolves to the creator's display name on every admin
@@ -53,6 +55,7 @@ def test_created_by_name_resolves_across_admin_endpoints(budget_creator):
     budget_id = f"autotest-cbn-{secrets.token_hex(4)}"
 
     created = utils.create_budget(budget_id, "platform")
+    manual_budgets.track(budget_id)
     assert_that(
         created["created_by_name"],
         equal_to(creator_name),

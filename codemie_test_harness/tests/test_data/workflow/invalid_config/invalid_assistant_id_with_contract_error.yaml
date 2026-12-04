@@ -1,0 +1,31 @@
+# The resource layer rejects the assistant id before contract linking runs; without it,
+# coverage's declared 'doc' (no source produces it) would be a contract error.
+assistants:
+  - assistant_id: e3bb4613-d3ed-4391-8350-8702175b0e2x
+    id: coverage_assistant
+    model: gpt-5-2-2025-12-11
+    system_prompt: >
+      System prompt text.
+
+custom_nodes:
+  - id: seed_node
+    custom_node_id: transform_node
+    config:
+      input_source: context_store
+      mappings:
+        - output_field: other
+          type: constant
+          value: seeded
+
+states:
+  - custom_node_id: seed_node
+    id: seed
+    input_schema: '{"type": "object", "properties": {}}'
+    next:
+      state_id: coverage
+  - assistant_id: coverage_assistant
+    id: coverage
+    task: Run
+    input_schema: '{"type": "object", "properties": {"doc": {"type": "string"}}, "required": ["doc"]}'
+    next:
+      state_id: end

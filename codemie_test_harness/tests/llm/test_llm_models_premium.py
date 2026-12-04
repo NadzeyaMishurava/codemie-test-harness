@@ -23,6 +23,7 @@ def llm_models(client):
 
 @pytest.mark.smoke
 @pytest.mark.llm
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.production_check
 def test_llm_models_have_is_premium_field(llm_models):

@@ -27,6 +27,8 @@ Following the same architecture as other page objects in the framework:
 - Robust error handling and graceful degradation
 """
 
+import re
+
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.uploaded_icon import (
     uploaded_icon_avatar,
@@ -200,6 +202,35 @@ class ChatsSidebar(BasePage):
         return self.page.locator("li").filter(
             has=self.page.locator(f"#chat-name-{chat_id}")
         )
+
+    @property
+    def chat_tooltip(self) -> Locator:
+        """Floating tooltip of a hovered chat item (role 'tooltip', ChatListItemTooltip.tsx)."""
+        return self.page.get_by_role("tooltip").filter(has=self.page.locator("dl"))
+
+    def chat_tooltip_value(self, term: str) -> Locator:
+        """Value next to the 'Created' or 'Last updated' term of the chat tooltip."""
+        return (
+            self.chat_tooltip.locator("dt")
+            .filter(has_text=re.compile(rf"^{re.escape(term)}$"))
+            .locator("xpath=following-sibling::dd[1]")
+        )
+
+    @step
+    def hover_chat(self, chat_id: str):
+        """Hover the name of the chat item; the tooltip opens after a 500 ms delay."""
+        name_button = self.chat_item_by_id(chat_id).locator(f"#chat-name-{chat_id}")
+        expect(name_button).to_be_visible(timeout=15000)
+        name_button.hover()
+        expect(self.chat_tooltip).to_be_visible()
+        return self
+
+    @step
+    def should_show_chat_tooltip_dates(self, created: str, updated: str):
+        """The tooltip reads Created and Last updated as the exact texts."""
+        expect(self.chat_tooltip_value("Created")).to_have_text(created)
+        expect(self.chat_tooltip_value("Last updated")).to_have_text(updated)
+        return self
 
     @step
     def should_show_chat_icon(self, chat_id: str, icon_url: str):

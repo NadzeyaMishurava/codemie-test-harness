@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
+import hmac
+import json
 from typing import Any, Dict
 
 from codemie_test_harness.tests.utils.base_utils import BaseUtils, get_random_name
@@ -20,8 +23,15 @@ from codemie_test_harness.tests.utils.base_utils import BaseUtils, get_random_na
 class WebhookUtils(BaseUtils):
     """Utility class for webhook operations in CodeMie test harness."""
 
-    def trigger_webhook(self, webhook_id: str, data: Dict[str, Any] = None):
-        return self.client.webhook.trigger(webhook_id, data)
+    def trigger_webhook(
+        self,
+        webhook_id: str,
+        data: Dict[str, Any] = None,
+        extra_headers: Dict[str, str] = None,
+    ):
+        return self.client.webhook.trigger(
+            webhook_id, data, extra_headers=extra_headers
+        )
 
     def simulate_msgraph_validation(self, webhook_id: str, validation_token: str):
         return self.client.webhook.validate_msgraph_subscription(
@@ -73,4 +83,44 @@ class WebhookUtils(BaseUtils):
                 "X-Gitlab-Event": event,
                 "X-Gitlab-Delivery": get_random_name(),
             },
+        )
+
+    def trigger_github_webhook(
+        self,
+        webhook_id: str,
+        secret: str,
+        event: str = "pull_request",
+        payload: Dict[str, Any] = None,
+    ):
+        """Trigger a webhook with a GitHub-style delivery signed with ``secret``.
+
+        The X-Hub-Signature-256 HMAC is computed over the exact bytes that are
+        sent (the body goes out as-is, not re-serialised), the way GitHub signs
+        its deliveries.
+
+        Args:
+            webhook_id: Webhook ID to trigger
+            secret: Secret the HMAC-SHA256 signature is computed with (must match
+                the integration's github_webhook_secret to authenticate)
+            event: Value sent in the X-GitHub-Event header
+            payload: JSON body; a minimal pull_request payload when omitted
+        """
+        if payload is None:
+            payload = {
+                "action": "opened",
+                "number": 1,
+                "pull_request": {"id": 1, "title": "Test PR", "state": "open"},
+                "repository": {"id": 1, "full_name": "group/test-project"},
+            }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+        return self.client.webhook.trigger(
+            webhook_id,
+            extra_headers={
+                "X-Hub-Signature-256": f"sha256={signature}",
+                "X-GitHub-Event": event,
+                "X-GitHub-Delivery": get_random_name(),
+                "User-Agent": "GitHub-Hookshot/autotest",
+            },
+            raw_body=body,
         )

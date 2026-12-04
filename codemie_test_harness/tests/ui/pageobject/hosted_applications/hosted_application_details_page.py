@@ -26,6 +26,9 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_page_ba
     NEW_TAB_NAME,
     HostedPageBase,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_tab import (
+    READY_TIMEOUT_MS,
+)
 
 
 class HostedApplicationDetailsPage(HostedPageBase):
@@ -129,7 +132,7 @@ class HostedApplicationDetailsPage(HostedPageBase):
     def open(self, app_id: str):
         """Open the details page of an application."""
         self.page.goto(f"/apps/{app_id}")
-        expect(self.open_button).to_be_visible()
+        expect(self.open_button).to_be_visible(timeout=READY_TIMEOUT_MS)
         return self
 
     @step
@@ -225,4 +228,12 @@ class HostedApplicationDetailsPage(HostedPageBase):
     def press_edit(self):
         """Press Edit."""
         self.edit_button.click()
+        return self
+
+    @step
+    def should_show_total_uses(self, text: str):
+        """The header line under the name reads this count, such as '2 total uses'."""
+        expect(
+            self.page.get_by_text(re.compile(rf"\b{re.escape(text)}\b"))
+        ).to_be_visible()
         return self
