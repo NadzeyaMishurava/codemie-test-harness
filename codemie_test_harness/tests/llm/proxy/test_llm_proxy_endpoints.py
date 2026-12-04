@@ -28,7 +28,6 @@ from hamcrest import (
     less_than_or_equal_to,
 )
 
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.test_data.llm_proxy_test_data import (
     PROJECT_HEADER,
     REJECTED_INTEGRATION_ROWS,
@@ -178,7 +177,13 @@ def test_messages_endpoint_rejects_integration_not_owned_by_caller(
 ):
     # The default client is a platform admin: the proxy gives admins no exemption.
     integration = request.getfixturevalue(row.integration_fixture)
-    extra_headers = {PROJECT_HEADER: PROJECT} if row.send_project_header else None
+    # A non-member X-CodeMie-Project is dropped by the backend, so the row names a
+    # project the caller is a member of for the project check to really run.
+    extra_headers = (
+        {PROJECT_HEADER: request.getfixturevalue(row.project_header_fixture)}
+        if row.project_header_fixture
+        else None
+    )
     messages = [
         {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
     ]

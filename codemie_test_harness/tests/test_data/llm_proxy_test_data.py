@@ -15,6 +15,7 @@
 """Test data for the LLM proxy endpoint tests (/v1/messages and friends)."""
 
 from dataclasses import dataclass
+from typing import Optional
 
 import pytest
 
@@ -33,12 +34,14 @@ class RejectedIntegrationRow:
     """One integration the proxy must refuse.
 
     integration_fixture: fixture that yields the integration (anything with an ``id``).
-    send_project_header: send X-CodeMie-Project with the default test project.
+    project_header_fixture: fixture that yields the project to send in X-CodeMie-Project;
+        None sends no header. The backend drops a project the caller is not a member of
+        (and uses the caller's default project instead), so it must name a member project.
     expected_message: ``error.message`` of the 403 response.
     """
 
     integration_fixture: str
-    send_project_header: bool
+    project_header_fixture: Optional[str]
     expected_message: str
 
 
@@ -46,7 +49,7 @@ REJECTED_INTEGRATION_ROWS = [
     pytest.param(
         RejectedIntegrationRow(
             integration_fixture="foreign_lite_llm_integration",
-            send_project_header=False,
+            project_header_fixture=None,
             expected_message=INTEGRATION_ACCESS_DENIED_MESSAGE,
         ),
         id="another_users_personal_integration",
@@ -54,7 +57,7 @@ REJECTED_INTEGRATION_ROWS = [
     pytest.param(
         RejectedIntegrationRow(
             integration_fixture="lite_llm_integration",
-            send_project_header=False,
+            project_header_fixture=None,
             expected_message=INTEGRATION_ACCESS_DENIED_MESSAGE,
         ),
         id="project_scope_integration",
@@ -62,15 +65,17 @@ REJECTED_INTEGRATION_ROWS = [
     pytest.param(
         RejectedIntegrationRow(
             integration_fixture="missing_lite_llm_integration",
-            send_project_header=False,
+            project_header_fixture=None,
             expected_message=INTEGRATION_ACCESS_DENIED_MESSAGE,
         ),
         id="nonexistent_integration",
     ),
     pytest.param(
         RejectedIntegrationRow(
-            integration_fixture="own_lite_llm_integration",
-            send_project_header=True,
+            # Integration in a fresh project; the header names the caller's personal project,
+            # which the caller is a member of, so the backend keeps it and checks it.
+            integration_fixture="fresh_project_lite_llm_integration",
+            project_header_fixture="caller_member_project",
             expected_message=INTEGRATION_OTHER_PROJECT_MESSAGE,
         ),
         id="own_integration_of_another_project",

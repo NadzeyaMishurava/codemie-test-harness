@@ -72,6 +72,51 @@ def own_lite_llm_integration(integration_utils, own_lite_llm_project):
 
 
 @pytest.fixture
+def fresh_project_lite_llm_project(project_utils):
+    """A fresh project created for one test and cascade-deleted after it.
+
+    It is never the caller's default project, so a request naming another project in
+    X-CodeMie-Project cannot fall back to this one.
+    """
+    name = get_random_name()
+    project_utils.create_project(name)
+    yield name
+    project_utils.delete_project_cascade_quietly(name)
+
+
+@pytest.fixture
+def fresh_project_lite_llm_integration(
+    integration_utils, fresh_project_lite_llm_project
+):
+    """The default client's own personal (USER-scope) LiteLLM integration, bound to a fresh
+    project that is not the client's default project."""
+    integration = integration_utils.create_user_integration(
+        CredentialTypes.LITE_LLM,
+        CredentialsManager.lite_llm_credentials(),
+        project_name=fresh_project_lite_llm_project,
+    )
+    yield integration
+    _delete_integration_quietly(integration_utils, integration)
+
+
+@pytest.fixture
+def caller_member_project(client, fresh_project_lite_llm_project):
+    """A project the default client is a member of, other than the fresh integration project.
+
+    The backend drops an X-CodeMie-Project the caller is not a member of and falls back to
+    the caller's default project, so a header meant to be checked must name a member project.
+    The client's personal project is used (it is also its default project when one exists).
+    """
+    personal = personal_project_of(client.users.about_me())
+    if not personal or personal == fresh_project_lite_llm_project:
+        pytest.fail(
+            "The default client has no personal or default project to name in "
+            "X-CodeMie-Project; the project-mismatch check cannot be reached."
+        )
+    return personal
+
+
+@pytest.fixture
 def foreign_lite_llm_integration(platform_user):
     """A personal (USER-scope) LiteLLM integration owned by another user (a platform_user)."""
     owner_utils = IntegrationUtils(platform_user.client)
