@@ -94,6 +94,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        budget_category: Optional[str] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -108,15 +109,18 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            budget_category: Return only projects with an assigned budget in this category
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids parameter.
-        optional_filters = (
-            {"cost_center_ids": cost_center_ids} if cost_center_ids else {}
-        )
+        # release that predates the cost_center_ids and budget_category parameters.
+        optional_filters = {}
+        if cost_center_ids:
+            optional_filters["cost_center_ids"] = cost_center_ids
+        if budget_category:
+            optional_filters["budget_category"] = budget_category
         return self.client.projects.list_projects(
             search=search,
             page=page,
@@ -139,6 +143,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        budget_category: Optional[str] = None,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
 
@@ -152,6 +157,7 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            budget_category: Return only projects with an assigned budget in this category
 
         Returns:
             All matching projects, collected across every page
@@ -169,6 +175,7 @@ class ProjectUtils(BaseUtils):
                 sort_by=sort_by,
                 sort_order=sort_order,
                 cost_center_ids=cost_center_ids,
+                budget_category=budget_category,
             )
             all_projects.extend(response.data)
             if len(all_projects) >= response.pagination.total:

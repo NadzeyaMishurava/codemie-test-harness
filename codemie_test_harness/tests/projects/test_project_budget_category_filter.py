@@ -22,17 +22,19 @@ are created through the API with zero spend (no LLM traffic) and removed by the 
 import pytest
 from hamcrest import (
     assert_that,
-    contains_inanyorder,
+    close_to,
     empty,
     equal_to,
-    greater_than,
     has_item,
+    has_length,
     is_not,
 )
 
 from codemie_test_harness.tests.test_data.project_budget_category_filter_test_data import (
+    ALL_PROJECT_LIMIT_SUM,
     CATEGORY_FILTERS,
     EXPECTED_LISTED_BY_FILTER,
+    EXPECTED_ROWS,
     LISTED_PROJECT_PAIRS,
     PROJECT_BUDGETS,
 )
@@ -42,6 +44,10 @@ from codemie_test_harness.tests.utils.project_budget_category_filter_utils impor
 from codemie_test_harness.tests.utils.project_budget_groups import ProjectBudgetGroups
 
 PROJECT_WITHOUT_BUDGETS = "none"
+
+# One worker builds the projects and budget groups once; without it every xdist worker that
+# receives one of these tests would create its own copy.
+pytestmark = pytest.mark.xdist_group(name="project_budget_category_filter")
 
 
 @pytest.fixture(scope="module")
@@ -89,6 +95,7 @@ def test_category_filter_lists_only_matching_projects(filter_utils, budget_categ
 
 
 # @case projects-budget-category-filter_TC_001
+# @case projects-budget-category-filter_TC_002
 @pytest.mark.project
 @pytest.mark.budget
 @pytest.mark.enterprise
@@ -98,40 +105,25 @@ def test_category_filter_keeps_each_projects_rows_and_hard_limits(
     filter_utils, budget_category, label
 ):
     name = filter_utils.names[label]
-    rows = filter_utils.rows_by_category
+    rows = filter_utils.budget_rows
 
     unfiltered = rows(filter_utils.list_projects()[name])
-    filtered = rows(filter_utils.list_projects(budget_category)[name])
+    filtered_project = filter_utils.list_projects(budget_category)[name]
 
     assert_that(
-        filtered,
+        filtered_project.budgets,
+        has_length(len(PROJECT_BUDGETS[label])),
+        f"one row per assigned category of {label} under budget_category={budget_category}",
+    )
+    assert_that(
+        rows(filtered_project),
         equal_to(unfiltered),
         f"budget rows of {label} under budget_category={budget_category}",
     )
     assert_that(
-        list(filtered),
-        contains_inanyorder(*PROJECT_BUDGETS[label]),
-        f"categories of {label} under budget_category={budget_category}",
-    )
-
-
-# @case projects-budget-category-filter_TC_002
-@pytest.mark.project
-@pytest.mark.budget
-@pytest.mark.enterprise
-@pytest.mark.api
-@pytest.mark.parametrize("budget_category, label", LISTED_PROJECT_PAIRS)
-def test_category_filter_adds_no_row_for_an_unassigned_category(
-    filter_utils, budget_category, label
-):
-    name = filter_utils.names[label]
-
-    filtered = filter_utils.list_projects(budget_category)[name]
-
-    assert_that(
-        set(filter_utils.rows_by_category(filtered)),
-        equal_to(set(PROJECT_BUDGETS[label])),
-        f"only the assigned categories of {label} under {budget_category}",
+        rows(filtered_project),
+        equal_to(EXPECTED_ROWS[label]),
+        f"expected rows and hard limits of {label} under budget_category={budget_category}",
     )
 
 
@@ -148,7 +140,7 @@ def test_project_without_budgets_is_listed_unfiltered_with_empty_budgets(
     unfiltered = filter_utils.list_projects()
 
     assert_that(list(unfiltered), has_item(name), "listed without a filter")
-    assert_that(unfiltered[name]["budgets"], empty(), "no budget rows")
+    assert_that(unfiltered[name].budgets, empty(), "no budget rows")
 
 
 # @case projects-budget-category-filter_TC_002
@@ -175,29 +167,15 @@ def test_project_without_budgets_is_excluded_by_every_category_filter(
 @pytest.mark.enterprise
 @pytest.mark.api
 @pytest.mark.parametrize("budget_category", CATEGORY_FILTERS)
-def test_category_filter_keeps_the_sum_of_all_rows_of_a_project(
+def test_category_filter_keeps_the_hard_limit_sum_of_the_project_with_all_categories(
     filter_utils, budget_category
 ):
     name = filter_utils.names["all"]
-    rows = filter_utils.rows_by_category
 
-    reference = rows(filter_utils.list_projects()[name])
-    filtered = rows(filter_utils.list_projects(budget_category)[name])
+    project = filter_utils.list_projects(budget_category)[name]
 
-    limit_sum = sum(limit for limit, _ in filtered.values())
-    spend_sum = sum(spend for _, spend in filtered.values())
     assert_that(
-        limit_sum,
-        equal_to(sum(limit for limit, _ in reference.values())),
-        "sum of hard limits equals the unfiltered sum",
-    )
-    assert_that(
-        spend_sum,
-        equal_to(sum(spend for _, spend in reference.values())),
-        "sum of spend equals the unfiltered sum",
-    )
-    assert_that(
-        limit_sum,
-        greater_than(filtered[budget_category][0]),
-        "the sum is larger than the filtered category's own limit",
+        sum(b.max_budget for b in project.budgets),
+        close_to(ALL_PROJECT_LIMIT_SUM, 1e-6),
+        f"sum of all hard limits of the project under budget_category={budget_category}",
     )

@@ -20,8 +20,9 @@ PLATFORM = "platform"
 CLI = "cli"
 PREMIUM = "premium_models"
 
-# Distinct hard limits per category, so a swapped, dropped or duplicated row changes the sum of
-# a project's limits. Zero spend only: no LLM traffic is generated.
+# Distinct hard limits per category, so a swapped or dropped row changes a project's expected
+# rows, and a duplicated row changes their count and the sum of the limits.
+# Zero spend only: no LLM traffic is generated.
 _PLATFORM_LIMIT = {PLATFORM: {"max_budget": 10.0, "soft_budget": 5.0}}
 _CLI_LIMIT = {CLI: {"max_budget": 20.0, "soft_budget": 10.0}}
 _PREMIUM_LIMIT = {PREMIUM: {"max_budget": 30.0, "soft_budget": 15.0}}
@@ -32,6 +33,17 @@ PROJECT_BUDGETS = {
     "platform_cli": {**_PLATFORM_LIMIT, **_CLI_LIMIT},
     "platform_premium": {**_PLATFORM_LIMIT, **_PREMIUM_LIMIT},
 }
+
+# Project label -> the budget rows a listing must show for it, as (category, hard limit, spend).
+EXPECTED_ROWS = {
+    label: sorted(
+        (category, budget["max_budget"], 0.0) for category, budget in budgets.items()
+    )
+    for label, budgets in PROJECT_BUDGETS.items()
+}
+
+# Sum of the hard limits of the project with every category, however the list is filtered.
+ALL_PROJECT_LIMIT_SUM = 60.0
 
 # Filter -> labels of the budgeted projects it must list.
 EXPECTED_LISTED_BY_FILTER = {
