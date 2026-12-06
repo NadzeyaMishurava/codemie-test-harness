@@ -22,8 +22,12 @@ Tests cover:
 """
 
 import pytest
-from hamcrest import assert_that, equal_to, is_not, empty
+from hamcrest import assert_that, equal_to, is_not, empty, none
 
+from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    catalog_stdio_config,
+    link_server,
+)
 from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
     build_cli_server,
 )
@@ -36,6 +40,12 @@ from codemie_test_harness.tests.ui.pageobject.assistants.create_edit_assistant_p
 )
 from codemie_test_harness.tests.ui.test_data.assistant_test_data import (
     AssistantPopUpMessages,
+)
+from codemie_test_harness.tests.ui.test_data.mcp_global_config_test_data import (
+    COMMAND_URL_XOR_ERROR,
+    GLOBAL_CONFIG_COMMAND_LINE,
+    GLOBAL_LINK_DESCRIPTION,
+    LOADING_GLOBAL_CONFIG_PLACEHOLDER,
 )
 from codemie_test_harness.tests.ui.test_data.mcp_secret_masking_test_data import (
     CLI_MCP_TOOL_LABEL,
@@ -410,3 +420,47 @@ def test_masked_mcp_server_create_shows_backend_error(
         empty(),
         "a refused create must not save the assistant",
     )
+
+
+@pytest.mark.assistant
+@pytest.mark.mcp
+@pytest.mark.ui
+def test_reopened_global_catalog_stdio_server_shows_catalog_config_and_reaches_tools_step(
+    page, catalog_mcp_config, mcp_linked_assets
+):
+    """A stdio catalog server saved by reference (Global mode, no own config) reopens
+    with the catalog config in the read-only field, and Next opens Select Tools
+    without the command/url error."""
+    # @case editing-saved-stdio-mcp-server_TC_001
+    config = catalog_mcp_config(server_config=catalog_stdio_config())
+    server = link_server(mcp_config_id=config.id, description=GLOBAL_LINK_DESCRIPTION)
+    test_assistant = mcp_linked_assets.assistant(mcp_servers=[server])
+
+    stored = find_server(test_assistant.mcp_servers, server.name)
+    assert_that(
+        stored.mcp_config_id,
+        equal_to(config.id),
+        "the saved server must reference the catalog entry",
+    )
+    assert_that(
+        stored.use_custom_config,
+        equal_to(False),
+        "the saved server must be in Global mode (use_custom_config false)",
+    )
+    assert_that(stored.config, none(), "a Global link must not carry its own config")
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    edit_page = assistants_page.click_assistant_edit(test_assistant.name)
+    edit_page.mcp_servers.expand_mcp_servers_accordion()
+    edit_page.mcp_servers.open_configured_mcp_server_editor(server.name)
+
+    edit_page.mcp_servers.should_have_global_mode_selected()
+    edit_page.mcp_servers.should_have_global_config_showing(
+        GLOBAL_CONFIG_COMMAND_LINE, LOADING_GLOBAL_CONFIG_PLACEHOLDER
+    )
+
+    edit_page.mcp_servers.click_mcp_config_next()
+    edit_page.mcp_servers.should_not_show_message(COMMAND_URL_XOR_ERROR)
+    edit_page.mcp_servers.should_have_mcp_tools_step_open()

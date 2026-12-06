@@ -684,9 +684,19 @@ def catalog_mcp_config(client):
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True, url=CATALOG_TEST_SERVER_URL):
+    def _create(
+        name=None,
+        is_public=True,
+        is_active=True,
+        url=CATALOG_TEST_SERVER_URL,
+        server_config=None,
+    ):
+        # server_config (an MCPServerConfigData) replaces the url-only config, e.g. a
+        # stdio server from catalog_stdio_config().
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public, url=url)
+            catalog_entry_create_request(
+                name=name, is_public=is_public, url=url, config=server_config
+            )
         )
         created.append(config)
         # Create stores is_public=True whatever the request says; update applies it.
