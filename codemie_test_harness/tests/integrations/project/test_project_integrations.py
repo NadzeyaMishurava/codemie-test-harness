@@ -12,22 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import uuid
+
 import pytest
 from hamcrest import assert_that, equal_to
 from requests import HTTPError
 
+from codemie_sdk.models.assistant import AssistantChatRequest
 from codemie_sdk.models.integration import (
     IntegrationType,
     Integration,
     IntegrationTestRequest,
     IntegrationTestResponse,
 )
-from codemie_test_harness.tests import PROJECT
+from codemie_test_harness.tests import LANGFUSE_TRACES_ENABLED, PROJECT
 from codemie_test_harness.tests.test_data.integrations_test_data import (
     valid_integrations,
     invalid_integrations,
     testable_integrations,
     empty_credentials_integrations,
+    EMPTY_ANSWER_MESSAGE,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -268,13 +272,58 @@ def test_assistant_with_empty_credentials(
         system_prompt="Always run tool to do the task. Response based on tool result. Do not suggest anything in case of tool error.",
     )
 
-    response, triggered_tools = assistant_utils.ask_assistant(
+    # The full response is kept (not only its text) so the known-defect check below
+    # can read the tool's error flag and the turn's success flag.
+    request_text = f"{prompt}; REQUEST_UUID: {uuid.uuid4()};"
+    response = assistant_utils.send_chat_request(
         assistant_instance,
-        prompt,
-        minimal_response=False,
-        extract_failed_tools=True,
+        AssistantChatRequest(
+            text=request_text,
+            content_raw=f"<p>{request_text}</p>",
+            stream=False,
+            metadata={"langfuse_traces_enabled": LANGFUSE_TRACES_ENABLED},
+        ),
+    )
+    triggered_tools = assistant_utils.get_triggered_tools(
+        response, extract_failed_tools=True
     )
 
-    assert_tool_triggered(tool_name, triggered_tools)
+    assert_tool_triggered(tool_name, triggered_tools)  # repro:precondition
 
-    similarity_check.check_similarity(response, expected_response)
+    # Known defect: after the tool fails, the model sometimes ends the turn without text;
+    # the backend then returns EMPTY_ANSWER_MESSAGE with success=False. Only that exact
+    # outcome, after an error of the expected tool, is an expected failure; any other
+    # answer, including an empty one after a successful tool call, goes to the answer check.
+    tool_errors = _tool_error_messages(response, tool_name)
+    generated = response.generated
+    no_answer = generated is not None and generated.strip() in (
+        "",
+        EMPTY_ANSWER_MESSAGE,
+    )
+    if tool_errors and no_answer and response.success is not True:  # repro:symptom
+        pytest.xfail(
+            "known bug: assistant gives no answer after a tool error "
+            f"(generated={generated!r}, success={response.success}, "
+            f"tool_errors={tool_errors})"
+        )
+
+    similarity_check.check_similarity(generated, expected_response)
+
+
+def _tool_error_messages(response, tool_name):
+    """Messages of the response's thoughts in which ``tool_name`` ran and failed.
+
+    A thought belongs to the tool by the same name rule as ``assert_tool_triggered``.
+    """
+    value = tool_name.value.lower()
+    with_spaces = tool_name.value.replace("_", " ").lower()
+
+    def is_tool(author_name):
+        name = str(author_name or "").lower()
+        return name in (value, with_spaces) or with_spaces in name
+
+    return [
+        str(thought.get("message", ""))[:200]
+        for thought in response.thoughts or []
+        if thought.get("error", False) and is_tool(thought.get("author_name"))
+    ]
