@@ -52,6 +52,10 @@ class CreateEditAssistantPage(BasePage):
 
     page_url = "/assistants/new"
 
+    # How long to wait for the one-time 'Guided Tour Available' dialog on the form.
+    GUIDED_TOUR_WAIT_MS = 3000
+    SAVE_CLICK_WAIT_MS = 10000
+
     def __init__(self, page):
         """Initialize the Create Assistant page object."""
         super().__init__(page)
@@ -115,6 +119,20 @@ class CreateEditAssistantPage(BasePage):
         return self.page.locator("div.min-h-layout-header").get_by_role(
             "button", name="Save", exact=True
         )
+
+    @property
+    def dialog_mask(self) -> Locator:
+        """Overlay mask of any open PrimeReact dialog; while one is present it intercepts clicks on the form."""
+        return self.page.locator(".p-dialog-mask")
+
+    @property
+    def guided_tour_dismiss_button(self) -> Locator:
+        """'Maybe Later' button of the 'Guided Tour Available' dialog.
+
+        The app shows the dialog once per user on the first visit to an assistant
+        form (create, edit, clone); it blocks every click on the form until dismissed.
+        """
+        return self.page.get_by_role("button", name="Maybe Later")
 
     @property
     def cancel_button(self) -> Locator:
@@ -1356,6 +1374,47 @@ class CreateEditAssistantPage(BasePage):
             self: Returns the page object for method chaining
         """
         self.save_button.click()
+        return self
+
+    @step
+    def dismiss_guided_tour_if_shown(self):
+        """Dismiss the 'Guided Tour Available' dialog when it shows up.
+
+        The dialog appears asynchronously once the form has loaded, and only on the
+        user's first visit, so wait a bounded time for it; when it never shows up
+        there is nothing to dismiss.
+        """
+        try:
+            self.guided_tour_dismiss_button.wait_for(
+                state="visible", timeout=self.GUIDED_TOUR_WAIT_MS
+            )
+        except PlaywrightTimeoutError:
+            return self
+        self.guided_tour_dismiss_button.click()
+        expect(self.guided_tour_dismiss_button).to_be_hidden()
+        return self
+
+    @step
+    def save_when_unmasked(self):
+        """Click Save once no modal mask covers the form, then wait for the page to settle.
+
+        The one-time 'Guided Tour Available' dialog is dismissed first; any other
+        PrimeReact dialog mask (``.p-dialog-mask``) that is still open or closing
+        would intercept the click, so the method waits until no mask is left.
+
+        The tour can show up after the bounded wait has given up on it; the click then
+        stays blocked by its mask. A blocked click is retried once, after dismissing the
+        tour and waiting for the mask again.
+        """
+        self.dismiss_guided_tour_if_shown()
+        expect(self.dialog_mask).to_have_count(0)
+        try:
+            self.save_button.click(timeout=self.SAVE_CLICK_WAIT_MS)
+        except PlaywrightTimeoutError:
+            self.dismiss_guided_tour_if_shown()
+            expect(self.dialog_mask).to_have_count(0)
+            self.save_button.click()
+        self.wait_for_page_load()
         return self
 
     @step

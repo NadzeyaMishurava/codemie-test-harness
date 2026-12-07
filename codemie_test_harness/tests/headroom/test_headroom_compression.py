@@ -62,9 +62,10 @@ STRATEGIES = [
 ]
 
 
-# Analytics reads are scoped to the test user (``users=current_user_id``): on a shared
-# stand another user's Headroom traffic would otherwise raise the totals and let the
-# "grew past the baseline" checks pass without this test's own chat or run.
+# The savings tests chat and run workflows as ``isolated_user``, a fresh user of their
+# own, and scope every analytics read to it (``users=isolated_user.user_id``): the totals
+# then grow only with this module's own traffic, while other workers keep chatting as the
+# shared harness account.
 
 
 def _saved_tokens(metrics: ConversationMetrics) -> int:
@@ -75,25 +76,18 @@ def _saved_tokens(metrics: ConversationMetrics) -> int:
 # @case headroom-per-assistant-workflow-configuration_TC_009
 @pytest.mark.parametrize("strategy, prompt, add_request_uuid", STRATEGIES)
 @pytest.mark.assistant
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_assistant_chat_with_headroom_reports_saved_tokens(
-    strategy,
-    prompt,
-    add_request_uuid,
-    assistant_factory,
-    assistant_utils,
-    analytics_utils,
-    default_llm,
-    current_user_id,
+    strategy, prompt, add_request_uuid, isolated_user, isolated_assistant
 ):
-    baseline = analytics_utils.get_headroom_by_strategy(users=current_user_id)
+    analytics_utils = isolated_user.analytics_utils
+    assistant_utils = isolated_user.assistant_utils
+    user_id = isolated_user.user_id
+    baseline = analytics_utils.get_headroom_by_strategy(users=user_id)
     baseline_requests = strategy_metric(baseline, strategy, "request_count")
     baseline_saved = strategy_metric(baseline, strategy, "tokens_saved")
 
-    assistant = assistant_factory.create(
-        llm_model_type=default_llm.base_name, headroom_config=chat_headroom(strategy)
-    )
+    assistant = isolated_assistant(headroom_config=chat_headroom(strategy))
     conversation_id = str(uuid.uuid4())
 
     answer = assistant_utils.ask_assistant(
@@ -123,7 +117,7 @@ def test_assistant_chat_with_headroom_reports_saved_tokens(
     )
 
     by_strategy = poll_until(
-        lambda: analytics_utils.get_headroom_by_strategy(users=current_user_id),
+        lambda: analytics_utils.get_headroom_by_strategy(users=user_id),
         lambda response: strategy_metric(response, strategy, "request_count")
         > baseline_requests
         and strategy_metric(response, strategy, "tokens_saved") > baseline_saved,
@@ -145,23 +139,21 @@ def test_assistant_chat_with_headroom_reports_saved_tokens(
 # @case headroom-per-assistant-workflow-configuration_TC_010
 @pytest.mark.parametrize("strategy, prompt, add_request_uuid", STRATEGIES)
 @pytest.mark.workflow
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_workflow_run_with_headroom_block_adds_to_headroom_savings(
     strategy,
     prompt,
     add_request_uuid,
-    workflow_with_virtual_assistant,
-    workflow_utils,
-    analytics_utils,
-    current_user_id,
+    isolated_user,
+    isolated_workflow_with_virtual_assistant,
 ):
-    baseline = analytics_utils.get_headroom_summary(users=current_user_id)
+    analytics_utils = isolated_user.analytics_utils
+    workflow_utils = isolated_user.workflow_utils
+    user_id = isolated_user.user_id
+    baseline = analytics_utils.get_headroom_summary(users=user_id)
     baseline_requests = summary_metric(baseline, "request_count")
     baseline_saved = summary_metric(baseline, "tokens_saved")
-    baseline_by_strategy = analytics_utils.get_headroom_by_strategy(
-        users=current_user_id
-    )
+    baseline_by_strategy = analytics_utils.get_headroom_by_strategy(users=user_id)
     baseline_strategy_requests = strategy_metric(
         baseline_by_strategy, strategy, "request_count"
     )
@@ -170,7 +162,7 @@ def test_workflow_run_with_headroom_block_adds_to_headroom_savings(
     )
 
     state_name = get_random_name()
-    workflow = workflow_with_virtual_assistant(
+    workflow = isolated_workflow_with_virtual_assistant(
         state_name, task=WORKFLOW_TASK, headroom=workflow_headroom(strategy)
     )
     # modify_prompt=False leaves a JSON array as given; the run puts it in its own
@@ -181,7 +173,7 @@ def test_workflow_run_with_headroom_block_adds_to_headroom_savings(
     assert_that(output, has_length(greater_than(0)), "Workflow run gave no output")
 
     summary = poll_until(
-        lambda: analytics_utils.get_headroom_summary(users=current_user_id),
+        lambda: analytics_utils.get_headroom_summary(users=user_id),
         lambda response: summary_metric(response, "request_count") > baseline_requests
         and summary_metric(response, "tokens_saved") > baseline_saved,
         timeout=ANALYTICS_POLL_TIMEOUT,
@@ -199,7 +191,7 @@ def test_workflow_run_with_headroom_block_adds_to_headroom_savings(
     )
 
     by_strategy = poll_until(
-        lambda: analytics_utils.get_headroom_by_strategy(users=current_user_id),
+        lambda: analytics_utils.get_headroom_by_strategy(users=user_id),
         lambda response: strategy_metric(response, strategy, "request_count")
         > baseline_strategy_requests
         and strategy_metric(response, strategy, "tokens_saved")

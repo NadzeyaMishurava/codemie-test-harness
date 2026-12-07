@@ -174,6 +174,7 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
     user_email,
 )
+from codemie_test_harness.tests.utils.isolated_user import isolated_user_session
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
     CORE_GATE_MINIMUM,
@@ -1088,7 +1089,8 @@ def maintainer_user(keycloak_utils, user_utils):
 def auditor_user(keycloak_utils, user_utils):
     """User with the auditor flag only, shared within a module (and xdist worker).
 
-    Read/denial-only, so one per module avoids creating a user per parametrized case.
+    Used for read and denial checks; a test may assign it to its own project and remove it
+    again. One per module avoids creating a user per parametrized case.
     """
     with new_logged_in_user(
         keycloak_utils, user_email("cliauditor"), admin=False
@@ -1421,6 +1423,94 @@ def verified_auditor_client(auditor_user):
     assert_principal_is(client, auditor_user.email, not_admin=True)
     assert_auditor_without_admin_roles(client)
     return client
+
+
+@pytest.fixture(scope="module")
+def isolated_user(keycloak_utils, user_utils, project_utils):
+    """A fresh platform admin who created two projects of its own (tests/utils/isolated_user.py).
+
+    For tests that act as a user and change or read that user's own state: chats, workflow
+    runs, "delete all my conversations", per-user analytics totals. Shared by the tests of one
+    module on one xdist worker; each worker that runs the module creates its own user. Grants
+    a platform role through the harness account, so a test that takes it is never
+    prod_regression.
+    """
+    with isolated_user_session(keycloak_utils, user_utils, project_utils) as user:
+        yield user
+
+
+@pytest.fixture
+def isolated_assistant(isolated_user, default_llm):
+    """Factory: an assistant of isolated_user; every one is deleted after the test.
+
+    Takes the keyword arguments of AssistantUtils.create_assistant. The model defaults to
+    default_llm and the project to isolated_user.project_a.
+    """
+    created = []
+
+    def _create(**kwargs):
+        kwargs.setdefault("llm_model_type", default_llm.base_name)
+        kwargs.setdefault("project_name", isolated_user.project_a)
+        created_assistant = isolated_user.assistant_utils.create_assistant(**kwargs)
+        created.append(created_assistant)
+        return created_assistant
+
+    yield _create
+    for created_assistant in created:
+        try:
+            isolated_user.assistant_utils.delete_assistant(created_assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
+
+
+@pytest.fixture
+def isolated_workflow_with_virtual_assistant(isolated_user, default_llm):
+    """Factory: a one-state workflow of isolated_user with an inline assistant.
+
+    The isolated_user counterpart of workflow_with_virtual_assistant, limited to the
+    arguments its tests pass. Created in isolated_user.project_a; every workflow is deleted
+    after the test.
+    """
+    created = []
+
+    def _create(assistant_and_state_name, task=None, headroom=None):
+        workflow_yaml = WorkflowYamlModel(
+            assistants=[
+                AssistantModel(
+                    id=assistant_and_state_name,
+                    model=default_llm.base_name,
+                    system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
+                    tools=[],
+                )
+            ],
+            states=[
+                StateModel(
+                    id=assistant_and_state_name,
+                    assistant_id=assistant_and_state_name,
+                    task=task,
+                )
+            ],
+        )
+        yaml_dict = workflow_yaml.model_dump(exclude_none=True)
+        # Top-level Headroom block of the workflow YAML; the YAML model has no field for it.
+        if headroom is not None:
+            yaml_dict["headroom"] = headroom
+        created_workflow = isolated_user.workflow_utils.create_workflow(
+            workflow_type=WorkflowMode.SEQUENTIAL,
+            workflow_yaml=prepare_yaml_content(yaml_dict),
+            workflow_name=get_random_name(),
+            shared=True,
+            project_name=isolated_user.project_a,
+        )
+        created.append(created_workflow)
+        return created_workflow
+
+    yield _create
+    for created_workflow in created:
+        try:
+            isolated_user.workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
 @pytest.fixture(scope="session")

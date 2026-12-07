@@ -158,7 +158,6 @@ def test_get_admin_user_by_id_returns_full_details(user_utils):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_update_admin_user_name_persists(updated_user):
     _, new_name, updated = updated_user
@@ -191,21 +190,20 @@ def test_get_user_project_memberships_returns_list(user_utils):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
-def test_assign_and_remove_user_from_project(user_utils, temp_project):
-    me = user_utils.get_about_me()
+def test_assign_and_remove_user_from_project(user_utils, platform_user, temp_project):
+    user_id = platform_user.user_id
 
-    user_utils.assign_user_to_project(me.user_id, temp_project)
-    project_names_after_assign = user_utils.get_user_project_names(me.user_id)
+    user_utils.assign_user_to_project(user_id, temp_project)
+    project_names_after_assign = user_utils.get_user_project_names(user_id)
     assert_that(
         project_names_after_assign,
         has_item(temp_project),
         "User should be assigned to the project",
     )
 
-    user_utils.remove_user_from_project(me.user_id, temp_project)
-    project_names_after_remove = user_utils.get_user_project_names(me.user_id)
+    user_utils.remove_user_from_project(user_id, temp_project)
+    project_names_after_remove = user_utils.get_user_project_names(user_id)
     assert_that(
         project_names_after_remove,
         not_(has_item(temp_project)),
@@ -318,12 +316,11 @@ def test_list_admin_users_filter_user_type_returns_valid_response(user_utils):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_list_admin_users_filter_projects_returns_assigned_user(
-    user_utils, temp_project_with_me
+    user_utils, temp_project_with_member
 ):
-    me, project_name = temp_project_with_me
+    member, project_name = temp_project_with_member
 
     response = user_utils.list_admin_users(
         filters=json.dumps({"projects": [project_name]})
@@ -332,22 +329,23 @@ def test_list_admin_users_filter_projects_returns_assigned_user(
     found_emails = [item.email for item in response.data]
     assert_that(
         found_emails,
-        has_item(me.email),
+        has_item(member.email),
         "Filtering by project should include the assigned user",
     )
 
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
-def test_update_user_project_role_sets_project_admin(user_utils, temp_project):
-    me = user_utils.get_about_me()
-    user_utils.assign_user_to_project(me.user_id, temp_project, is_project_admin=False)
+def test_update_user_project_role_sets_project_admin(
+    user_utils, platform_user, temp_project
+):
+    user_id = platform_user.user_id
+    user_utils.assign_user_to_project(user_id, temp_project, is_project_admin=False)
 
-    user_utils.update_user_project_role(me.user_id, temp_project, is_project_admin=True)
+    user_utils.update_user_project_role(user_id, temp_project, is_project_admin=True)
 
-    projects = user_utils.get_user_projects(me.user_id)
+    projects = user_utils.get_user_projects(user_id)
     matched = [p for p in projects if p.project_name == temp_project]
     assert_that(
         matched, is_not(empty()), "User should still be a member of the project"
@@ -357,8 +355,6 @@ def test_update_user_project_role_sets_project_admin(user_utils, temp_project):
         equal_to(True),
         "User should now be a project admin",
     )
-
-    user_utils.remove_user_from_project(me.user_id, temp_project)
 
 
 @pytest.mark.user

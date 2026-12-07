@@ -48,27 +48,28 @@ from codemie_test_harness.tests.utils.base_utils import poll_until
 
 # @case headroom-per-assistant-workflow-configuration_TC_001
 @pytest.mark.analytics
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_headroom_summary_reports_savings_and_mode_after_a_compressed_chat(
-    analytics_utils, assistant_factory, assistant_utils, default_llm, current_user_id
+    isolated_user, isolated_assistant
 ):
-    # Scoped to the test user: other users' Headroom traffic on a shared stand would
-    # raise the stand-wide totals without this chat being counted.
-    baseline = analytics_utils.get_headroom_summary(users=current_user_id)
+    # Runs as isolated_user and scoped to it: the shared harness account's totals also move
+    # with every test that chats as that account on another worker.
+    analytics_utils = isolated_user.analytics_utils
+    user_id = isolated_user.user_id
+    baseline = analytics_utils.get_headroom_summary(users=user_id)
     baseline_requests = summary_metric(baseline, "request_count")
     baseline_saved = summary_metric(baseline, "tokens_saved")
 
     # One Headroom event of our own: the summary adds the mode metric only when the
     # period holds Headroom events.
-    assistant = assistant_factory.create(
-        llm_model_type=default_llm.base_name, headroom_config=CHAT_HEADROOM_AGGRESSIVE
+    assistant = isolated_assistant(headroom_config=CHAT_HEADROOM_AGGRESSIVE)
+    answer = isolated_user.assistant_utils.ask_assistant(
+        assistant, repetitive_log_prompt()
     )
-    answer = assistant_utils.ask_assistant(assistant, repetitive_log_prompt())
     assert_that(answer, has_length(greater_than(0)), "Assistant gave no answer")
 
     response = poll_until(
-        lambda: analytics_utils.get_headroom_summary(users=current_user_id),
+        lambda: analytics_utils.get_headroom_summary(users=user_id),
         lambda summary: summary_metric(summary, "request_count") > baseline_requests
         and summary_metric(summary, "tokens_saved") > baseline_saved,
         timeout=SUMMARY_POLL_TIMEOUT,

@@ -40,14 +40,15 @@ def default_user_utils():
 
 
 @pytest.fixture
-def updated_user(user_utils):
-    me = user_utils.get_about_me()
-    original_name = me.name
+def updated_user(user_utils, platform_user):
+    """(user_id, new_name, updated detail) of a fresh platform_user the harness admin renamed.
+
+    Not the harness admin itself: renaming the shared account races every test that reads
+    its name on another xdist worker.
+    """
     new_name = get_random_name()
-    updated = user_utils.update_admin_user(me.user_id, name=new_name)
-    yield me.user_id, new_name, updated
-    if original_name is not None:
-        user_utils.update_admin_user(me.user_id, name=original_name)
+    updated = user_utils.update_admin_user(platform_user.user_id, name=new_name)
+    return platform_user.user_id, new_name, updated
 
 
 @pytest.fixture
@@ -59,11 +60,14 @@ def temp_project(admin_utils, project_utils):
 
 
 @pytest.fixture
-def temp_project_with_me(user_utils, temp_project):
-    me = user_utils.get_about_me()
-    user_utils.assign_user_to_project(me.user_id, temp_project)
-    yield me, temp_project
-    user_utils.remove_user_from_project(me.user_id, temp_project)
+def temp_project_with_member(user_utils, platform_user, temp_project):
+    """(platform_user, temp_project), with the fresh platform_user a member of the project.
+
+    temp_project is set up after platform_user, so its teardown (which removes every member
+    of the admin-created project, then deletes it) runs before the user is deleted.
+    """
+    user_utils.assign_user_to_project(platform_user.user_id, temp_project)
+    return platform_user, temp_project
 
 
 @pytest.fixture

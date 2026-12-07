@@ -51,6 +51,7 @@ from codemie_test_harness.tests.utils.base_utils import (
     assert_response,
     poll_until,
 )
+from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 NOT_A_SHARABLE_INTERNAL_USER = "User {uid} is not a sharable internal user"
@@ -83,11 +84,33 @@ def _require_distinct_owner_and_grantee(client, regular_client):
 
 @pytest.fixture
 def assistant_project_admin_client(platform_user, user_utils):
-    """Client of a plain user who is a project admin of the project the assistants here are made in."""
+    """Client of a plain user who is a project admin of the project the assistants here are made in.
+
+    Logged in after the assignment, because a token carries the project membership it had
+    at login.
+    """
     user_utils.assign_user_to_project(
         platform_user.user_id, PROJECT, is_project_admin=True
     )
-    yield platform_user.client
+    yield get_client(username=platform_user.email, password=platform_user.password)
+    try:
+        user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def project_member_grantee(platform_user, user_utils):
+    """A fresh plain user who is a plain member of PROJECT, logged in after joining it.
+
+    Not regular_client: adding that shared account to PROJECT and removing it again changes
+    what every parallel test running as it sees. The fresh login makes sure the client's
+    token already carries the new membership.
+    """
+    user_utils.assign_user_to_project(platform_user.user_id, PROJECT)
+    yield platform_user._replace(
+        client=get_client(username=platform_user.email, password=platform_user.password)
+    )
     try:
         user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
     except Exception:
@@ -184,14 +207,14 @@ def test_shared_assistant_visible_only_to_granted_user(
 @pytest.mark.assistant
 @pytest.mark.api
 def test_shared_only_recipient_cannot_update_assistant(
-    assistant_factory, client, platform_user, user_utils
+    assistant_factory, client, project_member_grantee
 ):
     """@case share-an-assistant-with-selected_TC_004"""
     assistant = assistant_factory.create()
-    grantee_id, member_client = platform_user.user_id, platform_user.client
     # A plain project member (not just a named grant) is required so the request clears
     # project_access_check before the WRITE-ability check this case targets is reached.
-    user_utils.assign_user_to_project(grantee_id, PROJECT)
+    grantee_id = project_member_grantee.user_id
+    member_client = project_member_grantee.client
     client.assistants.share(assistant.id, [grantee_id])
 
     full_assistant = client.assistants.get(assistant.id)
@@ -440,60 +463,51 @@ def test_shared_assistant_findable_under_recipient_personal_project(
 
 @pytest.mark.assistant
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_project_wide_share_and_named_grant_coexist(
-    assistant_factory, client, regular_client, user_utils
+    assistant_factory, client, project_member_grantee
 ):
     """@case share-an-assistant-with-selected_TC_012"""
     assistant = assistant_factory.create(shared=True)
-    grantee = regular_client.users.about_me()
-    # Idempotent: B may already be a member of PROJECT from unrelated environment
-    # state, in which case the admin API 409s on a repeat add. Only add/remove what
-    # this test itself puts in place.
-    was_already_member = PROJECT in user_utils.get_user_project_names(grantee.user_id)
-    if not was_already_member:
-        user_utils.assign_user_to_project(grantee.user_id, PROJECT)
-    try:
-        client.assistants.share(assistant.id, [grantee.user_id])
+    grantee_id = project_member_grantee.user_id
+    grantee_client = project_member_grantee.client
 
-        shared_with = client.assistants.list_shared_with(assistant.id).shared_with
-        assert_that(
-            [u.id for u in shared_with],
-            has_item(grantee.user_id),
-            "the named grant should be visible to the owner",
-        )
+    client.assistants.share(assistant.id, [grantee_id])
 
-        visible = regular_client.assistants.list(
-            filters={"project": [PROJECT], "search": assistant.name}, per_page=200
-        )
-        assert_that(
-            len(visible),
-            equal_to(1),
-            "the two access mechanisms must not produce duplicate/conflicting entries",
-        )
+    shared_with = client.assistants.list_shared_with(assistant.id).shared_with
+    assert_that(
+        [u.id for u in shared_with],
+        has_item(grantee_id),
+        "the named grant should be visible to the owner",
+    )
 
-        client.assistants.revoke_share(assistant.id, [grantee.user_id])
+    visible = grantee_client.assistants.list(
+        filters={"project": [PROJECT], "search": assistant.name}, per_page=200
+    )
+    assert_that(
+        len(visible),
+        equal_to(1),
+        "the two access mechanisms must not produce duplicate/conflicting entries",
+    )
 
-        shared_with_after_revoke = client.assistants.list_shared_with(
-            assistant.id
-        ).shared_with
-        assert_that(
-            [u.id for u in shared_with_after_revoke],
-            is_not(has_item(grantee.user_id)),
-            "the named grant should be gone after revoke",
-        )
+    client.assistants.revoke_share(assistant.id, [grantee_id])
 
-        still_visible = regular_client.assistants.list(
-            filters={"project": [PROJECT], "search": assistant.name}, per_page=200
-        )
-        assert_that(
-            [a.id for a in still_visible],
-            has_item(assistant.id),
-            "B should still see the assistant via the project-wide shared flag alone",
-        )
-    finally:
-        if not was_already_member:
-            user_utils.remove_user_from_project(grantee.user_id, PROJECT)
+    shared_with_after_revoke = client.assistants.list_shared_with(
+        assistant.id
+    ).shared_with
+    assert_that(
+        [u.id for u in shared_with_after_revoke],
+        is_not(has_item(grantee_id)),
+        "the named grant should be gone after revoke",
+    )
+
+    still_visible = grantee_client.assistants.list(
+        filters={"project": [PROJECT], "search": assistant.name}, per_page=200
+    )
+    assert_that(
+        [a.id for a in still_visible],
+        has_item(assistant.id),
+        "B should still see the assistant via the project-wide shared flag alone",
+    )
 
 
 # ---------------------------------------------------------------------------

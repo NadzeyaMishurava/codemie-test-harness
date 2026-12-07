@@ -369,26 +369,33 @@ def test_get_conversation_files_with_uploaded_file(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
-def test_delete_all_conversations(assistant, assistant_utils, conversation_utils):
-    """Test deleting all conversations for the current user."""
-    # Create multiple conversations
-    assistant1 = assistant()
-    assistant2 = assistant()
+def test_delete_all_conversations(isolated_user, isolated_assistant):
+    """Test deleting all conversations for the current user.
 
-    assistant_utils.ask_assistant(assistant1, f"prompt1 {get_random_name()}")
-    assistant_utils.ask_assistant(assistant2, f"prompt2 {get_random_name()}")
+    Runs as isolated_user: delete-all removes every conversation of the calling user, so as
+    the shared harness account it would delete the conversations of parallel tests.
+    """
+    # Create multiple conversations
+    assistant1 = isolated_assistant()
+    assistant2 = isolated_assistant()
+
+    isolated_user.assistant_utils.ask_assistant(
+        assistant1, f"prompt1 {get_random_name()}"
+    )
+    isolated_user.assistant_utils.ask_assistant(
+        assistant2, f"prompt2 {get_random_name()}"
+    )
 
     # Verify conversations exist
-    conversations_before = conversation_utils.list_conversations()
+    conversations_before = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_before, has_length(greater_than_or_equal_to(2)))
 
     # Delete all conversations
-    result = conversation_utils.delete_all_conversations()
+    result = isolated_user.conversation_utils.delete_all_conversations()
     assert_that(result, has_property("message"))
 
     # Verify all conversations are deleted
-    conversations_after = conversation_utils.list_conversations()
+    conversations_after = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_after, has_length(0))
 
 
