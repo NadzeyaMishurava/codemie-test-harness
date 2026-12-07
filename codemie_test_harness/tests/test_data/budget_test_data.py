@@ -53,7 +53,8 @@ EXHAUSTIBLE_CLI_BUDGET = {"cli": {"max_budget": 0.05, "soft_budget": 0.02}}
 SOFT_LIMIT_PLATFORM_BUDGET = {"platform": {"max_budget": 100.0, "soft_budget": 0.001}}
 SOFT_LIMIT_BUDGET = 0.001
 BUDGET_EXCEEDED_MESSAGE = "Your LLM usage budget has been exceeded"
-BUDGET_EXCEEDED_STATUS = 429
+# LiteLLM 1.112 answers an exhausted budget with 422; earlier versions answered 429.
+BUDGET_EXCEEDED_STATUS = 422
 MAX_EXHAUSTING_ATTEMPTS = 8
 
 PLATFORM_BUDGET_CATEGORIES = {"platform": {"max_budget": 100.0, "soft_budget": 50.0}}
