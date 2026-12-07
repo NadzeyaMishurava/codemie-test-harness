@@ -230,7 +230,6 @@ def test_workflow_run_with_headroom_block_adds_to_headroom_savings(
     ],
 )
 @pytest.mark.assistant
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_headroom_compresses_the_message_kind_its_flag_turns_on(
     scenario, assistant_factory, assistant_utils, default_llm
@@ -279,7 +278,6 @@ def test_headroom_compresses_the_message_kind_its_flag_turns_on(
     ],
 )
 @pytest.mark.assistant
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_headroom_leaves_the_message_kind_its_flag_turns_off(
     scenario, assistant_factory, assistant_utils, default_llm

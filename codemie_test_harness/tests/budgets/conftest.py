@@ -260,6 +260,8 @@ def _release_budget(
     """Unassign the user, delete the budget in CodeMie and LiteLLM, then sync.
 
     Every step runs even when an earlier one raises; the failure is raised at the end.
+    The sync is global: tests whose fixtures call this carry
+    xdist_group("global_budget_sync").
     """
     with ExitStack() as steps:
         steps.callback(admin_budget_utils.sync_budgets)

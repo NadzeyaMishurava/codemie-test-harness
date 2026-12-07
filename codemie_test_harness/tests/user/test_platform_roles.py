@@ -112,7 +112,6 @@ def test_admin_user_can_get_user_by_id(user_utils):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_admin_cannot_promote_user_to_admin(admin_user_utils, platform_user):
     user_id = platform_user.user_id
@@ -127,7 +126,6 @@ def test_admin_cannot_promote_user_to_admin(admin_user_utils, platform_user):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_admin_cannot_set_maintainer_flag(admin_user_utils, platform_user):
     user_id = platform_user.user_id
@@ -142,7 +140,6 @@ def test_admin_cannot_set_maintainer_flag(admin_user_utils, platform_user):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_maintainer_can_promote_user_to_admin(user_utils, platform_user):
     user_id = platform_user.user_id
@@ -158,7 +155,6 @@ def test_maintainer_can_promote_user_to_admin(user_utils, platform_user):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_maintainer_can_set_maintainer_flag(user_utils, platform_user):
     user_id = platform_user.user_id

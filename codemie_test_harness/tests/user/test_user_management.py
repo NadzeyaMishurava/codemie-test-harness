@@ -363,7 +363,6 @@ def test_update_user_project_role_sets_project_admin(user_utils, temp_project):
 
 @pytest.mark.user
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.oss_standalone
 def test_deactivate_user_sets_inactive(user_utils, admin_user):
     user_id = admin_user.user_id

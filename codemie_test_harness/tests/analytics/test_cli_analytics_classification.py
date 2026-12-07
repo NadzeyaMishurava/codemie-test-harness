@@ -18,8 +18,10 @@ Personal or Unknown, what a Personal session exposes, and the classification hea
 A session is read back through the sessions list: an admin lists the shared (work-project)
 sessions, `projects=<name>` proves the stored project; only the owner lists their own Personal
 sessions. The corporate organization list is shared stand configuration, so the tests that
-depend on it or change it are not_for_parallel_run; the run sets it once (`classification_run`)
-and puts it back at the end, and a test that changes it puts the run's list back.
+depend on it or change it, or that read the classification policy version (the version follows
+the corporate list), share `xdist_group("cli_corporate_list")` and run on one worker; the run
+sets it once (`classification_run`) and puts it back at the end, and a test that changes it puts
+the run's list back.
 
 The module's sessions are sent together when it starts (`classification_sessions`), so the wait
 for the rollup is paid once. The Personal-session absence check (TC-003) is in
@@ -77,7 +79,7 @@ from codemie_test_harness.tests.utils.cli_classification_utils import (
 
 # @case classify-cli-sessions-by-subscription_TC_001
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("case", ROUTED_CASES)
 @pytest.mark.api
 def test_session_routed_via_codemie_is_classified_codemie_whatever_the_organization(
@@ -108,7 +110,7 @@ def test_session_routed_via_codemie_is_classified_codemie_whatever_the_organizat
 
 # @case classify-cli-sessions-by-subscription_TC_002
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("spelling", ORGANIZATION_SPELLINGS)
 @pytest.mark.api
 def test_organization_matching_the_corporate_list_is_classified_corporate(
@@ -152,7 +154,7 @@ def test_organization_matching_the_corporate_list_is_classified_corporate(
 
 # @case classify-cli-sessions-by-subscription_TC_011
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_session_with_an_organization_but_an_empty_corporate_list_is_unknown(
     classification_world, corporate_list
@@ -187,7 +189,7 @@ def test_session_with_an_organization_but_an_empty_corporate_list_is_unknown(
 
 # @case classify-cli-sessions-by-subscription_TC_011
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_session_without_an_organization_is_unknown_even_with_a_corporate_list(
     classification_world, classification_sessions
@@ -239,7 +241,7 @@ def test_claimed_personal_or_corporate_type_without_organization_is_rejected_wit
 
 # @case classify-cli-sessions-by-subscription_TC_013
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_subscription_type_and_project_origin_are_stored_and_filterable(
     classification_world, classification_sessions
@@ -313,7 +315,7 @@ def test_subscription_type_and_project_origin_are_stored_and_filterable(
 
 # @case classify-cli-sessions-by-subscription_TC_021
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_later_personal_classification_of_a_shared_bound_session_is_rejected(
     classification_world, classification_sessions, organizations, corporate_list
@@ -384,6 +386,7 @@ def test_later_personal_classification_of_a_shared_bound_session_is_rejected(
 
 # @case classify-cli-sessions-by-subscription_TC_022
 @pytest.mark.cli_analytics
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_stale_policy_version_with_a_differing_type_is_409(classification_world):
     """A client that states a classification and an out-of-date policy version, and whose
@@ -437,7 +440,7 @@ def test_invalid_organization_envelope_is_400_organization_invalid(
 
 # @case classify-cli-sessions-by-subscription_TC_022
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("envelope", ORGANIZATION_ENVELOPES_AT_THE_LIMIT)
 @pytest.mark.api
 def test_encoded_organization_at_the_size_limits_is_accepted_and_classified(

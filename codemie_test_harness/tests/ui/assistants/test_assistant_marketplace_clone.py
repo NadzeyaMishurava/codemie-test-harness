@@ -182,7 +182,10 @@ def seeded_marketplace_assistant(
     )
 
 
-@pytest.mark.not_for_parallel_run
+# The app saves a favorite by PUTting the account's whole favorites list built from its
+# cached copy, so two cases favoriting as the shared UI account at the same time lose one
+# of the favorites. The group keeps the cases on one worker, one after the other.
+@pytest.mark.xdist_group(name="harness_account_favorites")
 @pytest.mark.marketplace
 @pytest.mark.assistant
 @pytest.mark.ui
@@ -191,7 +194,6 @@ def seeded_marketplace_assistant(
     FAVORITES_METRICS_SCENARIOS,
     indirect=True,
 )
-@pytest.mark.prod_regression
 def test_favorites_card_metrics_match_marketplace_card(
     page, seeded_marketplace_assistant
 ):
