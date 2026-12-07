@@ -1464,53 +1464,114 @@ def isolated_assistant(isolated_user, default_llm):
 
 
 @pytest.fixture
-def isolated_workflow_with_virtual_assistant(isolated_user, default_llm):
-    """Factory: a one-state workflow of isolated_user with an inline assistant.
+def isolated_integration(isolated_user):
+    """Factory: an integration of isolated_user; every one is deleted after the test.
 
-    The isolated_user counterpart of workflow_with_virtual_assistant, limited to the
-    arguments its tests pass. Created in isolated_user.project_a; every workflow is deleted
-    after the test.
+    Takes the arguments of general_integration. The project defaults to
+    isolated_user.project_a. A test may delete an integration itself; its teardown then
+    ignores the 404.
     """
     created = []
 
-    def _create(assistant_and_state_name, task=None, headroom=None):
-        workflow_yaml = WorkflowYamlModel(
-            assistants=[
-                AssistantModel(
-                    id=assistant_and_state_name,
-                    model=default_llm.base_name,
-                    system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
-                    tools=[],
-                )
-            ],
-            states=[
-                StateModel(
-                    id=assistant_and_state_name,
-                    assistant_id=assistant_and_state_name,
-                    task=task,
-                )
-            ],
+    def _create(
+        integration_type: IntegrationType,
+        credential_type: CredentialTypes,
+        credential_values: List[CredentialValues],
+        integration_alias: str = None,
+        project_name: str = None,
+        is_global: bool = False,
+    ):
+        integration = isolated_user.integration_utils.create_integration(
+            setting_type=integration_type,
+            credential_type=credential_type,
+            credential_values=credential_values,
+            integration_alias=integration_alias,
+            project_name=project_name or isolated_user.project_a,
+            is_global=is_global,
         )
-        yaml_dict = workflow_yaml.model_dump(exclude_none=True)
-        # Top-level Headroom block of the workflow YAML; the YAML model has no field for it.
-        if headroom is not None:
-            yaml_dict["headroom"] = headroom
-        created_workflow = isolated_user.workflow_utils.create_workflow(
-            workflow_type=WorkflowMode.SEQUENTIAL,
-            workflow_yaml=prepare_yaml_content(yaml_dict),
-            workflow_name=get_random_name(),
-            shared=True,
-            project_name=isolated_user.project_a,
-        )
-        created.append(created_workflow)
-        return created_workflow
+        created.append(integration)
+        return integration
 
     yield _create
-    for created_workflow in created:
+    for integration in created:
         try:
-            isolated_user.workflow_utils.delete_workflow(created_workflow)
+            isolated_user.integration_utils.delete_integration_if_exists(integration)
         except Exception as e:
-            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
+            logger.warning(f"Failed to delete integration {integration.id}: {e}")
+
+
+@pytest.fixture
+def isolated_datasources(isolated_user):
+    """List collecting datasources isolated_user creates in a test body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        isolated_user.datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
+def isolated_tool_assistant(isolated_assistant):
+    """Factory: an assistant of isolated_user with one tool and no integration attached.
+
+    The tool resolves its integration in the platform's default order (user, global,
+    project), which the default-integration tests check. context is one Context, for
+    example code_context(datasource). The project defaults to isolated_user.project_a.
+
+    Create the integration the tool resolves BEFORE calling the factory: the platform
+    refuses to create a tool assistant whose integration does not resolve yet (it answers
+    without an assistant_id and create_assistant then times out).
+    """
+
+    def _create(toolkit, tool_name, context=None, project_name=None):
+        kwargs = {
+            "toolkits": [
+                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+            ],
+            "context": [context] if context else [],
+            "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
+        }
+        if project_name:
+            kwargs["project_name"] = project_name
+        return isolated_assistant(**kwargs)
+
+    return _create
+
+
+@pytest.fixture
+def isolated_workflow(isolated_user):
+    """Factory: a one-state workflow of isolated_user, the counterpart of workflow.
+
+    Created in isolated_user.project_a unless project_name is given; every workflow is
+    deleted after the test.
+    """
+    created_workflows = []
+    yield _sequential_workflow_factory(
+        isolated_user.workflow_utils, created_workflows, isolated_user.project_a
+    )
+    _delete_workflows(isolated_user.workflow_utils, created_workflows)
+
+
+@pytest.fixture
+def isolated_workflow_with_virtual_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_virtual_assistant as isolated_user, in its project_a by default.
+
+    A tool-bearing assistant needs its integration to exist first (request the
+    isolated_integration fixture before creating the workflow), otherwise the stand
+    returns no assistant id and creation times out.
+    """
+    return _virtual_assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_assistant as isolated_user, in its project_a by default."""
+    return _assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_tool(isolated_workflow):
+    """Factory: workflow_with_tool as isolated_user, in its project_a by default."""
+    return _tool_workflow_factory(isolated_workflow)
 
 
 @pytest.fixture(scope="session")
@@ -2704,9 +2765,15 @@ def ownership_project(project, project_utils):
         logger.warning(f"Failed to restore ownership of project {created.name}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow(workflow_utils):
-    created_workflows: list[Workflow] = []
+def _sequential_workflow_factory(
+    workflow_utils, created_workflows, default_project_name=None
+):
+    """Factory creating a one-state SEQUENTIAL workflow through workflow_utils.
+
+    Every workflow it creates is appended to created_workflows, for the calling fixture's
+    teardown (_delete_workflows). project_name falls back to default_project_name; None
+    leaves the choice to WorkflowUtils.
+    """
 
     def _create_workflow(
         workflow_name=None,
@@ -2738,14 +2805,17 @@ def workflow(workflow_utils):
             description=description,
             shared=True,
             workflow_yaml=yaml_content,
-            project_name=project_name,
+            project_name=project_name or default_project_name,
         )
         created_workflows.append(created_workflow)
         return created_workflow
 
-    yield _create_workflow
-    # A test may create several workflows and every one is deleted; a failure (a test may
-    # have deleted one itself) is logged so it cannot skip the cleanup of the others.
+    return _create_workflow
+
+
+def _delete_workflows(workflow_utils, created_workflows):
+    """Delete every workflow of the list; a failure (a test may have deleted one itself) is
+    logged so it cannot skip the cleanup of the others."""
     for created_workflow in created_workflows:
         try:
             workflow_utils.delete_workflow(created_workflow)
@@ -2753,9 +2823,8 @@ def workflow(workflow_utils):
             logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow_with_virtual_assistant(workflow, default_llm):
-    """Create workflow with virtual assistant"""
+def _virtual_assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an inline (virtual) assistant."""
 
     def _create_workflow(
         assistant_and_state_name,
@@ -2801,7 +2870,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
             task=task,
         )
 
-        return workflow(
+        return create_workflow(
             assistant_model=assistant,
             state_model=state,
             project_name=project_name,
@@ -2811,9 +2880,8 @@ def workflow_with_virtual_assistant(workflow, default_llm):
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_assistant(workflow, default_llm):
-    """Create workflow with specific assistant id"""
+def _assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an existing assistant."""
 
     def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
@@ -2827,7 +2895,7 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(
+        return create_workflow(
             assistant_model=assistant_model,
             state_model=state_model,
             project_name=project_name,
@@ -2836,9 +2904,8 @@ def workflow_with_assistant(workflow, default_llm):
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_tool(workflow):
-    """Create workflow with tool"""
+def _tool_workflow_factory(create_workflow):
+    """Factory: a one-state workflow whose state calls one tool directly."""
 
     def _create_workflow(
         tool_and_state_name,
@@ -2858,11 +2925,36 @@ def workflow_with_tool(workflow):
             datasource_ids=datasource_ids,
         )
 
-        return workflow(
+        return create_workflow(
             tool_model=tool_model, state_model=state_model, project_name=project_name
         )
 
     return _create_workflow
+
+
+@pytest.fixture(scope="function")
+def workflow(workflow_utils):
+    created_workflows: list[Workflow] = []
+    yield _sequential_workflow_factory(workflow_utils, created_workflows)
+    _delete_workflows(workflow_utils, created_workflows)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_virtual_assistant(workflow, default_llm):
+    """Create workflow with virtual assistant"""
+    return _virtual_assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_assistant(workflow, default_llm):
+    """Create workflow with specific assistant id"""
+    return _assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_tool(workflow):
+    """Create workflow with tool"""
+    return _tool_workflow_factory(workflow)
 
 
 @pytest.fixture(scope="function")

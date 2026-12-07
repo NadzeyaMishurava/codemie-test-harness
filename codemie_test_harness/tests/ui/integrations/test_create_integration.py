@@ -676,7 +676,7 @@ def test_project_scope_offers_only_administered_projects_and_a_scope_change_clea
 @pytest.mark.ui
 @pytest.mark.prod_regression
 @pytest.mark.oss_standalone
-@pytest.mark.ui_login_as("member")
+@pytest.mark.ui_login_as("platform_user")
 def test_member_sees_project_scope_and_dial_disabled_on_the_create_form(page):
     form_page = IntegrationFormPage(page)
 

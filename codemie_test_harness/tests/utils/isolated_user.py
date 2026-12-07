@@ -33,6 +33,7 @@ from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.conversation_utils import ConversationUtils
+from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
@@ -57,7 +58,8 @@ class IsolatedUser:
 
     project_a is the default project for anything a test creates; project_b is a second
     project of the same user, for "created in another project" cases. The password lets a
-    UI test sign in as this user.
+    UI test sign in as this user; integration_utils and datasource_utils act as this user,
+    for the integrations a tool or datasource of this user resolves.
     """
 
     client: CodeMieClient
@@ -70,6 +72,8 @@ class IsolatedUser:
     workflow_utils: WorkflowUtils
     conversation_utils: ConversationUtils
     analytics_utils: AnalyticsUtils
+    integration_utils: IntegrationUtils
+    datasource_utils: DataSourceUtils
 
 
 def _list_user_integrations(integration_utils: IntegrationUtils) -> list:
@@ -95,10 +99,10 @@ def _remove_integrations(
 ) -> None:
     """Delete the project integrations of each project, then the user's own integrations.
 
-    delete_project_cascade leaves integrations behind, so they go first. The user-scope
-    list can also return global integrations (is_global=True) other users own, such as one
-    a test on another xdist worker is using, so only those whose user_id (the owner) is
-    this user's are deleted. A failure is logged, so the rest of the teardown still runs.
+    delete_project_cascade leaves integrations behind, so they go first. Only user-scope
+    integrations whose user_id (the owner) is this user's are deleted, so the teardown
+    never removes another user's integration even if the list returns one. A failure is
+    logged, so the rest of the teardown still runs.
     """
     user_project_utils = ProjectUtils(user_client)
     for project in projects:
@@ -162,6 +166,8 @@ def isolated_user_session(
                 workflow_utils=WorkflowUtils(user_client),
                 conversation_utils=ConversationUtils(user_client),
                 analytics_utils=AnalyticsUtils(user_client),
+                integration_utils=IntegrationUtils(user_client),
+                datasource_utils=DataSourceUtils(user_client),
             )
         finally:
             try:

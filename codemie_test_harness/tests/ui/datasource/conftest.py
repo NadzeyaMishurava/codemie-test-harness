@@ -23,6 +23,7 @@ from codemie_test_harness.tests.test_data.provider_toolkit_test_data import (
     default_repositories_json,
     provider_payload_with_default_value,
 )
+from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.constants import FILES_PATH, test_project_name
@@ -34,6 +35,45 @@ logger = logging.getLogger(__name__)
 _MIN_DATASOURCES = 10
 _TARGET_DATASOURCES = 11
 _TXT_FILE = str(FILES_PATH / "test.txt")
+
+# Role of the ui_login_as marker -> fixture of the user the browser signs in as.
+UI_LOGIN_USERS = {
+    "platform_user": "platform_user",
+}
+
+
+@pytest.fixture
+def ui_login_user(request):
+    """The user the browser signs in as: the one of the `ui_login_as` marker, else None."""
+    marker = request.node.get_closest_marker("ui_login_as")
+    if marker is None:
+        return None
+    role = marker.args[0]
+    if role not in UI_LOGIN_USERS:
+        raise ValueError(
+            f"Unknown ui_login_as role {role!r}; expected one of {sorted(UI_LOGIN_USERS)}"
+        )
+    return request.getfixturevalue(UI_LOGIN_USERS[role])
+
+
+@pytest.fixture(autouse=True)
+def login(page, ui_login_user):
+    """Override tests/ui/conftest.py login: sign in as `ui_login_user`, else as the harness account."""
+    frontend_url = CredentialsManager.get_parameter("FRONTEND_URL", "")
+    if ui_login_user is None:
+        LoginPage(page).login_suppressing_popups(
+            CredentialsManager.get_parameter("AUTH_USERNAME"),
+            CredentialsManager.get_parameter("AUTH_PASSWORD"),
+            get_client().users.about_me().user_id,
+            frontend_url,
+        )
+        return
+    LoginPage(page).login_suppressing_popups(
+        ui_login_user.email,
+        ui_login_user.password,
+        ui_login_user.user_id,
+        frontend_url,
+    )
 
 
 @pytest.fixture
@@ -148,6 +188,29 @@ def updated_file_datasource(datasource_utils, default_embedding_llm):
         datasource_utils.safe_delete_datasource(datasource)
 
 
+def _delete_datasources_named(client, names):
+    """Delete each listed datasource whose name is in names; logs and never raises per row.
+
+    All pages are read before any delete: the list is newest first, so deleting while paging
+    would shift later rows onto pages already read and skip them.
+    """
+    utils = DataSourceUtils(client)
+    wanted = set(names)
+    found = []
+    page, per_page = 0, 200
+    while wanted:
+        chunk = client.datasources.list(page=page, per_page=per_page)
+        for datasource in chunk:
+            if datasource.name in wanted:
+                wanted.discard(datasource.name)
+                found.append(datasource)
+        if len(chunk) < per_page:
+            break
+        page += 1
+    for datasource in found:
+        utils.safe_delete_datasource(datasource)
+
+
 @pytest.fixture
 def cleanup_file_datasources():
     """Track datasource names created during a test and delete them in teardown.
@@ -157,19 +220,16 @@ def cleanup_file_datasources():
     test outcome. Append created names to the yielded list inside the test.
     """
     names = []
-
     yield names
+    _delete_datasources_named(get_client(), names)
 
-    client = get_client()
-    utils = DataSourceUtils(client)
-    existing = {d.name: d for d in client.datasources.list(per_page=200)}
-    for name in names:
-        ds = existing.get(name)
-        if ds is not None:
-            try:
-                utils.delete_datasource(ds)
-            except Exception:
-                pass
+
+@pytest.fixture
+def cleanup_platform_user_datasources(platform_user):
+    """cleanup_file_datasources for datasources platform_user created through the UI."""
+    names = []
+    yield names
+    _delete_datasources_named(platform_user.client, names)
 
 
 @pytest.fixture
