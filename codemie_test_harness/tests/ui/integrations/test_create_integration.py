@@ -65,6 +65,10 @@ SWITCHES_SCOPE_HINT_PREFIX = "Switches Scope to"
 SWITCHES_SCOPE_TO_PROJECT_HINT = f"{SWITCHES_SCOPE_HINT_PREFIX} Project"
 SWITCHES_SCOPE_TO_USER_HINT = f"{SWITCHES_SCOPE_HINT_PREFIX} User"
 
+# A saved toast with no action times out after about 3 s (frontend toaster success duration);
+# the margin covers the leave transition without waiting for the toast helper's 15 s default.
+SAVED_TOAST_TIMEOUT_MS = 6_000
+
 
 @pytest.mark.integration
 @pytest.mark.ui
@@ -274,17 +278,11 @@ def test_create_git_integration_complete_workflow(page):
     integrations_page.should_see_specific_integration(integration_test_data.alias)
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The saved toast covers the More options button of the first row and stays "
-    "open while the pointer is on it, so the row actions cannot be reached",
-)
+# @case integrations-saved-toast-auto-dismiss_TC_001
 @pytest.mark.integration
 @pytest.mark.ui
-@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
-def test_saved_toast_goes_away_while_the_pointer_is_on_the_row_actions(
+def test_saved_toast_goes_away_while_the_pointer_is_on_it(
     page, integration_utils, scoped_integrations
 ):
     # Arrange
@@ -296,14 +294,19 @@ def test_saved_toast_goes_away_while_the_pointer_is_on_the_row_actions(
     create_integration_page.fill_git_integration_form(integration_test_data)
     create_integration_page.create_integration()
     integrations_page.toast.should_show_success(SAVED_TOAST)
+    row = integrations_page.get_integration_row_by_alias(integration_test_data.alias)
 
-    # Act - the pointer goes to the row actions, which the toast covers
-    integrations_page.get_integration_row_by_alias(
-        integration_test_data.alias
-    ).point_at_menu_button()
+    # Act - the pointer goes onto the saved toast (checked to be the element under it) and
+    # stays there
+    integrations_page.toast.point_at(SAVED_TOAST)
 
-    # Assert
-    integrations_page.toast.should_disappear(move_cursor_away=False)
+    # Assert - hovering the toast does not pause it: it still times out (about 3 s) with the
+    # pointer left on it
+    integrations_page.toast.should_disappear(
+        timeout=SAVED_TOAST_TIMEOUT_MS, move_cursor_away=False
+    )
+    # Assert - once the toast is gone, the row actions open
+    row.click_menu()
 
 
 @pytest.mark.integration
@@ -577,11 +580,15 @@ def test_saved_user_integration_keeps_the_filters_and_is_highlighted(
     list_page.click_new_integration()
     form_page.wait_until_open()
     form_page.fill_alias(alias)
+    list_page.toast.start_recording()
 
     form_page.save()
 
     list_page.toast.should_show_success(SAVED_TOAST)
-    list_page.toast.should_show(SAME_VIEW_TOAST)
+    list_page.toast.should_show(SAVED_TOAST, ("success",), exact=True)
+    # Checked over the whole save, so a duplicate or short-lived toast still counts.
+    list_page.toast.should_have_recorded_one("success")
+    list_page.toast.should_have_recorded_none_with(SAME_VIEW_TOAST)
     list_page.should_have_scope_selected(SCOPE_USER)
     list_page.should_show_scope_badge(alias, SCOPE_USER)
     list_page.should_mark_row_as_just_saved(alias)
