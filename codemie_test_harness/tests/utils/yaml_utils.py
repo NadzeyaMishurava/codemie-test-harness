@@ -60,6 +60,8 @@ class ToolModel(BaseModel):
     tool_access: Optional[List["ToolModel"]] = None
     # A workflow tool's own MCP server (as opposed to an assistant's): {name, config: {command/url/args/env/...}}.
     mcp_server: Optional[dict] = None
+    # A code_executor tool state only: hand the run's user input to the script as the USER_INPUT env var.
+    pass_user_input: Optional[bool] = None
 
 
 class AssistantModel(BaseModel):

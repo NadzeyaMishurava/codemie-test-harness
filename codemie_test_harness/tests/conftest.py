@@ -2897,6 +2897,7 @@ def _tool_workflow_factory(create_workflow):
         integration=None,
         datasource_ids=None,
         project_name=None,
+        pass_user_input=None,
     ):
         state_model = StateModel(id=tool_and_state_name, tool_id=tool_and_state_name)
 
@@ -2906,6 +2907,7 @@ def _tool_workflow_factory(create_workflow):
             integration_alias=integration.alias if integration else None,
             tool_args=tool_args,
             datasource_ids=datasource_ids,
+            pass_user_input=pass_user_input,
         )
 
         return create_workflow(

@@ -1159,6 +1159,47 @@ class WorkflowUtils(BaseUtils):
         )
         return execution
 
+    def wait_for_execution_to_stop_or_describe(
+        self,
+        workflow_id: str,
+        execution_id: str,
+        max_output_chars: int = 300,
+        **wait_kwargs,
+    ) -> WorkflowExecution:
+        """``wait_for_execution_to_stop``; a timeout reports what the run looked like when it gave up.
+
+        The plain wait only says the run did not stop, and the workflow is deleted by session
+        cleanup afterwards, so nothing else records where it stood. The failure message adds the
+        last execution status and each state's status and output, cut to ``max_output_chars``
+        so a large prompt a state may echo never fills the message.
+        """
+        try:
+            return self.wait_for_execution_to_stop(
+                workflow_id, execution_id, **wait_kwargs
+            )
+        except AssertionError as timeout_error:
+            raise AssertionError(
+                f"{timeout_error}. {self.describe_execution(workflow_id, execution_id, max_output_chars)}"
+            ) from timeout_error
+
+    def describe_execution(
+        self, workflow_id: str, execution_id: str, max_output_chars: int = 300
+    ) -> str:
+        """The execution's current status and every state's status and output, one line of text."""
+        executions_service = self.client.workflows.executions(workflow_id)
+        states_service = executions_service.states(execution_id)
+        parts = [
+            f"Last observed execution status: {executions_service.get(execution_id).status}"
+        ]
+        for state in self._list_all_states(states_service):
+            output = (states_service.get_output(state.id).output or "")[
+                :max_output_chars
+            ]
+            parts.append(
+                f"state '{state.name}' status={state.status} output={output!r}"
+            )
+        return "; ".join(parts)
+
     def get_state_rows(
         self, workflow_id: str, execution_id: str, state_name: str
     ) -> list:
