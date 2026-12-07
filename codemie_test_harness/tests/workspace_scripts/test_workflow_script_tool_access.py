@@ -76,6 +76,8 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     prepare_yaml_content,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 EXECUTE_SCRIPT = AgentWorkspaceTool.EXECUTE_WORKSPACE_SCRIPT.value
 
 # (tool_access of the script step, tool the script calls)

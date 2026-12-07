@@ -170,6 +170,7 @@ def test_workflow_bare_tool_states_share_workspace_across_states(
 @pytest.mark.direct_tool
 @pytest.mark.workspace
 @pytest.mark.api
+@pytest.mark.xdist_group(name="workspace_script_bridge")
 def test_workflow_execute_workspace_script_generates_simple_deck_presentation(
     workflow_utils,
     workflow_cleanup,

@@ -41,6 +41,8 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     ToolModel,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 SYSTEM_PROMPT = "Answer briefly and never call a tool unless asked."
 
 

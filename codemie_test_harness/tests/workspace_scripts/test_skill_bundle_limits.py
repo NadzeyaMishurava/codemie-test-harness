@@ -46,6 +46,8 @@ from codemie_test_harness.tests.utils.skill_workspace_utils import (
     send_message,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 
 @pytest.mark.skill
 @pytest.mark.workspace

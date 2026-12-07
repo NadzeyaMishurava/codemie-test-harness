@@ -49,6 +49,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     upload_text_file,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 EXECUTE_SCRIPT = AgentWorkspaceTool.EXECUTE_WORKSPACE_SCRIPT.value
 
 SYSTEM_PROMPT = (

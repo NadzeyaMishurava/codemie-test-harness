@@ -60,6 +60,7 @@ pytestmark = [
     pytest.mark.workspace,
     pytest.mark.api,
     pytest.mark.integration,
+    pytest.mark.xdist_group(name="workspace_script_bridge"),
 ]
 
 

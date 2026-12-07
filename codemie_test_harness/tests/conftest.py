@@ -354,44 +354,27 @@ def _fetch_capabilities() -> dict[str, bool]:
     }
 
 
+RETIRED_PARALLEL_MARKER = "not_for_parallel_run"
+
+
 def pytest_collection_modifyitems(config, items):
-    """Pytest hook that modifies collected test items before execution.
+    """Fail the run if any test still carries the retired not_for_parallel_run marker.
 
-    When running in parallel mode (pytest-xdist with -n flag), this hook
-    automatically deselects tests marked with 'not_for_parallel_run'.
-
-    This ensures that:
-    1. Parallel runs (-n X) exclude sequential-only tests automatically
-    2. Sequential runs include all tests
-    3. Users don't need to manually add marker filters
+    Every test runs under -n: a test that changes shared state gets its own users and
+    projects (isolated_user, platform_user, project) or shares one worker with the tests
+    that touch that state (xdist_group with --dist=loadgroup).
     """
-    # Check if pytest-xdist is active (parallel execution)
-    is_xdist_worker = hasattr(config, "workerinput")  # Running as xdist worker
-    is_xdist_controller = config.getoption("numprocesses", default=None)  # -n flag used
-
-    # If running in parallel mode (either as controller or worker)
-    if is_xdist_controller or is_xdist_worker:
-        # Filter out tests marked with 'not_for_parallel_run'
-        deselected = []
-        remaining = []
-
-        for item in items:
-            # Check if test has the 'not_for_parallel_run' marker
-            if item.get_closest_marker("not_for_parallel_run"):
-                deselected.append(item)
-            else:
-                remaining.append(item)
-
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-            items[:] = remaining
-
-            # Log the deselection (only on controller, not workers)
-            if is_xdist_controller and not is_xdist_worker:
-                logger.info(
-                    f"Parallel mode detected: Automatically excluded {len(deselected)} "
-                    f"tests marked with 'not_for_parallel_run'"
-                )
+    marked = [
+        item.nodeid
+        for item in items
+        if item.get_closest_marker(RETIRED_PARALLEL_MARKER)
+    ]
+    if marked:
+        raise pytest.UsageError(
+            f"@pytest.mark.{RETIRED_PARALLEL_MARKER} is retired; isolate the test with "
+            "isolated_user or fresh users/projects, or group it with xdist_group. Marked: "
+            + ", ".join(marked)
+        )
 
 
 @pytest.fixture(scope="session")
