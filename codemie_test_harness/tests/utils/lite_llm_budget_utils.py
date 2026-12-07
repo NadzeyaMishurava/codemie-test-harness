@@ -13,6 +13,8 @@
 # limitations under the License.
 
 import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -29,6 +31,75 @@ _CHARGE_GRACE = 30
 # (connect, read) seconds for the route price read: it runs in module-fixture setup,
 # which the pytest timeout (timeout_func_only) does not cover.
 _ROUTE_PRICES_TIMEOUT = (10, 30)
+
+# A token figure counts as settled once this many reads in a row returned the same value.
+_TOKEN_STABLE_READS = 3
+# Rows asked for in one page of the LiteLLM spend logs.
+_SPEND_LOGS_PAGE_SIZE = 100
+
+
+@dataclass(frozen=True)
+class LiteLLMTokenUsage:
+    """Requests and tokens of one customer, summed from the LiteLLM request logs."""
+
+    request_count: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+
+    @property
+    def total_tokens(self) -> int:
+        """Input, output, cache read and cache creation tokens together, as the Total Tokens card adds them."""
+        return (
+            self.input_tokens
+            + self.output_tokens
+            + self.cache_read_tokens
+            + self.cache_creation_tokens
+        )
+
+    @classmethod
+    def from_log_rows(cls, rows: list[dict]) -> "LiteLLMTokenUsage":
+        """Sum the rows of ``GET /spend/logs/v2``.
+
+        The cache counts come from the provider usage object LiteLLM keeps in the row
+        metadata: ``cache_read_input_tokens`` and ``cache_creation_input_tokens``, or the
+        OpenAI form ``prompt_tokens_details.cached_tokens``. A row without them has none.
+
+        NOT VERIFIED: the input tokens are taken as ``prompt - cache_read - cache_creation``,
+        which assumes the cache tokens are a subset of ``prompt_tokens``. That has not been
+        observed on a row with real cache tokens: every row sampled on the stand has
+        ``cached_tokens`` 0 and no ``cache_creation_input_tokens`` key. Until one is seen,
+        the input and cache figures only prove themselves when the cache counts are 0.
+        """
+        cache_read = 0
+        cache_creation = 0
+        prompt = 0
+        completion = 0
+        for row in rows:
+            usage = (row.get("metadata") or {}).get("usage_object") or {}
+            details = usage.get("prompt_tokens_details") or {}
+            cache_read += (
+                usage.get("cache_read_input_tokens")
+                or details.get("cached_tokens")
+                or 0
+            )
+            cache_creation += usage.get("cache_creation_input_tokens") or 0
+            prompt += row.get("prompt_tokens") or 0
+            completion += row.get("completion_tokens") or 0
+        return cls(
+            request_count=len(rows),
+            input_tokens=prompt - cache_read - cache_creation,
+            output_tokens=completion,
+            cache_read_tokens=cache_read,
+            cache_creation_tokens=cache_creation,
+        )
+
+
+def _parse_log_time(value: str) -> datetime:
+    """The start time of a LiteLLM log row as an aware datetime."""
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 class LiteLLMBudgetUtils:
@@ -371,6 +442,83 @@ class LiteLLMBudgetUtils:
             self.delete_customer(
                 f"codemie:project:{project_name}:category:{category}:user:{user_id}"
             )
+
+    def get_end_user_token_usage(
+        self, end_user_id: str, since: datetime
+    ) -> LiteLLMTokenUsage:
+        """Requests and tokens LiteLLM logged for the customer since ``since``.
+
+        Reads ``GET /spend/logs/v2`` filtered to the customer (``end_user``) on the server,
+        for the days from ``since`` to tomorrow, page by page, and keeps the rows that
+        started at or after ``since``. Embedding calls (``call_type`` such as
+        ``aembedding``) are left out, as the backend leaves them out of the token cards.
+
+        Raises:
+            AssertionError: LiteLLM reports the result as capped, so the rows are incomplete.
+        """
+        start_date = since.astimezone(timezone.utc).date().isoformat()
+        end_date = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+        rows = []
+        page = 1
+        while True:
+            resp = requests.get(
+                f"{self._url}/spend/logs/v2",
+                params={
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "page": page,
+                    "page_size": _SPEND_LOGS_PAGE_SIZE,
+                    "end_user": end_user_id,
+                    "sort_by": "startTime",
+                    "sort_order": "desc",
+                    "exclude_internal_health_checks": "false",
+                    "group_by_session": "false",
+                },
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                verify=VERIFY_SSL,
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            assert not body.get("total_is_capped"), (
+                f"LiteLLM capped the spend logs of {end_user_id} "
+                f"(total={body.get('total')}); the token sums would be incomplete"
+            )
+            rows.extend(body["data"])
+            if page >= body["total_pages"]:
+                break
+            page += 1
+        return LiteLLMTokenUsage.from_log_rows(
+            [
+                row
+                for row in rows
+                if _parse_log_time(row["startTime"]) >= since
+                and "embedding" not in (row.get("call_type") or "")
+            ]
+        )
+
+    def wait_for_end_user_token_usage(
+        self,
+        end_user_id: str,
+        since: datetime,
+        timeout: float = _CHARGE_POLL_TIMEOUT,
+    ) -> LiteLLMTokenUsage:
+        """Token usage of the customer once LiteLLM logged a request and the figure stayed
+        the same over several reads (LiteLLM writes its logs in batches).
+
+        Returns the last read when ``timeout`` elapses first, so a caller asserting on it
+        fails with the figure it saw.
+        """
+        deadline = time.monotonic() + timeout
+        usage = self.get_end_user_token_usage(end_user_id, since)
+        unchanged_reads = 0
+        while time.monotonic() < deadline:
+            time.sleep(_SPENDING_POLL_INTERVAL)
+            latest = self.get_end_user_token_usage(end_user_id, since)
+            unchanged_reads = unchanged_reads + 1 if latest == usage else 0
+            usage = latest
+            if usage.request_count > 0 and unchanged_reads >= _TOKEN_STABLE_READS:
+                break
+        return usage
 
     def get_spends(
         self, key_aliases: dict[str, str], customers: dict[str, str]

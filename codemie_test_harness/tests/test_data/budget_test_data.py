@@ -30,8 +30,18 @@ BUDGET_CHAT_PROMPT_BIGGER = (
 )
 
 
+BUDGET_CHAT_PROMPT_BIGGEST = (
+    "Give me 10000 random words, no duplication, random theme. "
+    "Don't ask any questions, just generate words."
+)
+
+
 def budget_chat_prompt_bigger() -> str:
     return f"Debug uuid: {uuid.uuid4()} {BUDGET_CHAT_PROMPT_BIGGER}"
+
+
+def budget_chat_prompt_biggest() -> str:
+    return f"Debug uuid: {uuid.uuid4()} {BUDGET_CHAT_PROMPT_BIGGEST}"
 
 
 PREMIUM_MODEL = ModelTypes.CLAUDE_4_7_OPUS.value

@@ -34,6 +34,30 @@ from codemie_test_harness.tests.test_data.cli_analytics_test_data import (
     priced_model,
     seed_day_start,
 )
+
+# Fixtures of the budgets tests that create the spend and the activity the Insights tests look at.
+from codemie_test_harness.tests.budgets.conftest import (  # noqa: F401
+    admin_project_utils,
+    budget_project_factory,
+    budget_scheduler_integration,
+    keycloak_user_1,
+    keycloak_user_2,
+    user1_assistant,
+    user1_assistant_utils,
+    user1_client,
+    user1_id,
+    user1_insights_published_assistant,
+    user1_project_utils,
+    user1_workflow,
+    user1_workflow_utils,
+    user2_assistant,
+    user2_assistant_utils,
+    user2_client,
+    user2_id,
+    user2_integration_utils,
+    user2_proxy_utils,
+    user2_trigger,
+)
 from codemie_test_harness.tests.test_data.projects_test_data import (
     get_project_create_data,
 )
@@ -43,6 +67,7 @@ from codemie_test_harness.tests.test_data.run_attributes_test_data import (
 from codemie_test_harness.tests.ui.pageobject.analytics.analytics_page import (
     AnalyticsPage,
 )
+from codemie_test_harness.tests.ui.pageobject.analytics.insights_tab import InsightsTab
 from codemie_test_harness.tests.ui.pageobject.analytics.usage_attribution_page import (
     UsageAttributionPage,
 )
@@ -327,3 +352,12 @@ def table_with_rows(usage_attribution, popup) -> UsageAttributionTable:
     table.show_all_rows()
     table.should_have_rows()
     return table
+
+
+# ── Insights tab: spend and activity made through the API, shown by the page ──────
+
+
+@pytest.fixture
+def insights_tab(page) -> InsightsTab:
+    """The Insights tab object; the test opens the tab for the users it made data for."""
+    return InsightsTab(page)

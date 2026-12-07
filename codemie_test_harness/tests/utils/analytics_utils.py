@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from codemie_sdk.models.analytics import (
     AnalyticsDetailResponse,
@@ -39,7 +40,7 @@ from codemie_sdk.models.analytics import (
     UsersListResponse,
 )
 
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, close_to, equal_to
 from requests import HTTPError
 
 from codemie_test_harness.otlp_builder import build_hook_events
@@ -51,6 +52,18 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
     REQUESTS_POLL_INTERVAL_S,
     REQUESTS_TIME_PERIOD,
     REQUESTS_WINDOW_MARGIN_MIN,
+)
+from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    INSIGHTS_MONEY_TOLERANCE,
+    INSIGHTS_PAGE_SIZE,
+    INSIGHTS_PERIOD,
+    INSIGHTS_POLL_INTERVAL,
+    INSIGHTS_TABLES_WAIT_TIMEOUT,
+    INSIGHTS_WAIT_TIMEOUT,
+    MONEY_CARD_CLI,
+    MONEY_CARD_EMBEDDING,
+    MONEY_CARD_PLATFORM,
+    MONEY_CARD_TOTAL,
 )
 
 from .base_utils import BaseUtils, poll_until
@@ -101,6 +114,181 @@ class CLIAnalyticsTestSession:
     repository: str
     prompt: str
     project: str
+
+
+def sum_costs(rows: list[dict], column: str = "total_cost_usd") -> float:
+    """Money of a spending table: the sum of one column over its rows.
+
+    A row the ledger could not answer holds no figure and adds nothing.
+    """
+    return sum(row[column] or 0.0 for row in rows)
+
+
+def wait_for_values_close_to(
+    read: Callable[[], dict[str, float]],
+    expected: dict[str, float],
+    tolerance: float = INSIGHTS_MONEY_TOLERANCE,
+    timeout: float = INSIGHTS_WAIT_TIMEOUT,
+    interval: float = INSIGHTS_POLL_INTERVAL,
+) -> dict[str, float]:
+    """Poll ``read()`` until each named figure is within ``tolerance`` of its expected value.
+
+    Analytics follow the ledger a short while after it settles, so one read can still
+    show the figures from before. Returns the last read whether or not it matched, so the
+    caller's assertion shows the figures it saw.
+    """
+
+    def matches(values: dict[str, float]) -> bool:
+        return all(
+            values[name] is not None and abs(values[name] - value) <= tolerance
+            for name, value in expected.items()
+        )
+
+    return poll_until(read, matches, timeout=timeout, interval=interval)
+
+
+def wait_until_stable(
+    read: Callable[[], Any],
+    is_filled: Callable[[Any], bool],
+    timeout: float = INSIGHTS_WAIT_TIMEOUT,
+    interval: float = INSIGHTS_POLL_INTERVAL,
+) -> Any:
+    """Poll ``read()`` until its value ``is_filled`` and two reads in a row are equal.
+
+    Returns the last read whether or not it settled, so the caller's assertion shows what
+    the analytics held.
+    """
+    deadline = time.monotonic() + timeout
+    previous = None
+    value = read()
+    while time.monotonic() < deadline and (value != previous or not is_filled(value)):
+        previous = value
+        time.sleep(interval)
+        value = read()
+    return value
+
+
+def assert_insights_figure(
+    source: str,
+    read: Callable[[], float | None],
+    expected: float,
+    tolerance: float = INSIGHTS_MONEY_TOLERANCE,
+    timeout: float = INSIGHTS_TABLES_WAIT_TIMEOUT,
+) -> None:
+    """Assert one Insights figure equals ``expected`` within ``tolerance``, once the analytics
+    caught up with the ledger (polled up to ``timeout``, which returns as soon as it matches).
+
+    ``source`` names the widget or endpoint the figure comes from, so a failure says which
+    figure disagreed and by how much instead of listing every figure of the test.
+    """
+    actual = wait_for_values_close_to(
+        lambda: {source: read()}, {source: expected}, tolerance, timeout=timeout
+    )[source]
+    assert_that(
+        actual,
+        close_to(expected, tolerance),
+        f"{source} should be {expected} within {tolerance}, it is {actual}",
+    )
+
+
+def diagnostics_text(diagnostics: Callable[[], str] | None) -> str:
+    """The text of ``diagnostics``, called now. An error inside it is reported as text, so
+    it never hides the assertion that asked for it."""
+    if diagnostics is None:
+        return ""
+    try:
+        return str(diagnostics())
+    except Exception as error:
+        return f"the diagnostics could not be read: {error!r}"
+
+
+def with_diagnostics(message: str, diagnostics: Callable[[], str] | None) -> str:
+    """``message``, followed by the diagnostics under "Diagnostics:" when there are any."""
+    text = diagnostics_text(diagnostics)
+    return f"{message}\nDiagnostics:\n{text}" if text else message
+
+
+def table_diagnostics(
+    tables: dict[str, Callable[[], list[dict]]],
+    summary: Callable[[], dict] | None = None,
+    limit: int = 20,
+) -> Callable[[], str]:
+    """A diagnostics function for ``assert_figures_close_to``: what the tables hold right now.
+
+    Create it just before the wait it reports on. When called (only when a figure differs) it
+    reads each table again with the filters the test used and prints the seconds waited since
+    its creation, the summary-card money figures, and the raw rows of each table, one line per
+    row exactly as the API returned them (including any ``*_unavailable`` or ``*_partial``
+    flags), at most ``limit`` rows per table. It calls the API only when called.
+
+    Args:
+        tables: Table name to a function that reads its rows
+        summary: A function that reads the summary-card money figures, if wanted
+        limit: Most rows printed per table
+    """
+    started = time.monotonic()
+
+    def build() -> str:
+        lines = [f"waited {time.monotonic() - started:.0f}s before this failure"]
+        if summary is not None:
+            try:
+                lines.append(f"summary cards: {summary()}")
+            except Exception as error:
+                lines.append(f"summary cards: could not be read: {error!r}")
+        for name, read in tables.items():
+            try:
+                rows = read()
+            except Exception as error:
+                lines.append(f"{name}: could not be read: {error!r}")
+                continue
+            lines.append(f"{name}: {len(rows)} rows")
+            for row in rows[:limit]:
+                lines.append("  " + json.dumps(row, default=str, sort_keys=True))
+            if len(rows) > limit:
+                lines.append(f"  ... {len(rows) - limit} more rows")
+        return "\n".join(lines)
+
+    return build
+
+
+def assert_figures_close_to(
+    actual: dict[str, float | None],
+    expected: dict[str, float],
+    message: str,
+    tolerance: float = INSIGHTS_MONEY_TOLERANCE,
+    diagnostics: Callable[[], str] | None = None,
+) -> None:
+    """Assert every figure of ``actual`` is within ``tolerance`` of ``expected``, and report all of them.
+
+    A Hamcrest ``has_entries`` matcher stops at the first mismatch (in alphabetical order), which
+    hides the others behind it. This compares every expected figure and, when any differs,
+    fails with one message that lists them all as ``<name>: expected <x> (±tolerance), got <y>``,
+    the ones that match marked ``ok``, so the whole picture is in one failure. A figure that is
+    missing or has no value reads as ``None`` and differs.
+
+    Args:
+        actual: The figures as read (the last read of ``wait_for_values_close_to``)
+        expected: The figures the test expects, by name
+        message: What the figures are, said at the top of the failure
+        tolerance: How far a figure may be from its expected value
+        diagnostics: Called only when a figure differs; its text is appended to the failure
+            under "Diagnostics:". An error inside it is reported as text.
+    """
+    lines = []
+    mismatched = 0
+    for name, wanted in expected.items():
+        got = actual.get(name)
+        matches = got is not None and abs(got - wanted) <= tolerance
+        mismatched += 0 if matches else 1
+        lines.append(
+            f"  {name}: expected {wanted} (±{tolerance}), got {got}"
+            + ("  ok" if matches else "  MISMATCH")
+        )
+    assert mismatched == 0, with_diagnostics(
+        f"{message}\n{mismatched} of {len(expected)} figures differ:\n"
+        + "\n".join(lines),
+        diagnostics,
+    )
 
 
 class AnalyticsUtils(BaseUtils):
@@ -708,6 +896,290 @@ class AnalyticsUtils(BaseUtils):
         return self.client.analytics.get_cli_insights_user_detail(
             CliInsightsUserDetailQueryParams(**kwargs)
         )
+
+    # ── Insights page: spending by users, activity tables, routing ───────────
+
+    def get_platform_spending_by_users(self, **kwargs) -> TabularResponse:
+        """Get platform money spent by users (Platform Spent by User).
+
+        Args:
+            **kwargs: Query parameters including pagination
+
+        Returns:
+            TabularResponse with rows user_email, total_cost_usd
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_platform_spending_by_users(params)
+
+    def get_cli_spending_by_users(self, **kwargs) -> TabularResponse:
+        """Get CLI money spent by users (CLI Spent by User).
+
+        Args:
+            **kwargs: Query parameters including pagination
+
+        Returns:
+            TabularResponse with rows user_name, total_cost_usd
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_cli_spending_by_users(params)
+
+    def get_project_member_spending(self, project: str, **kwargs) -> TabularResponse:
+        """Get the spend of each member of the one project ``project``.
+
+        Returns:
+            TabularResponse with one row per member: user_id, then platform, cli and
+            premium_models spend with their limits
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_project_member_spending(project, params)
+
+    def get_power_users(self, **kwargs) -> TabularResponse:
+        """Get the Platform Activity (Power Users) table."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_power_users(params)
+
+    def get_top_agents_usage(self, **kwargs) -> TabularResponse:
+        """Get the Top Assistants Usage table."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_top_agents_usage(params)
+
+    def get_top_workflow_usage(self, **kwargs) -> TabularResponse:
+        """Get the Top Workflow Usage table."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_top_workflow_usage(params)
+
+    def get_published_to_marketplace(self, **kwargs) -> TabularResponse:
+        """Get the Published to Marketplace table."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_published_to_marketplace(params)
+
+    def get_routing_summary(self, **kwargs) -> SummariesResponse:
+        """Get the Routing Summary metrics."""
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_routing_summary(params)
+
+    def get_routing_requested_model_distribution(self, **kwargs) -> TabularResponse:
+        """Get the Routers table: requests per requested (router) model."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_routing_requested_model_distribution(params)
+
+    def get_routing_activity(self, **kwargs) -> TabularResponse:
+        """Get Routing Activity: requests per 3-hour bucket and routing tier."""
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_routing_activity(params)
+
+    def get_routing_paths(self, **kwargs) -> TabularResponse:
+        """Get Routing Paths: router, routed model, tier, request count and cost."""
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_routing_paths(params)
+
+    # ── Insights page: the values of the users the tests create ──────────────
+
+    def get_summary_values(self, user_ids: str) -> dict:
+        """The Summary Metrics of the last hour for the users, as {metric id: value}.
+
+        Args:
+            user_ids: Comma-separated ids of the users the figures are narrowed to
+        """
+        response = self.get_summaries(time_period=INSIGHTS_PERIOD, users=user_ids)
+        return {metric.id: metric.value for metric in response.data.metrics}
+
+    def get_project_cost_rows(self, projects: list[str], user_ids: str) -> list[dict]:
+        """Rows of Total Spent by Project of the last hour for the users, as the API returned them."""
+        return self.get_projects_spending(
+            time_period=INSIGHTS_PERIOD,
+            projects=",".join(projects),
+            users=user_ids,
+            per_page=INSIGHTS_PAGE_SIZE,
+        ).data.rows
+
+    def get_project_costs(self, projects: list[str], user_ids: str) -> dict[str, float]:
+        """Total Spent by Project of the last hour for the users, per project name.
+
+        A project with no row has no spend of these users, so it reads as 0.0.
+        """
+        costs = dict.fromkeys(projects, 0.0)
+        costs.update(
+            {
+                row["project_name"]: row["total_cost_usd"] or 0.0
+                for row in self.get_project_cost_rows(projects, user_ids)
+            }
+        )
+        return costs
+
+    def get_money_cards(self, user_ids: str) -> dict[str, float]:
+        """The four money cards of Summary Metrics of the last hour for the users."""
+        summary = self.get_summary_values(user_ids)
+        return {
+            card: summary.get(card)
+            for card in (
+                MONEY_CARD_TOTAL,
+                MONEY_CARD_PLATFORM,
+                MONEY_CARD_CLI,
+                MONEY_CARD_EMBEDDING,
+            )
+        }
+
+    def get_users_spending_rows(self, user_ids: str) -> list[dict]:
+        """Rows of Total Spent by User (all sources) of the last hour for the users."""
+        return self.get_users_spending(
+            time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
+        ).data.rows
+
+    def get_platform_spending_rows(self, user_ids: str) -> list[dict]:
+        """Rows of Platform Spent by User of the last hour for the users."""
+        return self.get_platform_spending_by_users(
+            time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
+        ).data.rows
+
+    def get_cli_spending_rows(self, user_ids: str) -> list[dict]:
+        """Rows of CLI Spent by User of the last hour for the users."""
+        return self.get_cli_spending_by_users(
+            time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
+        ).data.rows
+
+    def activity_table_readers(
+        self, user1_id: str, user2_id: str
+    ) -> dict[str, Callable[[], list[dict]]]:
+        """Readers of the raw rows of the activity tables, for diagnostics.
+
+        Each reader uses the filters ``get_activity_figures`` uses: the tables of user 1 are
+        read for user 1, Webhooks Invocation for user 2.
+        """
+        user1 = {
+            "time_period": INSIGHTS_PERIOD,
+            "users": user1_id,
+            "per_page": INSIGHTS_PAGE_SIZE,
+        }
+        user2 = {**user1, "users": user2_id}
+        return {
+            "Assistants Chats": lambda: self.get_assistants_chats(**user1).data.rows,
+            "Workflows": lambda: self.get_workflows(**user1).data.rows,
+            "Power Users": lambda: self.get_power_users(**user1).data.rows,
+            "Published to Marketplace": lambda: self.get_published_to_marketplace(
+                **user1
+            ).data.rows,
+            "Top Assistants Usage": lambda: self.get_top_agents_usage(
+                **user1
+            ).data.rows,
+            "Top Workflow Usage": lambda: self.get_top_workflow_usage(
+                **user1
+            ).data.rows,
+            "Webhooks Invocations (user 2)": lambda: self.get_webhooks_invocation(
+                **user2
+            ).data.rows,
+            "Assistants Chats (user 2)": lambda: self.get_assistants_chats(
+                **user2
+            ).data.rows,
+            "Top Assistants Usage (user 2)": lambda: self.get_top_agents_usage(
+                **user2
+            ).data.rows,
+        }
+
+    def get_activity_figures(
+        self,
+        user1_id: str,
+        user2_id: str,
+        assistant_name: str,
+        workflow_name: str,
+        runs: int,
+        triggers: int,
+    ) -> dict[str, float]:
+        """The activity tables of the Insights page for the two users, reduced to the figures
+        of what they did: chats and invocations of the assistant, runs of the workflow,
+        webhook invocations, publications, whether Platform Activity lists the creation, the
+        cost of the assistant, the chat and the cost of the assistant run the webhook started
+        (user 2), the Top Workflow Usage invocations capped at ``runs`` and the Webhooks
+        Invocation count capped at ``triggers``.
+        """
+
+        def filters(user_id: str) -> dict:
+            return {
+                "time_period": INSIGHTS_PERIOD,
+                "users": user_id,
+                "per_page": INSIGHTS_PAGE_SIZE,
+            }
+
+        user1 = filters(user1_id)
+        chats = self.get_assistants_chats(**user1).data.rows
+        workflows = self.get_workflows(**user1).data.rows
+        power_users = self.get_power_users(**user1).data.rows
+        published = self.get_published_to_marketplace(**user1).data.rows
+        top_assistants = [
+            row
+            for row in self.get_top_agents_usage(**user1).data.rows
+            if row["assistant_name"] == assistant_name
+        ]
+        top_workflows = [
+            row
+            for row in self.get_top_workflow_usage(**user1).data.rows
+            if row["workflow_name"] == workflow_name
+        ]
+        webhooks = self.get_webhooks_invocation(**filters(user2_id)).data.rows
+        webhook_chats = self.get_assistants_chats(**filters(user2_id)).data.rows
+        webhook_top_assistants = [
+            row
+            for row in self.get_top_agents_usage(**filters(user2_id)).data.rows
+            if row["assistant_name"] == assistant_name
+        ]
+        return {
+            "assistant_chats": float(
+                sum(
+                    row["total_chats"]
+                    for row in chats
+                    if row["assistant"] == assistant_name
+                )
+            ),
+            "workflow_runs": float(
+                sum(
+                    row["total_runs"]
+                    for row in workflows
+                    if row["workflow_name"] == workflow_name
+                )
+            ),
+            # The table counts webhook_invocation_total documents and a webhook without security
+            # writes a verification document as well, so one trigger can count twice: only
+            # whether the triggers are counted at all is a figure to compare (the count capped
+            # at the triggers reaches them exactly when at least that many are counted).
+            "webhook_invocations_capped_at_triggers": min(
+                float(sum(row["total_invocations"] for row in webhooks)),
+                float(triggers),
+            ),
+            "platform_activity_lists_creation": float(
+                min(sum(row["created_assistants"] for row in power_users), 1)
+            ),
+            "published_assistants": float(sum(row["total_count"] for row in published)),
+            "top_assistant_invocations": float(
+                sum(row["invocations"] for row in top_assistants)
+            ),
+            "top_assistant_cost": sum_costs(top_assistants, "money_spent"),
+            # The assistant run the webhook starts is counted under user 2, a while after the
+            # trigger: its chat and its cost.
+            "webhook_run_chats": float(
+                sum(
+                    row["total_chats"]
+                    for row in webhook_chats
+                    if row["assistant"] == assistant_name
+                )
+            ),
+            "webhook_run_cost": sum_costs(webhook_top_assistants, "money_spent"),
+            # Top Workflow Usage counts metric documents, which one run can write more than
+            # once, so only whether the runs are counted at all is a figure to compare: the
+            # count capped at the runs (``workflow_runs`` of the activity) reaches it exactly
+            # when at least that many are counted.
+            "top_workflow_invocations_capped_at_runs": min(
+                float(sum(row["invocations"] for row in top_workflows)),
+                float(runs),
+            ),
+        }
+
+    def get_model_requests(self, user_ids: str, cli: bool = False) -> dict[str, int]:
+        """Requests by Model (or CLI Requests by Model) of the last hour, per model name."""
+        read = self.get_cli_llms if cli else self.get_llms_usage
+        response = read(
+            time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
+        )
+        return {row["model_name"]: row["total_requests"] for row in response.data.rows}
 
     def get_leaderboard_summary(self, **kwargs) -> dict:
         return self.client.analytics.get_leaderboard_summary(**kwargs)
