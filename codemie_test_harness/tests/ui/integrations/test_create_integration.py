@@ -281,6 +281,7 @@ def test_create_git_integration_complete_workflow(page):
 # @case integrations-saved-toast-auto-dismiss_TC_001
 @pytest.mark.integration
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_saved_toast_goes_away_while_the_pointer_is_on_it(
     page, integration_utils, scoped_integrations
