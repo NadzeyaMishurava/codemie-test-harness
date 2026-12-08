@@ -3019,6 +3019,18 @@ def ado_work_items_datasource(datasource_utils, ado_integration, ado_seed):
         datasource_utils.delete_datasource(datasource)
 
 
+@pytest.fixture(scope="function")
+def git_faq_datasource(datasource_utils, gitlab_integration):
+    """Indexed Git FAQ datasource on the GitLab test project, deleted in teardown."""
+    datasource = datasource_utils.create_git_faq_datasource(
+        link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        setting_id=gitlab_integration.id,
+    )
+    yield datasource
+    datasource_utils.safe_delete_datasource(datasource)
+
+
 @pytest.fixture(scope="session")
 def gmail_message_operator():
     gmail_utils = GmailUtils()

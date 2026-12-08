@@ -20,32 +20,14 @@ import pytest
 from codemie_sdk.models.datasource import DataSourceStatus as ApiDataSourceStatus
 from hamcrest import assert_that, equal_to, greater_than
 
-from codemie_test_harness.tests import CredentialsManager
 from codemie_test_harness.tests.ui.pageobject.datasources.datasource_page import (
     DataSourcePage,
 )
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceStatus,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 REINDEX_TIMEOUT_SECONDS = 180
-
-
-@pytest.fixture(scope="function")
-def git_faq_datasource(datasource_utils, gitlab_integration):
-    """Indexed Git FAQ datasource, deleted in teardown (reindex mutates it)."""
-    datasource = datasource_utils.create_git_faq_datasource(
-        name=get_random_name(),
-        link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
-        branch="main",
-        setting_id=gitlab_integration.id,
-    )
-    yield datasource
-    try:
-        datasource_utils.delete_datasource(datasource)
-    except Exception:
-        pass
 
 
 @pytest.mark.gitlab
