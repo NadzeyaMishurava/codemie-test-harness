@@ -129,6 +129,20 @@ class ProjectActivityHistoryModal(BasePage):
         )
 
     @property
+    def sort_trigger(self):
+        """Chevron button that opens the Sort dropdown.
+
+        The Sort textbox is readonly and is not clickable itself. The PrimeVue dropdown
+        root (`div.p-dropdown`) that contains it holds the trigger
+        (`data-pc-section="trigger"`), which opens the listbox.
+        """
+        return (
+            self.dialog.locator("div.p-dropdown")
+            .filter(has=self.page.get_by_role("textbox", name="Sort", exact=True))
+            .first.locator('[data-pc-section="trigger"]')
+        )
+
+    @property
     def options(self):
         """Options of the dropdown panel that is open."""
         return self.page.get_by_role("listbox").get_by_role("option")
@@ -198,8 +212,10 @@ class ProjectActivityHistoryModal(BasePage):
     @step
     def sort_oldest_first(self):
         """Choose 'Oldest first' in the Sort filter."""
-        self.filter_control("Sort").click()
-        self.page.get_by_role("option", name="Oldest first", exact=True).click()
+        self.sort_trigger.click()
+        self.page.get_by_role("listbox").get_by_role(
+            "option", name="Oldest first", exact=True
+        ).click()
         return self
 
     @step
