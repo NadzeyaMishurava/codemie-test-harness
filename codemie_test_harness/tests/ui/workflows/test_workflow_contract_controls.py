@@ -19,6 +19,8 @@
 - Workflow settings, Advanced tab, "Contracts": the workflow-level "Save validation"
   select and the "Require input contracts" switch (AdvancedConfigTab.tsx); the selector
   writes the top-level YAML key ``save_validation``.
+- With runtime contract checks on, the "Runtime validation" select of a node with a
+  contract and of the workflow explains warn and strict for a run (contractModes.ts).
 
 Node panels of the other node types are covered in ``test_node_state_settings.py``.
 """
@@ -39,6 +41,13 @@ from codemie_test_harness.tests.ui.test_data.workflow_contracts_test_data import
     NO_CONTRACT_NODE_CASES,
     SAVE_VALIDATION_KEY,
     WARN_MODE,
+)
+from codemie_test_harness.tests.ui.test_data.workflow_execution_findings_test_data import (
+    NODE_RUNTIME_HINT,
+    RUNTIME_CHECKS_COMPONENT_ID,
+    RUNTIME_MODE_STATE_ID,
+    WORKFLOW_RUNTIME_HINT,
+    build_runtime_mode_yaml,
 )
 
 pytestmark = pytest.mark.requires_capability(WORKFLOW_CONTRACTS_COMPONENT_ID)
@@ -96,3 +105,25 @@ def test_workflow_settings_expose_save_validation_and_require_input_contracts(
         is_not(has_key(LEGACY_VALIDATION_KEY)),
         f"the selector must not write a '{LEGACY_VALIDATION_KEY}' key",
     )
+
+
+@pytest.mark.requires_capability(RUNTIME_CHECKS_COMPONENT_ID)
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_runtime_validation_help_describes_warn_and_strict_on_node_and_workflow(
+    page, workflow_factory
+):
+    # @case runtime-contract-findings-execution-view_TC_013
+    """The node's and the workflow's 'Runtime validation' help explain what warn and strict
+    do when a contract check fails during a run."""
+    workflow = workflow_factory(build_runtime_mode_yaml())
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    panel = edit_page.open_node_config_panel(RUNTIME_MODE_STATE_ID)
+    panel.should_have_runtime_validation_hint(NODE_RUNTIME_HINT)
+
+    edit_page.navigate_to(workflow.id)
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.open_contracts_settings()
+    config_panel.should_have_runtime_validation_hint(WORKFLOW_RUNTIME_HINT)

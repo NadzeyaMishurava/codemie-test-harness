@@ -64,3 +64,6 @@ SUCCESS_STATUS = "success"
 
 FIRST_PROMPT = "What is 1+1? Answer with the number only."
 SECOND_PROMPT = "Add 5 to the previous result. Answer with the number only."
+
+# llms-expenses: one row per canonical model with its cost read from the spend ledger.
+LLMS_EXPENSES_COLUMNS = ("model_name", "total_cost_usd")

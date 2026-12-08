@@ -506,3 +506,31 @@ JSON_INVALID_YAML_FORMAT = {
         }
     ],
 }
+
+# input_schema structural check (schema stage): one error on the state's input_schema field.
+ERR_MSG_VALIDATION_ERROR = "Validation error"
+INPUT_SCHEMA_NOT_PARSEABLE = "input_schema is not parseable JSON"
+INPUT_SCHEMA_NO_PROPERTIES = "input_schema must have a 'properties' object"
+INPUT_SCHEMA_TOO_LARGE = "input_schema is larger than 64 KB"
+INPUT_SCHEMA_TOO_DEEP = "input_schema is nested deeper than 32 levels"
+
+
+def _json_invalid_input_schema(details: str) -> dict:
+    return {
+        "error_type": ERROR_TYPE_SCHEMA_VALIDATION,
+        "message": INVALID_YAML_CONFIG_SCHEMA,
+        "errors": [
+            {
+                "message": ERR_MSG_VALIDATION_ERROR,
+                "path": "input_schema",
+                "details": details,
+                "state_id": STATE_COVERAGE,
+            }
+        ],
+    }
+
+
+JSON_INPUT_SCHEMA_NOT_PARSEABLE = _json_invalid_input_schema(INPUT_SCHEMA_NOT_PARSEABLE)
+JSON_INPUT_SCHEMA_NO_PROPERTIES = _json_invalid_input_schema(INPUT_SCHEMA_NO_PROPERTIES)
+JSON_INPUT_SCHEMA_TOO_LARGE = _json_invalid_input_schema(INPUT_SCHEMA_TOO_LARGE)
+JSON_INPUT_SCHEMA_TOO_DEEP = _json_invalid_input_schema(INPUT_SCHEMA_TOO_DEEP)

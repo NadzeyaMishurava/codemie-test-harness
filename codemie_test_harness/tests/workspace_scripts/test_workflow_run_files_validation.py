@@ -48,6 +48,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     upload_text_file,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 INVALID_FILES_MESSAGE = "Invalid workflow run files"
 NOT_AVAILABLE = "is not available to this user"
 
@@ -94,6 +96,7 @@ def test_run_with_unsafe_file_reference_is_rejected(
 
 @pytest.mark.workflow
 @pytest.mark.workspace
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_run_with_malformed_file_reference_is_rejected(workflow_utils, idle_workflow):
     """A token that is not a file reference at all is refused with 400."""

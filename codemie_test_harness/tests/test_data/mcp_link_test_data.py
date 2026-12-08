@@ -40,16 +40,39 @@ def catalog_unavailable_message(server_name: str) -> str:
     )
 
 
+# The catalogue test server: never contacted, because link tests skip the tool probe.
+CATALOG_TEST_SERVER_URL = "https://mcp.example.com/mcp"
+# Nothing listens on the discard port, so a tool probe fails at once with a refused connection.
+UNREACHABLE_SERVER_URL = "http://127.0.0.1:9/mcp"
+
+
+# A stdio catalog server: the command and args of the CLI MCP server
+# (tests/assistant/tools/mcp/test_cli_mcp_server.py), with no url.
+CATALOG_STDIO_COMMAND = "uvx"
+CATALOG_STDIO_ARGS = ["--with", "mcp<2.0.0", "cli-mcp-server"]
+
+
+def catalog_stdio_config() -> MCPServerConfigData:
+    """A stdio catalog config: ``command`` set, ``url`` left null."""
+    return MCPServerConfigData(
+        command=CATALOG_STDIO_COMMAND, args=list(CATALOG_STDIO_ARGS)
+    )
+
+
 def catalog_entry_create_request(
-    name: str | None = None, is_public: bool = True
+    name: str | None = None,
+    is_public: bool = True,
+    url: str = CATALOG_TEST_SERVER_URL,
+    config: MCPServerConfigData | None = None,
 ) -> MCPConfigCreateRequest:
-    """A minimal, valid request to create a catalog MCP config used as a link target."""
+    """A minimal, valid request to create a catalog MCP config used as a link target.
+
+    ``config`` replaces the default streamable-http config built from ``url``.
+    """
     return MCPConfigCreateRequest(
         name=name or get_random_name(),
         description="Catalog entry created for MCP link-predicate save validation tests",
-        config=MCPServerConfigData(
-            url="https://mcp.example.com/mcp", type="streamable-http"
-        ),
+        config=config or MCPServerConfigData(url=url, type="streamable-http"),
         is_public=is_public,
     )
 

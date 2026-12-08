@@ -88,3 +88,16 @@ INSIGHTS_SEEDED_RUN_COUNTS = (1, 2)
 # The Insights table tests open the page on this period: it holds the runs just seeded
 # and keeps the platform-wide tables fast to load.
 INSIGHTS_TIME_PERIOD = "last_hour"
+
+# The LLM Usage section of Analytics > Insights and its donut chart widgets.
+LLM_USAGE_SECTION = "LLM Usage"
+REQUESTS_BY_MODEL_CHART = "Requests by Model"
+CLI_REQUESTS_BY_MODEL_CHART = "CLI Requests by Model"
+LLMS_COST_CHART = "Top LLMs by Cost"
+LLM_USAGE_CHARTS = (
+    REQUESTS_BY_MODEL_CHART,
+    CLI_REQUESTS_BY_MODEL_CHART,
+    LLMS_COST_CHART,
+)
+# The Top N select of a donut chart starts on this option.
+TOP_N_DEFAULT = "Top 10"

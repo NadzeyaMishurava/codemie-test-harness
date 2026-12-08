@@ -78,7 +78,6 @@ def test_clone_count_badge_visible_on_marketplace_card(page):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.not_for_parallel_run
 @pytest.mark.marketplace
 @pytest.mark.assistant
 @pytest.mark.ui
@@ -121,13 +120,13 @@ def test_clone_count_badge_updates_after_ui_clone(
     # The clone form may open with an empty name field; always fill a unique name
     # before saving so the Save button is not blocked by validation.
     create_page = CreateEditAssistantPage(page)
+    create_page.dismiss_guided_tour_if_shown()
     cloned_name = get_random_name()
     create_page.fill_name(cloned_name)
     cleanup_cloned_assistants.append(cloned_name)
 
     # Submit the form to complete the clone
-    create_page.save_button.click()
-    create_page.wait_for_page_load()
+    create_page.save_when_unmasked()
 
     # Navigate back to marketplace and verify badge incremented
     marketplace_page.navigate_to()
@@ -182,7 +181,10 @@ def seeded_marketplace_assistant(
     )
 
 
-@pytest.mark.not_for_parallel_run
+# The app saves a favorite by PUTting the account's whole favorites list built from its
+# cached copy, so two cases favoriting as the shared UI account at the same time lose one
+# of the favorites. The group keeps the cases on one worker, one after the other.
+@pytest.mark.xdist_group(name="harness_account_favorites")
 @pytest.mark.marketplace
 @pytest.mark.assistant
 @pytest.mark.ui
@@ -191,7 +193,6 @@ def seeded_marketplace_assistant(
     FAVORITES_METRICS_SCENARIOS,
     indirect=True,
 )
-@pytest.mark.prod_regression
 def test_favorites_card_metrics_match_marketplace_card(
     page, seeded_marketplace_assistant
 ):

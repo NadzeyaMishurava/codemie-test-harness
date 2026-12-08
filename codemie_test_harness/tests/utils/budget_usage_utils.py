@@ -17,10 +17,20 @@
 import logging
 import time
 from dataclasses import dataclass, field
+from typing import Callable
 
 from codemie_sdk.models.assistant import AssistantChatRequest
 
+from hamcrest import assert_that, greater_than_or_equal_to
+
+from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    cli_request_headers,
+    INSIGHTS_LEDGER_TIMEOUT,
+    INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
+    INSIGHTS_MIN_VISIBLE_SPEND,
+)
 from codemie_test_harness.tests.test_data.budget_test_data import (
+    BUDGET_WORKFLOW_STATE,
     CLI_CLIENT_HEADER,
     CLI_PROJECT_HEADER,
     MEMBER_OVERRIDE_CUSTOMER_ID_TEMPLATE,
@@ -47,6 +57,7 @@ from codemie_test_harness.tests.test_data.budget_usage_project_rows_test_data im
     USAGE_WAIT_TIMEOUT,
     VISIBLE_AT_TWO_DECIMALS,
 )
+from codemie_test_harness.tests.utils.analytics_utils import with_diagnostics
 from codemie_test_harness.tests.utils.base_utils import BaseUtils, poll_until
 from codemie_test_harness.tests.utils.project_budget_groups import ProjectBudget
 
@@ -456,6 +467,148 @@ def wait_for_settled_key_spend(
     """
     return wait_for_settled_spend(
         lambda: lite_llm_budget_utils.get_key_spend_by_alias(alias), timeout
+    )
+
+
+def wait_for_visible_spend(
+    read_ledger: Callable[[], float],
+    request: str,
+    minimum: float = INSIGHTS_MIN_VISIBLE_SPEND,
+    timeout: float = INSIGHTS_LEDGER_TIMEOUT,
+) -> float:
+    """The ledger figure of the one request just sent, once it is above zero and unchanged over
+    several reads, asserted to be at least ``minimum``.
+
+    One request is sent per step, and nothing more is sent when the figure is short: more
+    requests would land after the settled read and make the expected figure disagree with the
+    analytics. ``request`` says which request was sent, so a failure shows what to enlarge.
+    For a request whose cost varies a lot, use ``generate_visible_spend``.
+    """
+    ledger = wait_for_settled_spend(read_ledger, timeout)
+    assert_that(
+        ledger,
+        greater_than_or_equal_to(minimum),
+        f"{request}: the settled ledger must reach {minimum} after the one request, "
+        f"it reached {ledger}; a bigger prompt is needed",
+    )
+    return ledger
+
+
+def generate_visible_spend(
+    send: Callable[[], object],
+    read_ledger: Callable[[], float],
+    request: str,
+    minimum: float = INSIGHTS_MIN_VISIBLE_SPEND,
+    max_messages: int = INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
+    timeout: float = INSIGHTS_LEDGER_TIMEOUT,
+    diagnostics: Callable[[], str] | None = None,
+) -> tuple[float, int]:
+    """Send a message and, while the settled ledger is below ``minimum``, one more, at most
+    ``max_messages`` in all. Returns the final settled ledger and how many messages were sent.
+
+    For a request whose cost varies a lot with the same prompt (the complexity router sends
+    some requests to cheaper models). The ledger is read only after it has settled. After a
+    message after the first it is waited for until it is above the figure before that message,
+    so the final figure includes every message sent: a settled read taken before a later
+    message landed was the reason several requests disagreed with the analytics.
+
+    When the ledger is still below ``minimum`` after ``max_messages``, or the last message
+    never showed in it, the assertion fails with what was sent, how many messages and what
+    the ledger reached; ``diagnostics`` is called only then, its text is appended under
+    "Diagnostics:" and an error inside it is reported as text.
+
+    Args:
+        send: Sends one message
+        read_ledger: Reads the ledger the messages are charged to
+        request: What is sent, said in the failure
+        minimum: The ledger the messages must reach together
+        max_messages: Most messages sent, the first included (so it cannot loop)
+        timeout: How long each wait for the ledger may take
+        diagnostics: Extra text for a failure, called only on failure
+    """
+    if max_messages < 1:
+        raise ValueError(f"max_messages must be at least 1, it is {max_messages}")
+    sent = 0
+    ledger = 0.0
+    while sent < max_messages:
+        before = ledger
+        send()
+        sent += 1
+        # Zero until the new message shows in the ledger, so that the settle wait cannot
+        # return the stable figure of the messages before it.
+        ledger = wait_for_settled_spend(lambda: _above(read_ledger(), before), timeout)
+        if ledger <= before:
+            raise AssertionError(
+                with_diagnostics(
+                    f"{request}: message {sent} of at most {max_messages} did not show in "
+                    f"the ledger within {timeout}s, it stayed at {before}",
+                    diagnostics,
+                )
+            )
+        if ledger >= minimum:
+            return ledger, sent
+    raise AssertionError(
+        with_diagnostics(
+            f"{request}: the settled ledger must reach {minimum}, it reached {ledger} after "
+            f"{sent} messages (at most {max_messages}); a bigger prompt or another model "
+            "is needed",
+            diagnostics,
+        )
+    )
+
+
+def _above(value: float, floor: float) -> float:
+    """``value`` when it is above ``floor``, else 0.0 (not yet a figure of a new message)."""
+    return value if value > floor else 0.0
+
+
+def send_cli_request(proxy_utils, model: str, project: str | None = None) -> None:
+    """Send one CLI proxy request with the long prompt and both CLI headers (see cli_request_headers)."""
+    proxy_utils.send_messages_request(
+        model=model,
+        messages=[{"role": "user", "content": budget_chat_prompt_bigger()}],
+        max_tokens=SPEND_REQUEST_MAX_TOKENS,
+        timeout=SPEND_REQUEST_TIMEOUT,
+        extra_headers=cli_request_headers(project),
+    ).raise_for_status()
+
+
+def run_workflow(workflow_utils, workflow) -> None:
+    """Run the single-state budget workflow once, with the long prompt."""
+    workflow_utils.execute_workflow(
+        workflow.id, BUDGET_WORKFLOW_STATE, user_input=budget_chat_prompt_bigger()
+    )
+
+
+def wait_for_settled_project_spend(
+    project_utils,
+    project_name: str,
+    category: str = "platform",
+    timeout: float = INSIGHTS_LEDGER_TIMEOUT,
+) -> float:
+    """The project's ledger spending of the budget category once it is above zero and unchanged
+    over several reads. Returns the last read when ``timeout`` elapses first."""
+    return wait_for_settled_spend(
+        lambda: project_utils.get_project_budget_spending(project_name, category),
+        timeout,
+    )
+
+
+def wait_for_settled_member_spend(
+    project_utils,
+    budget_id: str,
+    category: str,
+    user_id: str,
+    timeout: float = INSIGHTS_LEDGER_TIMEOUT,
+) -> float:
+    """The user's ledger spending of a personal (default) budget and category once it is
+    above zero and unchanged over several reads. A project budget is not among the user's
+    budget assignments, so read it with ``BudgetUtils.get_member_project_spending``, as the
+    tests do through ``wait_for_visible_spend`` or ``generate_visible_spend``. Returns the
+    last read when ``timeout`` elapses first."""
+    return wait_for_settled_spend(
+        lambda: project_utils.get_member_budget_spending(budget_id, category, user_id),
+        timeout,
     )
 
 

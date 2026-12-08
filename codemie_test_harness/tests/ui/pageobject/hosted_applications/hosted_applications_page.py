@@ -336,3 +336,11 @@ class HostedApplicationsPage(HostedPageBase):
         for category in categories:
             expect(self.card(name).get_by_text(category)).to_have_count(0)
         return self
+
+    @step
+    def should_show_uses_on_card(self, name: str, caption: str, exact_label: str):
+        """The card shows its unique-user count as ``caption`` (such as '2 uses'), named ``exact_label``."""
+        uses = self.card(name).get_by_role("status", name=exact_label, exact=True)
+        expect(uses).to_be_visible(timeout=PAGE_READY_TIMEOUT_MS)
+        expect(uses).to_have_text(caption)
+        return self

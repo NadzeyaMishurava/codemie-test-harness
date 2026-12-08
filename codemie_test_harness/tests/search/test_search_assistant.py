@@ -117,6 +117,7 @@ def pytest_generate_tests(metafunc):
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.search
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_search_assistant_by_filters(search_utils, filters, test_assistant_name):
     response = search_utils.list_assistants(filters)

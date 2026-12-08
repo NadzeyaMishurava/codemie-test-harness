@@ -29,6 +29,7 @@ from hamcrest import (
 
 
 @pytest.mark.datasource
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_list_datasources(search_utils):
     datasource_types = [DataSourceType.CODE, DataSourceType.CONFLUENCE]

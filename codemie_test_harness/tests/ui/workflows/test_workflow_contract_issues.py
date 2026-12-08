@@ -30,6 +30,15 @@ contractProtocol.ts.
 import pytest
 from hamcrest import assert_that, empty, has_length
 
+from codemie_sdk.models.mcp_config import MCPConfigUpdateRequest
+
+from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
+    ENTRY_DISABLED,
+    ENTRY_LINK,
+    entry_of,
+    unavailable_workflow_mcp_message,
+    unique_prefix,
+)
 from codemie_test_harness.tests.ui.pageobject.components import UnsavedChangesDialog
 from codemie_test_harness.tests.ui.pageobject.workflows.create_workflow_page import (
     CreateWorkflowPage,
@@ -79,6 +88,16 @@ from codemie_test_harness.tests.ui.test_data.workflow_contracts_test_data import
     build_warning_only_yaml,
     build_warning_resolved_yaml,
     build_transform_example_output_yaml,
+)
+from codemie_test_harness.tests.ui.test_data.mcp_usage_counts_test_data import (
+    MCP_NODE_STATE_ID,
+    MCP_SECTION_UNAVAILABLE_NOTICE,
+    MCP_SERVER_UNAVAILABLE_CARD_TEXT,
+)
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import (
+    mcp_workflow_yaml,
+    tool_mcp_server,
+    workflow_mcp_entries,
 )
 
 pytestmark = pytest.mark.requires_capability(WORKFLOW_CONTRACTS_COMPONENT_ID)
@@ -574,3 +593,122 @@ def test_truncated_contract_warnings_show_more_not_shown_line(
     issues.should_show_line(TRUNCATED_WARNINGS_LINE)
     issues.should_have_group(UNVERIFIED_GROUP, LISTED_WARNINGS_CAP, expanded=True)
     issues.should_have_issues_button(SEVERITY_GREY, LISTED_WARNINGS_CAP)
+
+
+def _mcp_node_yaml(llm_model: str, node_type: str, entry) -> str:
+    """Workflow YAML with one node of ``node_type`` carrying ``entry``."""
+    if node_type == "tool":
+        return mcp_workflow_yaml(llm_model, tool_servers=[tool_mcp_server(entry)])
+    return mcp_workflow_yaml(llm_model, [[entry]])
+
+
+@pytest.mark.workflow
+@pytest.mark.mcp
+@pytest.mark.ui
+@pytest.mark.parametrize("node_type", ["assistant", "tool"])
+def test_save_with_unavailable_mcp_lists_issue_and_go_to_issue_marks_the_server(
+    page, mcp_linked_assets, catalog_mcp_config, client, node_type
+):
+    # @case mcp-servers-as-rows-catalog_TC_020
+    """A save of a workflow whose node links a catalogue MCP server made inactive after the
+    link is refused: the Issues panel lists the server, the node is outlined red, and Go to
+    Issue opens the node at its MCP server. Switching the entry off and saving clears it."""
+    config = catalog_mcp_config()
+    server_name = f"{unique_prefix()}-srv"
+    llm_model = mcp_linked_assets.llm_model
+    workflow = mcp_linked_assets.workflow(
+        _mcp_node_yaml(
+            llm_model, node_type, entry_of(ENTRY_LINK, config.id, name=server_name)
+        )
+    )
+    client.mcp_configs.update(config.id, MCPConfigUpdateRequest(is_active=False))
+    message = unavailable_workflow_mcp_message(server_name)
+    state_id = MCP_NODE_STATE_ID[node_type]
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    edit_page.click_save()
+
+    issues = edit_page.issues_panel
+    issues.should_have_group(ERRORS_GROUP, 1, expanded=True)
+    issues.should_have_card(message, "Error")
+    issues.should_have_issues_button(SEVERITY_RED, 1)
+    edit_page.should_have_editing_header()
+    edit_page.should_have_node_outline(state_id, "error")
+
+    issues.click_go_to_issue(message)
+    node_panel = edit_page.get_node_config_panel()
+    node_panel.should_be_visible()
+    node_panel.should_mark_unavailable_mcp_server(
+        node_type,
+        message,
+        server_name,
+        MCP_SECTION_UNAVAILABLE_NOTICE,
+        MCP_SERVER_UNAVAILABLE_CARD_TEXT,
+    )
+
+    edit_page.replace_yaml_config(
+        _mcp_node_yaml(
+            llm_model,
+            node_type,
+            entry_of(ENTRY_DISABLED, config.id, name=server_name),
+        )
+    )
+    edit_page.click_save()
+    edit_page.should_have_left_editor()
+    edit_page.navigate_to(workflow.id)
+    edit_page.issues_panel.should_not_have_issues_button()
+    edit_page.should_have_no_issue_outline(state_id)
+
+
+@pytest.mark.workflow
+@pytest.mark.mcp
+@pytest.mark.ui
+def test_restore_version_with_unavailable_mcp_lists_issue_without_saving(
+    page, mcp_linked_assets, catalog_mcp_config, client
+):
+    # @case mcp-servers-as-rows-catalog_TC_020
+    """Restoring a version whose node links a now inactive MCP server lists the validate
+    result's MCP issue in the Issues panel and outlines the node; no update is sent and the
+    stored workflow keeps the live YAML until the user saves.
+
+    Both versions are saved through the editor so the restored text equals the editor's own
+    form (see test_restore_version_with_contract_warning_shows_it_in_issues_panel).
+    """
+    config = catalog_mcp_config()
+    server_name = f"{unique_prefix()}-srv"
+    llm_model = mcp_linked_assets.llm_model
+    linked_yaml = mcp_workflow_yaml(
+        llm_model, [[entry_of(ENTRY_LINK, config.id, name=server_name)]]
+    )
+    workflow = mcp_linked_assets.workflow(linked_yaml)
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    # Version with the link, saved through the editor while the server is available.
+    edit_page.replace_yaml_config(linked_yaml)
+    edit_page.click_save()
+    edit_page.should_have_left_editor()
+    # Newer live version without any MCP server.
+    edit_page.navigate_to(workflow.id)
+    edit_page.replace_yaml_config(mcp_workflow_yaml(llm_model, [[]]))
+    edit_page.click_save()
+    edit_page.should_have_left_editor()
+
+    client.mcp_configs.update(config.id, MCPConfigUpdateRequest(is_active=False))
+    edit_page.navigate_to(workflow.id)
+    edit_page.start_counting_update_requests(workflow.id)
+    popup = edit_page.open_yaml_panel().open_version_history_popup()
+    popup.should_have_version_entries(min_count=1)
+    popup.click_restore()
+    popup.confirm_restore()
+    popup.should_not_be_visible()
+
+    issues = edit_page.issues_panel
+    issues.should_have_context_note(NOT_SAVED_NOTE)
+    issues.should_have_card(unavailable_workflow_mcp_message(server_name), "Error")
+    edit_page.should_have_node_outline(MCP_NODE_STATE_ID["assistant"], "error")
+    edit_page.should_have_sent_update_requests(0)
+    edit_page.stop_counting_update_requests()
+    stored = client.workflows.get(workflow.id)
+    assert_that(workflow_mcp_entries(stored.yaml_config), empty())

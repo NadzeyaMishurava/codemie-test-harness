@@ -41,6 +41,8 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     ToolModel,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 SYSTEM_PROMPT = (
     "You run workspace scripts. When asked to run a script, call execute_workspace_script "
     "exactly once with that script path, then reply with the complete stdout of the script "

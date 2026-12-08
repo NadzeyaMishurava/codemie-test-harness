@@ -17,6 +17,7 @@ from functools import cached_property
 from pathlib import Path
 
 from playwright.sync_api import expect, Locator
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.components.menu import Menu
@@ -26,6 +27,9 @@ from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
 
 class BasePage:
     """Base page object with property-based element locators and common functionality."""
+
+    # How long to wait for the one-time 'Guided Tour Available' dialog.
+    GUIDED_TOUR_WAIT_MS = 3000
 
     def __init__(self, page):
         self.page = page
@@ -274,6 +278,34 @@ class BasePage:
         dialog = self.page.get_by_role("dialog").filter(has_text="Onboarding")
         dialog.wait_for(state="visible", timeout=3000)
         dialog.locator("button.p-dialog-header-close").click()
+        return self
+
+    @property
+    def guided_tour_dismiss_button(self) -> Locator:
+        """'Maybe Later' button of the 'Guided Tour Available' dialog.
+
+        The app shows the dialog once per user on the first visit to a form or list, and
+        stores the seen tours server-side; it blocks every click until dismissed. A fresh
+        user (isolated_user) sees every tour.
+        """
+        return self.page.get_by_role("button", name="Maybe Later")
+
+    @step
+    def dismiss_guided_tour_if_shown(self):
+        """Dismiss the 'Guided Tour Available' dialog when it shows up.
+
+        The dialog appears asynchronously once the page has loaded, and only on the
+        user's first visit, so wait a bounded time for it; when it never shows up there
+        is nothing to dismiss.
+        """
+        try:
+            self.guided_tour_dismiss_button.wait_for(
+                state="visible", timeout=self.GUIDED_TOUR_WAIT_MS
+            )
+        except PlaywrightTimeoutError:
+            return self
+        self.guided_tour_dismiss_button.click()
+        expect(self.guided_tour_dismiss_button).to_be_hidden()
         return self
 
     @step

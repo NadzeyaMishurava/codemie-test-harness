@@ -16,7 +16,7 @@ import re
 from typing import Optional
 
 from hamcrest import assert_that, is_, is_not, empty, matches_regexp
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
+from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
@@ -61,9 +61,6 @@ class CreateEditDatasourcePage(BasePage):
     """Create Data Source page object with property-based element locators."""
 
     page_url = "/data-sources/create"
-
-    # How long to wait for the one-time 'Guided Tour Available' dialog on the edit form.
-    GUIDED_TOUR_WAIT_MS = 3000
 
     def __init__(self, page):
         super().__init__(page)
@@ -328,15 +325,6 @@ class CreateEditDatasourcePage(BasePage):
     def embeddings_model_combobox(self):
         """Picker field labelled 'Model used for embeddings'; holds the selected model."""
         return self.page.get_by_role("combobox", name="Embeddings Model Type")
-
-    @property
-    def guided_tour_dismiss_button(self):
-        """'Maybe Later' button of the 'Guided Tour Available' dialog.
-
-        The dialog can appear on the first visit to the edit form and blocks
-        every click on the form until it is dismissed.
-        """
-        return self.page.get_by_role("button", name="Maybe Later")
 
     # -------------------------------
     # Confluence DataSource Type Elements
@@ -928,23 +916,6 @@ class CreateEditDatasourcePage(BasePage):
         return self
 
     @step
-    def dismiss_guided_tour_if_shown(self):
-        """Dismiss the 'Guided Tour Available' dialog when it shows up.
-
-        The dialog appears unpredictably, so wait a bounded time for it; when it
-        never shows up there is nothing to dismiss.
-        """
-        try:
-            self.guided_tour_dismiss_button.wait_for(
-                state="visible", timeout=self.GUIDED_TOUR_WAIT_MS
-            )
-        except PlaywrightTimeoutError:
-            return self
-        self.guided_tour_dismiss_button.click()
-        expect(self.guided_tour_dismiss_button).to_be_hidden()
-        return self
-
-    @step
     def should_see_selected_embeddings_model(self, label: str):
         """Assert the embeddings model picker shows the given model label."""
         expect(self.embeddings_model_combobox).to_have_value(label)
@@ -1237,7 +1208,23 @@ class CreateEditDatasourcePage(BasePage):
         The dropdown must be opened first: PrimeReact removes all [role='option']
         nodes from the DOM when the overlay is closed, so asserting hidden without
         opening the dropdown would trivially pass for any alias.
+
+        When no integration of the selected type is left for the form's project,
+        the form renders no dropdown, only 'Add User Integration' and 'Refresh';
+        then no option can carry the alias. The open dropdown panel has its own
+        'Add User Integration' button, so the empty state is decided by the
+        dropdown being absent, not by that button being visible.
+
+        Call after `reload_integration_settings()`: it waits for the settings response and
+        for Refresh to re-enable, so the form is no longer switching between the dropdown
+        and the empty state when this method decides which one it shows.
         """
+        expect(
+            self.integration_input.or_(self.add_integration_button).first
+        ).to_be_visible()
+        if self.integration_input.count() == 0:
+            expect(self.add_integration_button).to_be_visible()
+            return self
         self.integration_dropdown.click(force=True)
         try:
             expect(self.dropdown_values(alias)).not_to_be_visible()

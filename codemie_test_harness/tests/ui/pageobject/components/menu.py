@@ -23,6 +23,28 @@ from reportportal_client import step
 from playwright.sync_api import expect
 
 
+PREBUILT_ASSISTANTS_SELECTOR = (
+    'nav[aria-label="bottom-nav-links"] [data-onboarding="prebuilt-assistants"]'
+)
+
+# Button of the prebuilt assistant named ``name`` (aria-label is the untrimmed name) whose icon
+# is a decoded image served from the page's own origin.
+_BUNDLED_ICON_LOADED_JS = """({section, name}) => {
+    const button = [...document.querySelectorAll(`${section} button`)]
+        .find(b => (b.getAttribute('aria-label') || '').trim() === name);
+    const img = button && button.querySelector('img');
+    return !!img && img.complete && img.naturalWidth > 0
+        && new URL(img.currentSrc, location.href).origin === location.origin;
+}"""
+
+# Every icon of the section is decoded; a failed load keeps naturalWidth at 0 until the
+# fallback avatar replaces it.
+_ALL_ICONS_LOADED_JS = """({section}) => {
+    const icons = [...document.querySelectorAll(`${section} img`)];
+    return icons.length > 0 && icons.every(i => i.complete && i.naturalWidth > 0);
+}"""
+
+
 class Menu:
     """Menu component with property-based element locators."""
 
@@ -111,6 +133,22 @@ class Menu:
     def bottom_nav(self):
         """Bottom navigation container."""
         return self.menu_container.locator('nav[aria-label="bottom-nav-links"]')
+
+    @property
+    def prebuilt_assistants_section(self):
+        """Prebuilt assistants (FAQ, Chatbot) block above the bottom navigation links
+        (NavigationPinnedSection.tsx, data-onboarding="prebuilt-assistants")."""
+        return self.page.locator(PREBUILT_ASSISTANTS_SELECTOR)
+
+    def prebuilt_assistant_icon(self, name: str):
+        """Icon image of the prebuilt assistant button labelled ``name`` (aria-label)."""
+        return (
+            self.prebuilt_assistants_section.get_by_role(
+                "button", name=name, exact=True
+            )
+            .locator("img")
+            .first
+        )
 
     @property
     def faq_link(self):
@@ -295,6 +333,32 @@ class Menu:
     def should_have_user_avatar_visible(self):
         """Verify that the user avatar is visible."""
         expect(self.user_avatar).to_be_visible()
+        return self
+
+    @step
+    def should_show_bundled_assistant_icon(self, name: str, icon_stem: str):
+        """Verify that the prebuilt assistant's icon is a loaded asset of the app itself.
+
+        The src names the bundled file (``<stem>-<hash>.<ext>``) and not the external host, and
+        the image loaded from the page's own origin (Avatar.tsx, iconUrl.ts)."""
+        expect(self.prebuilt_assistant_icon(name)).to_have_attribute(
+            "src", re.compile(rf"^(?!.*github\.io).*{re.escape(icon_stem)}")
+        )
+        self.page.wait_for_function(
+            _BUNDLED_ICON_LOADED_JS,
+            arg={"section": PREBUILT_ASSISTANTS_SELECTOR, "name": name},
+        )
+        return self
+
+    @step
+    def should_have_no_broken_assistant_icons(self):
+        """Verify that every prebuilt assistant icon is a loaded image.
+
+        An icon whose request failed is replaced with a fallback avatar, not left broken."""
+        expect(self.prebuilt_assistants_section.locator("img").first).to_be_visible()
+        self.page.wait_for_function(
+            _ALL_ICONS_LOADED_JS, arg={"section": PREBUILT_ASSISTANTS_SELECTOR}
+        )
         return self
 
     @step

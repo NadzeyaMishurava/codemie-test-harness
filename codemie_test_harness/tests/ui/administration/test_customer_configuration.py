@@ -61,6 +61,7 @@ def ensure_config_reset(customer_config_utils):
 # ── SC-04: Admin edits and resets config via UI ───────────────────────────────
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.ui
 def test_admin_can_edit_and_reset_customer_configuration(

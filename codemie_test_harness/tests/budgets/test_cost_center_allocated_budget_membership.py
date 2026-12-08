@@ -17,7 +17,7 @@
 The Allocated Budget (``allocated_member_budget_total`` of the cost center budget rollup) is
 summed from the members' stored equal shares. Adding or removing a project member re-splits
 those shares in the same request, so the figure must keep matching the project budget without
-a manual rebalance. Needs ENABLE_USER_MANAGEMENT and a build that includes the rollup endpoint.
+a manual rebalance. Needs a build that includes the rollup endpoint.
 
 Covered cases:
     TC-001  Allocated Budget follows a member being added and removed (AC-1, AC-2)

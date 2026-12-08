@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import requests
+from requests import HTTPError
 
 from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
@@ -68,6 +69,18 @@ class AdminBudgetUtils(BaseUtils):
         carries the status and the message).
         """
         return self.client.budgets.delete(budget_id)
+
+    def delete_budget_quietly(self, budget_id: str) -> None:
+        """Teardown delete: a 404 (already gone) or 409 (still in use) is not an error.
+
+        Any other failure (403, 400, 5xx) is raised, so a budget that cannot be removed does
+        not stay on the stand unnoticed.
+        """
+        try:
+            self.delete_budget(budget_id)
+        except HTTPError as error:
+            if error.response is None or error.response.status_code not in (404, 409):
+                raise
 
     def _iter_all_budgets(self, per_page: int = 100):
         """Yield every budget across every page, newest first (the API's own order)."""

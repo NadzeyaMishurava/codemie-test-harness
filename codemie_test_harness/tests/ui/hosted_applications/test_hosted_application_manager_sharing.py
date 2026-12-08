@@ -39,6 +39,9 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applica
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_share_dialog import (
     HostedShareDialog,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_tab import (
+    HostedUsageTab,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
     CLIPBOARD_PERMISSIONS,
@@ -251,3 +254,19 @@ def test_access_hint_of_a_private_unshared_application_follows_the_readers_role(
     HostedApplicationDetailsPage(page).open(
         ui_sharing_world.app_id
     ).should_show_access_hint(view.hint)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "view", NON_MANAGER_VIEWS, ids=[item.id for item in NON_MANAGER_VIEWS]
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_non_manager_sees_no_usage_tab_on_the_details_page(
+    page, ui_sharing_world, view
+):
+    # @case hosted-app-usage-analytics_TC_015
+    HostedApplicationDetailsPage(page).open(ui_sharing_world.app_id)
+
+    HostedUsageTab(page).should_show_no_usage_tab(ui_sharing_world.app_name)

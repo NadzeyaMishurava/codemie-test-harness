@@ -23,7 +23,7 @@ in the Create/Edit Assistant page, including:
 """
 
 import re
-from playwright.sync_api import Locator, expect
+from playwright.sync_api import Locator, TimeoutError as PlaywrightTimeoutError, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -34,8 +34,10 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_BADGE,
 )
 
-# The tool-discovery request Step 2 sends when it opens and again on Retry.
-MCP_TOOLS_URL_PATTERN = "**/v1/assistants/mcp_tools"
+# The tool-discovery request Step 2 sends when it opens and again on Retry. On a saved
+# assistant the UI adds "?assistant_id=<id>", which a glob without a wildcard misses.
+MCP_TOOLS_URL_PATTERN = re.compile(r"/v1/assistants/mcp_tools(\?.*)?$")
+MCP_CONFIG_TEST_SUCCESS = "MCP Server configuration test successful"
 
 
 class MCPServersSection(BasePage):
@@ -653,10 +655,10 @@ class MCPServersSection(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        # Ensure button is visible and ready
-        self.mcp_config_next_button.wait_for(state="visible", timeout=10000)
-        # Force click to avoid interception issues
-        self.mcp_config_next_button.click(force=True)
+        # Next stays disabled while a Global-mode catalog entry loads (and after it
+        # fails to load); a forced click on it would do nothing. Wait until it is enabled.
+        expect(self.mcp_config_next_button).to_be_enabled(timeout=30000)
+        self.mcp_config_next_button.click()
         # Wait longer for Step 2 to load
         self.page.wait_for_timeout(2000)
         return self
@@ -947,6 +949,27 @@ class MCPServersSection(BasePage):
         return "Global" if global_pressed == "true" else "Custom"
 
     @step
+    def should_have_global_config_showing(self, config_fragment: str, placeholder: str):
+        """The read-only Global field shows the loaded catalog config.
+
+        Its value contains ``config_fragment`` (so it is neither '{}' nor empty) and
+        its placeholder is no longer ``placeholder`` (the loading text).
+        """
+        expect(self.global_config_textarea).to_have_value(
+            re.compile(re.escape(config_fragment))
+        )
+        expect(self.global_config_textarea).not_to_have_attribute(
+            "placeholder", placeholder
+        )
+        return self
+
+    @step
+    def should_have_mcp_tools_step_open(self, timeout: int = 30000):
+        """Step 2 (Select Tools) is shown: its Back button, absent from Step 1, is visible."""
+        expect(self.mcp_tools_back_button).to_be_visible(timeout=timeout)
+        return self
+
+    @step
     def should_have_global_mode_selected(self):
         """Assert that the Global mode button is pressed and the config textarea is disabled.
 
@@ -959,6 +982,102 @@ class MCPServersSection(BasePage):
         """
         expect(self.global_mode_button).to_have_attribute("aria-pressed", "true")
         expect(self.global_config_textarea).to_be_disabled()
+        return self
+
+    # =============================================================================
+    # Saved MCP server: editor, test, tools and masked-secret errors
+    # =============================================================================
+
+    def configured_mcp_server_menu_button(self, server_name: str) -> Locator:
+        """Kebab ("More options <server name>") of a configured MCP server card."""
+        return self.page.get_by_role("button", name=f"More options {server_name}")
+
+    @property
+    def mcp_server_card_menu(self) -> Locator:
+        """Menu ("Options") a configured MCP server card's kebab opens."""
+        return self.page.get_by_role("menu", name="Options")
+
+    @property
+    def mcp_server_edit_menu_item(self) -> Locator:
+        """ "Edit" item of a configured MCP server card's menu."""
+        return self.mcp_server_card_menu.get_by_role("menuitem", name="Edit")
+
+    @property
+    def mcp_config_test_success_status(self) -> Locator:
+        """Status the MCP dialog shows after a successful Test Integration."""
+        return self.mcp_config_dialog.get_by_text(MCP_CONFIG_TEST_SUCCESS)
+
+    def mcp_tool_checkbox(self, tool_label: str) -> Locator:
+        """Checkbox of one tool in Step 2 (Select Tools), by its label."""
+        return self.mcp_tools_dialog.get_by_role("checkbox", name=tool_label)
+
+    def page_message(self, text: str) -> Locator:
+        """Any element on the page that shows the text: a dialog status, the page
+        notification, the inline form error or a toast."""
+        return self.page.get_by_text(text).first
+
+    @step
+    def open_configured_mcp_server_editor(self, server_name: str):
+        """Open the MCP dialog of a configured server through its card menu (Edit).
+
+        The card re-renders once after the MCP Servers accordion expands, and that
+        re-render closes a menu opened during it. So the kebab is clicked only once
+        the card is visible, and the menu is opened again when the re-render closed
+        it before Edit could be clicked. The dialog must open either way.
+        """
+        menu_button = self.configured_mcp_server_menu_button(server_name)
+        expect(menu_button).to_be_visible()
+        attempts = 3
+        for attempt in range(1, attempts + 1):
+            if menu_button.get_attribute("aria-expanded") != "true":
+                menu_button.click()
+            try:
+                expect(self.mcp_server_card_menu).to_be_visible(timeout=5000)
+                self.mcp_server_edit_menu_item.click(timeout=5000)
+                break
+            except (AssertionError, PlaywrightTimeoutError):
+                if attempt == attempts:
+                    raise
+        expect(self.mcp_config_json_textarea).to_be_visible()
+        return self
+
+    @step
+    def select_mcp_tool(self, tool_label: str, timeout: int = 60000):
+        """Check one tool in Step 2 (Select Tools); ``timeout`` covers the discovery."""
+        checkbox = self.mcp_tool_checkbox(tool_label)
+        expect(checkbox).to_be_visible(timeout=timeout)
+        checkbox.check()
+        return self
+
+    @step
+    def click_mcp_tools_cancel(self):
+        """Close Step 2 (Select Tools) without applying a change."""
+        self.mcp_tools_cancel_button.click()
+        expect(self.mcp_tools_dialog).to_have_count(0)
+        return self
+
+    @step
+    def should_have_mcp_config_test_succeeded(self, timeout: int = 60000):
+        """Test Integration reported success; ``timeout`` covers starting the server."""
+        expect(self.mcp_config_test_success_status).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_have_mcp_tool_listed(self, tool_label: str, timeout: int = 60000):
+        """Step 2 lists the tool the server exposes; ``timeout`` covers the discovery."""
+        expect(self.mcp_tool_checkbox(tool_label)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_show_message(self, text: str, timeout: int = 30000):
+        """The page shows the text, e.g. the backend's masked-secrets error."""
+        expect(self.page_message(text)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_not_show_message(self, text: str):
+        """No element on the page shows the text, e.g. a validation error."""
+        expect(self.page.get_by_text(text)).to_have_count(0)
         return self
 
     # =============================================================================

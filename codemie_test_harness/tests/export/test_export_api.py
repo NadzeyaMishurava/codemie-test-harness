@@ -132,6 +132,7 @@ def _workflow_definition_to_yaml_config(
 
 
 @pytest.mark.export
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_export_produces_document_sufficient_to_recreate_entity(
     client, assistant_utils
@@ -353,6 +354,7 @@ def test_export_sensitive_prompt_variable_value_is_empty(client, assistant_utils
 
 
 @pytest.mark.export
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.parametrize(
     "kind, entity_id, expected_message_fragment",

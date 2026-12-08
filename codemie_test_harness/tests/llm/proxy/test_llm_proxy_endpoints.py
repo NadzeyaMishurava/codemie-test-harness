@@ -28,6 +28,10 @@ from hamcrest import (
     less_than_or_equal_to,
 )
 
+from codemie_test_harness.tests.test_data.llm_proxy_test_data import (
+    PROJECT_HEADER,
+    REJECTED_INTEGRATION_ROWS,
+)
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 
 pytestmark = [
@@ -40,6 +44,7 @@ pytestmark = [
 # /v1/messages endpoint tests
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -108,6 +113,7 @@ def test_messages_endpoint_without_authentication(proxy_utils, default_llm):
     assert_that(response.status_code, equal_to(302))
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -125,9 +131,28 @@ def test_messages_endpoint_with_invalid_model(proxy_utils):
 @pytest.mark.llm
 @pytest.mark.proxy
 @pytest.mark.production_check
+@pytest.mark.parametrize(
+    "send_project_header",
+    [
+        pytest.param(False, id="no_project_header"),
+        pytest.param(True, id="integration_project_header"),
+    ],
+)
 def test_messages_endpoint_with_integration_header(
-    proxy_utils, lite_llm_integration, default_llm
+    proxy_utils,
+    own_lite_llm_integration,
+    own_lite_llm_project,
+    default_llm,
+    send_project_header,
 ):
+    # The proxy accepts only the caller's own USER-scope integration (a project-scope one
+    # gets 403, see test_messages_endpoint_rejects_integration_not_owned_by_caller). The
+    # integration is bound to a project other than the default one: without
+    # X-CodeMie-Project the proxy must not check the project, and with the integration's
+    # own project in the header the check must pass.
+    extra_headers = (
+        {PROJECT_HEADER: own_lite_llm_project} if send_project_header else None
+    )
     messages = [
         {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
     ]
@@ -135,12 +160,46 @@ def test_messages_endpoint_with_integration_header(
         model=default_llm.base_name,
         messages=messages,
         max_tokens=100,
-        integration_id=lite_llm_integration.id,
+        integration_id=own_lite_llm_integration.id,
+        extra_headers=extra_headers,
     )
 
-    assert_that(response.status_code, equal_to(200))
+    assert_that(response.status_code, equal_to(200), response.text)
 
 
+# @case fix-credential-resolution-and-end-user_TC_001
+@pytest.mark.parametrize("row", REJECTED_INTEGRATION_ROWS)
+@pytest.mark.llm
+@pytest.mark.proxy
+@pytest.mark.api
+def test_messages_endpoint_rejects_integration_not_owned_by_caller(
+    request, proxy_utils, default_llm, row
+):
+    # The default client is a platform admin: the proxy gives admins no exemption.
+    integration = request.getfixturevalue(row.integration_fixture)
+    # A non-member X-CodeMie-Project is dropped by the backend, so the row names a
+    # project the caller is a member of for the project check to really run.
+    extra_headers = (
+        {PROJECT_HEADER: request.getfixturevalue(row.project_header_fixture)}
+        if row.project_header_fixture
+        else None
+    )
+    messages = [
+        {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
+    ]
+    response = proxy_utils.send_messages_request(
+        model=default_llm.base_name,
+        messages=messages,
+        max_tokens=100,
+        integration_id=integration.id,
+        extra_headers=extra_headers,
+    )
+
+    assert_that(response.status_code, equal_to(403), response.text)
+    assert_that(response.json()["error"]["message"], equal_to(row.expected_message))
+
+
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -169,7 +228,7 @@ def test_count_tokens_endpoint_with_valid_request(proxy_utils, default_llm):
 @pytest.mark.proxy
 @pytest.mark.production_check
 def test_count_tokens_endpoint_with_integration_header(
-    proxy_utils, default_llm, lite_llm_integration
+    proxy_utils, default_llm, own_lite_llm_integration
 ):
     messages = [
         {
@@ -180,7 +239,7 @@ def test_count_tokens_endpoint_with_integration_header(
     response = proxy_utils.send_count_tokens_request(
         model=default_llm.base_name,
         messages=messages,
-        integration_id=lite_llm_integration.id,
+        integration_id=own_lite_llm_integration.id,
     )
 
     assert_that(response.status_code, equal_to(200))
@@ -212,13 +271,13 @@ def test_count_tokens_endpoint_without_authentication(proxy_utils, default_llm):
 @pytest.mark.proxy
 @pytest.mark.production_check
 def test_count_tokens_endpoint_with_multiple_messages(
-    proxy_utils, default_llm, lite_llm_integration
+    proxy_utils, default_llm, own_lite_llm_integration
 ):
     messages_single = [{"role": "user", "content": "Hello"}]
     response_single = proxy_utils.send_count_tokens_request(
         model=default_llm.base_name,
         messages=messages_single,
-        integration_id=lite_llm_integration.id,
+        integration_id=own_lite_llm_integration.id,
     )
     assert_that(response_single.status_code, equal_to(200))
     single_tokens = response_single.json()["input_tokens"]
@@ -231,7 +290,7 @@ def test_count_tokens_endpoint_with_multiple_messages(
     response_multi = proxy_utils.send_count_tokens_request(
         model=default_llm.base_name,
         messages=messages_multi,
-        integration_id=lite_llm_integration.id,
+        integration_id=own_lite_llm_integration.id,
     )
     assert_that(response_multi.status_code, equal_to(200))
     multi_tokens = response_multi.json()["input_tokens"]
@@ -332,12 +391,12 @@ def test_embeddings_endpoint_with_empty_input(proxy_utils, default_embedding_llm
 @pytest.mark.proxy
 @pytest.mark.production_check
 def test_embeddings_endpoint_with_integration_header(
-    proxy_utils, lite_llm_integration, default_embedding_llm
+    proxy_utils, own_lite_llm_integration, default_embedding_llm
 ):
     response = proxy_utils.send_embeddings_request(
         model=default_embedding_llm.base_name,
         input_text="Test embedding with integration",
-        integration_id=lite_llm_integration.id,
+        integration_id=own_lite_llm_integration.id,
     )
 
     assert_that(response.status_code, equal_to(200))

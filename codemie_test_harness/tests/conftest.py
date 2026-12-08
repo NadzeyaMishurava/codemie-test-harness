@@ -97,7 +97,9 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    CATALOG_TEST_SERVER_URL,
     catalog_entry_create_request,
 )
 from codemie_test_harness.tests.utils.gitlab_seed import (
@@ -172,6 +174,7 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
     user_email,
 )
+from codemie_test_harness.tests.utils.isolated_user import isolated_user_session
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
     CORE_GATE_MINIMUM,
@@ -351,44 +354,27 @@ def _fetch_capabilities() -> dict[str, bool]:
     }
 
 
+RETIRED_PARALLEL_MARKER = "not_for_parallel_run"
+
+
 def pytest_collection_modifyitems(config, items):
-    """Pytest hook that modifies collected test items before execution.
+    """Fail the run if any test still carries the retired not_for_parallel_run marker.
 
-    When running in parallel mode (pytest-xdist with -n flag), this hook
-    automatically deselects tests marked with 'not_for_parallel_run'.
-
-    This ensures that:
-    1. Parallel runs (-n X) exclude sequential-only tests automatically
-    2. Sequential runs include all tests
-    3. Users don't need to manually add marker filters
+    Every test runs under -n: a test that changes shared state gets its own users and
+    projects (isolated_user, platform_user, project) or shares one worker with the tests
+    that touch that state (xdist_group with --dist=loadgroup).
     """
-    # Check if pytest-xdist is active (parallel execution)
-    is_xdist_worker = hasattr(config, "workerinput")  # Running as xdist worker
-    is_xdist_controller = config.getoption("numprocesses", default=None)  # -n flag used
-
-    # If running in parallel mode (either as controller or worker)
-    if is_xdist_controller or is_xdist_worker:
-        # Filter out tests marked with 'not_for_parallel_run'
-        deselected = []
-        remaining = []
-
-        for item in items:
-            # Check if test has the 'not_for_parallel_run' marker
-            if item.get_closest_marker("not_for_parallel_run"):
-                deselected.append(item)
-            else:
-                remaining.append(item)
-
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-            items[:] = remaining
-
-            # Log the deselection (only on controller, not workers)
-            if is_xdist_controller and not is_xdist_worker:
-                logger.info(
-                    f"Parallel mode detected: Automatically excluded {len(deselected)} "
-                    f"tests marked with 'not_for_parallel_run'"
-                )
+    marked = [
+        item.nodeid
+        for item in items
+        if item.get_closest_marker(RETIRED_PARALLEL_MARKER)
+    ]
+    if marked:
+        raise pytest.UsageError(
+            f"@pytest.mark.{RETIRED_PARALLEL_MARKER} is retired; isolate the test with "
+            "isolated_user or fresh users/projects, or group it with xdist_group. Marked: "
+            + ", ".join(marked)
+        )
 
 
 @pytest.fixture(scope="session")
@@ -677,28 +663,69 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True):
+    def _create(
+        name=None,
+        is_public=True,
+        is_active=True,
+        url=CATALOG_TEST_SERVER_URL,
+        server_config=None,
+    ):
+        # server_config (an MCPServerConfigData) replaces the url-only config, e.g. a
+        # stdio server from catalog_stdio_config().
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public)
-        )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
+            catalog_entry_create_request(
+                name=name, is_public=is_public, url=url, config=server_config
             )
+        )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
@@ -1045,7 +1072,8 @@ def maintainer_user(keycloak_utils, user_utils):
 def auditor_user(keycloak_utils, user_utils):
     """User with the auditor flag only, shared within a module (and xdist worker).
 
-    Read/denial-only, so one per module avoids creating a user per parametrized case.
+    Used for read and denial checks; a test may assign it to its own project and remove it
+    again. One per module avoids creating a user per parametrized case.
     """
     with new_logged_in_user(
         keycloak_utils, user_email("cliauditor"), admin=False
@@ -1224,8 +1252,10 @@ def maintainer_client(maintainer_user):
 
 
 @pytest.fixture
-def orphaned_creator_budget(keycloak_utils, user_utils, client):
+def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """Platform budget whose creator's backend record is deleted right after creation.
+    The budget is deleted after the test (as the maintainer behind ``manual_budgets``, since
+    its creator is gone).
 
     AC-7/AC-13: ``created_by`` keeps the (now unresolvable) id, so every endpoint that
     returns ``created_by_name`` must come back falsy with no error. Deleting only the
@@ -1245,6 +1275,7 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
             UserUtils(user.client).wait_until_user_management_effective()
             budget_id = f"autotest-orphan-{uid}"
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
+            manual_budgets.track(budget_id)
         finally:
             # The backend row goes first; leaving the block then removes the auth-server user.
             LocalUserUtils(client).delete_user_by_id(user.user_id)
@@ -1375,6 +1406,155 @@ def verified_auditor_client(auditor_user):
     assert_principal_is(client, auditor_user.email, not_admin=True)
     assert_auditor_without_admin_roles(client)
     return client
+
+
+@pytest.fixture(scope="module")
+def isolated_user(keycloak_utils, user_utils, project_utils):
+    """A fresh platform admin who created two projects of its own (tests/utils/isolated_user.py).
+
+    For tests that act as a user and change or read that user's own state: chats, workflow
+    runs, "delete all my conversations", per-user analytics totals. Shared by the tests of one
+    module on one xdist worker; each worker that runs the module creates its own user. Grants
+    a platform role through the harness account, so a test that takes it is never
+    prod_regression.
+    """
+    with isolated_user_session(keycloak_utils, user_utils, project_utils) as user:
+        yield user
+
+
+@pytest.fixture
+def isolated_assistant(isolated_user, default_llm):
+    """Factory: an assistant of isolated_user; every one is deleted after the test.
+
+    Takes the keyword arguments of AssistantUtils.create_assistant. The model defaults to
+    default_llm and the project to isolated_user.project_a.
+    """
+    created = []
+
+    def _create(**kwargs):
+        kwargs.setdefault("llm_model_type", default_llm.base_name)
+        kwargs.setdefault("project_name", isolated_user.project_a)
+        created_assistant = isolated_user.assistant_utils.create_assistant(**kwargs)
+        created.append(created_assistant)
+        return created_assistant
+
+    yield _create
+    for created_assistant in created:
+        try:
+            isolated_user.assistant_utils.delete_assistant(created_assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
+
+
+@pytest.fixture
+def isolated_integration(isolated_user):
+    """Factory: an integration of isolated_user; every one is deleted after the test.
+
+    Takes the arguments of general_integration. The project defaults to
+    isolated_user.project_a. A test may delete an integration itself; its teardown then
+    ignores the 404.
+    """
+    created = []
+
+    def _create(
+        integration_type: IntegrationType,
+        credential_type: CredentialTypes,
+        credential_values: List[CredentialValues],
+        integration_alias: str = None,
+        project_name: str = None,
+        is_global: bool = False,
+    ):
+        integration = isolated_user.integration_utils.create_integration(
+            setting_type=integration_type,
+            credential_type=credential_type,
+            credential_values=credential_values,
+            integration_alias=integration_alias,
+            project_name=project_name or isolated_user.project_a,
+            is_global=is_global,
+        )
+        created.append(integration)
+        return integration
+
+    yield _create
+    for integration in created:
+        try:
+            isolated_user.integration_utils.delete_integration_if_exists(integration)
+        except Exception as e:
+            logger.warning(f"Failed to delete integration {integration.id}: {e}")
+
+
+@pytest.fixture
+def isolated_datasources(isolated_user):
+    """List collecting datasources isolated_user creates in a test body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        isolated_user.datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
+def isolated_tool_assistant(isolated_assistant):
+    """Factory: an assistant of isolated_user with one tool and no integration attached.
+
+    The tool resolves its integration in the platform's default order (user, global,
+    project), which the default-integration tests check. context is one Context, for
+    example code_context(datasource). The project defaults to isolated_user.project_a.
+
+    Create the integration the tool resolves BEFORE calling the factory: the platform
+    refuses to create a tool assistant whose integration does not resolve yet (it answers
+    without an assistant_id and create_assistant then times out).
+    """
+
+    def _create(toolkit, tool_name, context=None, project_name=None):
+        kwargs = {
+            "toolkits": [
+                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+            ],
+            "context": [context] if context else [],
+            "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
+        }
+        if project_name:
+            kwargs["project_name"] = project_name
+        return isolated_assistant(**kwargs)
+
+    return _create
+
+
+@pytest.fixture
+def isolated_workflow(isolated_user):
+    """Factory: a one-state workflow of isolated_user, the counterpart of workflow.
+
+    Created in isolated_user.project_a unless project_name is given; every workflow is
+    deleted after the test.
+    """
+    created_workflows = []
+    yield _sequential_workflow_factory(
+        isolated_user.workflow_utils, created_workflows, isolated_user.project_a
+    )
+    _delete_workflows(isolated_user.workflow_utils, created_workflows)
+
+
+@pytest.fixture
+def isolated_workflow_with_virtual_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_virtual_assistant as isolated_user, in its project_a by default.
+
+    A tool-bearing assistant needs its integration to exist first (request the
+    isolated_integration fixture before creating the workflow), otherwise the stand
+    returns no assistant id and creation times out.
+    """
+    return _virtual_assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_assistant as isolated_user, in its project_a by default."""
+    return _assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_tool(isolated_workflow):
+    """Factory: workflow_with_tool as isolated_user, in its project_a by default."""
+    return _tool_workflow_factory(isolated_workflow)
 
 
 @pytest.fixture(scope="session")
@@ -2568,9 +2748,15 @@ def ownership_project(project, project_utils):
         logger.warning(f"Failed to restore ownership of project {created.name}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow(workflow_utils):
-    created_workflows: list[Workflow] = []
+def _sequential_workflow_factory(
+    workflow_utils, created_workflows, default_project_name=None
+):
+    """Factory creating a one-state SEQUENTIAL workflow through workflow_utils.
+
+    Every workflow it creates is appended to created_workflows, for the calling fixture's
+    teardown (_delete_workflows). project_name falls back to default_project_name; None
+    leaves the choice to WorkflowUtils.
+    """
 
     def _create_workflow(
         workflow_name=None,
@@ -2602,14 +2788,17 @@ def workflow(workflow_utils):
             description=description,
             shared=True,
             workflow_yaml=yaml_content,
-            project_name=project_name,
+            project_name=project_name or default_project_name,
         )
         created_workflows.append(created_workflow)
         return created_workflow
 
-    yield _create_workflow
-    # A test may create several workflows and every one is deleted; a failure (a test may
-    # have deleted one itself) is logged so it cannot skip the cleanup of the others.
+    return _create_workflow
+
+
+def _delete_workflows(workflow_utils, created_workflows):
+    """Delete every workflow of the list; a failure (a test may have deleted one itself) is
+    logged so it cannot skip the cleanup of the others."""
     for created_workflow in created_workflows:
         try:
             workflow_utils.delete_workflow(created_workflow)
@@ -2617,9 +2806,8 @@ def workflow(workflow_utils):
             logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow_with_virtual_assistant(workflow, default_llm):
-    """Create workflow with virtual assistant"""
+def _virtual_assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an inline (virtual) assistant."""
 
     def _create_workflow(
         assistant_and_state_name,
@@ -2665,7 +2853,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
             task=task,
         )
 
-        return workflow(
+        return create_workflow(
             assistant_model=assistant,
             state_model=state,
             project_name=project_name,
@@ -2675,11 +2863,10 @@ def workflow_with_virtual_assistant(workflow, default_llm):
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_assistant(workflow, default_llm):
-    """Create workflow with specific assistant id"""
+def _assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an existing assistant."""
 
-    def _create_workflow(assistant, prompt):
+    def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
             id=assistant.name,
             model=default_llm.base_name,
@@ -2691,14 +2878,17 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(assistant_model=assistant_model, state_model=state_model)
+        return create_workflow(
+            assistant_model=assistant_model,
+            state_model=state_model,
+            project_name=project_name,
+        )
 
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_tool(workflow):
-    """Create workflow with tool"""
+def _tool_workflow_factory(create_workflow):
+    """Factory: a one-state workflow whose state calls one tool directly."""
 
     def _create_workflow(
         tool_and_state_name,
@@ -2707,6 +2897,7 @@ def workflow_with_tool(workflow):
         integration=None,
         datasource_ids=None,
         project_name=None,
+        pass_user_input=None,
     ):
         state_model = StateModel(id=tool_and_state_name, tool_id=tool_and_state_name)
 
@@ -2716,13 +2907,39 @@ def workflow_with_tool(workflow):
             integration_alias=integration.alias if integration else None,
             tool_args=tool_args,
             datasource_ids=datasource_ids,
+            pass_user_input=pass_user_input,
         )
 
-        return workflow(
+        return create_workflow(
             tool_model=tool_model, state_model=state_model, project_name=project_name
         )
 
     return _create_workflow
+
+
+@pytest.fixture(scope="function")
+def workflow(workflow_utils):
+    created_workflows: list[Workflow] = []
+    yield _sequential_workflow_factory(workflow_utils, created_workflows)
+    _delete_workflows(workflow_utils, created_workflows)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_virtual_assistant(workflow, default_llm):
+    """Create workflow with virtual assistant"""
+    return _virtual_assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_assistant(workflow, default_llm):
+    """Create workflow with specific assistant id"""
+    return _assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_tool(workflow):
+    """Create workflow with tool"""
+    return _tool_workflow_factory(workflow)
 
 
 @pytest.fixture(scope="function")
@@ -3367,13 +3584,14 @@ def draft_assistant(
 ):
     """Factory: an assistant of the submitter that was never published."""
 
-    def _create(name=None, categories=None, mcp_servers=None):
+    def _create(name=None, categories=None, mcp_servers=None, assistant_ids=None):
         assistant = marketplace_submitter.create_assistant(
             build_marketplace_submission(
                 marketplace_core_gates,
                 name=name,
                 categories=categories,
                 mcp_servers=mcp_servers,
+                assistant_ids=assistant_ids,
             )
         )
         marketplace_assistants_to_delete.append(assistant)
@@ -3441,8 +3659,10 @@ def approved_assistant(
     background after the approval, and the UI tests look for the card straight away.
     """
 
-    def _create(name=None, categories=None):
-        assistant = pending_assistant(name=name, categories=categories)
+    def _create(name=None, categories=None, mcp_servers=None):
+        assistant = pending_assistant(
+            name=name, categories=categories, mcp_servers=mcp_servers
+        )
         version = marketplace_management_utils.get_detail(
             assistant.id
         ).marketplace_version

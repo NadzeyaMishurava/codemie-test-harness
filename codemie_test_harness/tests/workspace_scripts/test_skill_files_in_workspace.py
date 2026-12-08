@@ -50,6 +50,8 @@ from codemie_test_harness.tests.utils.skill_workspace_utils import (
 )
 from codemie_test_harness.tests.utils.workspace_script_utils import random_marker
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 PREEXISTING_CONTENT = "written by the user before the first request"
 
 

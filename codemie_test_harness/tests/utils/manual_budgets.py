@@ -52,6 +52,12 @@ class ManualBudgets:
             self.assign(budget["budget_id"], user_id)
         return budget
 
+    def track(self, budget_id: str) -> str:
+        """Register a budget created outside `create()` (its creator matters to the test) so
+        `cleanup()` deletes it too. Returns the id."""
+        self._budget_ids.append(budget_id)
+        return budget_id
+
     def assign(self, budget_id: str, user_id: str) -> None:
         """Assign the user to the budget as their platform budget."""
         self._budget_utils.assign_user_budget(user_id, CATEGORY, budget_id)
@@ -62,9 +68,9 @@ class ManualBudgets:
         LiteLLM leftover.
 
         Each step runs even when an earlier one fails, so one failure does not leave the
-        remaining budgets on the stand. An HTTP error from CodeMie is ignored: it is expected
-        when the test has deleted the budget or the user itself. Any other failure (a LiteLLM
-        error, a connection error) is raised once every step has run.
+        remaining budgets on the stand. A 404 or 409 from CodeMie is ignored: it is expected
+        when the test has deleted the budget or the user itself. Any other failure (a 403 or
+        5xx on delete, a LiteLLM error, a connection error) is raised once every step has run.
         """
         errors: list[Exception] = []
         steps = [
@@ -94,5 +100,4 @@ class ManualBudgets:
             self._budget_utils.unassign_user_budget(user_id, CATEGORY)
 
     def _delete_in_codemie(self, budget_id: str) -> None:
-        with contextlib.suppress(HTTPError):
-            self._budget_utils.delete_budget(budget_id)
+        self._budget_utils.delete_budget_quietly(budget_id)
