@@ -155,12 +155,24 @@ def test_use_project_allocation_without_saved_override_follows_unsaved_changes(
     project_name, _, _, _ = project_admin_setup
     member_email, _, member_id = member_override_ui_ready
     budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+    allocation = budget_utils.get_member_allocation(platform_budget_id, member_id)
     assert_that(
-        budget_utils.get_member_allocation(platform_budget_id, member_id)[
-            "allocation_mode"
-        ],
+        allocation["allocation_mode"],
         is_not(equal_to("fixed")),
         "Precondition: the member must have no saved override",
+    )
+    # Expected limits come from the API, not from the screen under test.
+    project_hard = allocation["allocated_max_budget"]
+    project_soft = allocation["allocated_soft_budget"]
+    assert_that(
+        project_hard,
+        is_not(equal_to(MEMBER_OVERRIDE_MAX)),
+        "The unsaved hard limit must differ from the project allocation",
+    )
+    assert_that(
+        project_soft,
+        is_not(equal_to(MEMBER_OVERRIDE_SOFT)),
+        "The unsaved soft limit must differ from the project allocation",
     )
     details_page = ProjectDetailsPage(page)
     members = ProjectMembersBudgetSection(page)
@@ -168,7 +180,7 @@ def test_use_project_allocation_without_saved_override_follows_unsaved_changes(
     details_page.navigate_to(project_name)
     details_page.open_members_tab()
     modal = members.open_override_modal(member_email)
-    project_hard, project_soft = modal.read_limits()
+    modal.should_show_limits(project_hard, project_soft)
     modal.should_offer_disabled_use_project_allocation()
 
     modal.set_hard_limit(MEMBER_OVERRIDE_MAX)

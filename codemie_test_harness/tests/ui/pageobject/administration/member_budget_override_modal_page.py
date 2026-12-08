@@ -172,18 +172,10 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
-    def read_limits(self):
-        """Return the (hard, soft) limit input values of the first category."""
-        return (
-            self.hard_limit_input.first.input_value(),
-            self.soft_limit_input.first.input_value(),
-        )
-
-    @step
-    def should_show_limits(self, hard: str, soft: str):
-        """Verify the first category's hard and soft limit inputs hold the given values."""
-        expect(self.hard_limit_input.first).to_have_value(hard)
-        expect(self.soft_limit_input.first).to_have_value(soft)
+    def should_show_limits(self, hard: float, soft: float):
+        """Verify, retrying, the first category's inputs hold the given hard and soft limits."""
+        expect(self.hard_limit_input.first).to_have_value(f"{hard:g}")
+        expect(self.soft_limit_input.first).to_have_value(f"{soft:g}")
         return self
 
     @step
