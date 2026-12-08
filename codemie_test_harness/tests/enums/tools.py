@@ -53,7 +53,7 @@ class GitTool(str, Enum):
     DELETE_FILE = "delete_file"
     CREATE_PULL_REQUEST = "create_pull_request"
     GET_PR_CHANGES = "get_pr_changes"
-    CREATE_PR_CHANGES_COMMENT = "create_pr_changes_comment"
+    CREATE_PR_CHANGE_COMMENT = "create_pr_change_comment"
 
 
 class CodeBaseTool(str, Enum):
