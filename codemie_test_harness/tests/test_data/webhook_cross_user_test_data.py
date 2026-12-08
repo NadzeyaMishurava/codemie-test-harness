@@ -17,5 +17,14 @@ import pytest
 cross_user_execution_visibility_test_data = [
     pytest.param(True, False, id="platform_admin_project_user"),
     pytest.param(False, True, id="platform_user_project_admin"),
-    # pytest.param(False, False, id="platform_user_project_user"),
+    pytest.param(
+        False,
+        False,
+        id="platform_user_project_user",
+        marks=pytest.mark.xfail(
+            strict=True,
+            raises=AssertionError,
+            reason="known bug: non-admins-miss-webhook-executions",
+        ),
+    ),
 ]

@@ -26,6 +26,15 @@ from hamcrest import (
     equal_to,
     is_,
 )
+from requests import HTTPError
+
+from codemie_test_harness.tests.test_data.datasource_embedding_model_test_data import (
+    EMBEDDING_MODEL_REINDEX_REQUIRED_DETAILS,
+    EMBEDDING_MODEL_REINDEX_REQUIRED_MESSAGE,
+    EMBEDDING_MODEL_UPDATE_ROWS,
+    FULL_REINDEX_STARTED_MESSAGE,
+)
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 
 @pytest.mark.datasource
@@ -146,3 +155,105 @@ def test_get_datasource_by_id(datasource_utils, datasource_type, search_utils):
                 has_property("google_doc_link", is_not(None)),
             ),
         )
+
+
+@pytest.fixture
+def embedding_model_datasource(request, row):
+    """The datasource of the row's type, created and deleted by its own fixture."""
+    return request.getfixturevalue(row.datasource_fixture)
+
+
+@pytest.fixture
+def other_embedding_model(client, embedding_model_datasource):
+    """An enabled embedding model other than the one the datasource was indexed with.
+
+    A datasource without a stored model was indexed with the stand's default model;
+    the test is skipped when the stand reports no default model.
+    """
+    embedding_models = client.llms.list_embeddings()
+    current_model = embedding_model_datasource.embeddings_model
+    if not current_model:
+        current_model = next(
+            (model.base_name for model in embedding_models if model.default), None
+        )
+        if current_model is None:
+            pytest.skip(
+                "the datasource stores no embedding model and the stand reports no default"
+            )
+    alternatives = [
+        model.base_name
+        for model in embedding_models
+        if model.enabled and model.base_name != current_model
+    ]
+    if not alternatives:
+        pytest.skip(f"the stand offers no embedding model besides '{current_model}'")
+    return alternatives[0]
+
+
+@pytest.mark.datasource
+@pytest.mark.api
+@pytest.mark.parametrize("row", EMBEDDING_MODEL_UPDATE_ROWS)
+def test_update_kb_datasource_embedding_model_requires_full_reindex(
+    datasource_utils, embedding_model_datasource, other_embedding_model, row
+):
+    """A changed embedding model is rejected without a full reindex and stored with
+    one; an omitted or empty embedding_model keeps the stored model."""
+    # @case add-embedding-model-to-remaining_TC_001
+    datasource_id = embedding_model_datasource.id
+    name = embedding_model_datasource.name
+    stored_model = datasource_utils.get_datasource(datasource_id).embeddings_model
+
+    with pytest.raises(HTTPError) as rejected:
+        datasource_utils.send_knowledge_base_update(
+            datasource_id, embedding_model=other_embedding_model
+        )
+    assert_that(
+        rejected.value.response.status_code,
+        equal_to(422),
+        "A changed embedding model without full_reindex must be rejected",
+    )
+    error = rejected.value.response.json()["error"]
+    assert_that(error["message"], equal_to(EMBEDDING_MODEL_REINDEX_REQUIRED_MESSAGE))
+    assert_that(
+        error["details"],
+        equal_to(EMBEDDING_MODEL_REINDEX_REQUIRED_DETAILS.format(name=name)),
+    )
+    assert_that(
+        datasource_utils.get_datasource(datasource_id).embeddings_model,
+        equal_to(stored_model),
+        "A rejected update must not change the stored embedding model",
+    )
+
+    update_date_before = datasource_utils.get_datasource(datasource_id).update_date
+    response = datasource_utils.send_knowledge_base_update(
+        datasource_id, embedding_model=other_embedding_model, full_reindex=True
+    )
+    assert_that(
+        response["message"], equal_to(FULL_REINDEX_STARTED_MESSAGE.format(name=name))
+    )
+    reindexed = datasource_utils.wait_for_indexing_to_finish(
+        datasource_id,
+        timeout=row.reindex_timeout,
+        initial_update_date=update_date_before,
+    )
+    assert_that(
+        reindexed.embeddings_model,
+        equal_to(other_embedding_model),
+        "A full reindex must store the new embedding model",
+    )
+
+    datasource_utils.send_knowledge_base_update(
+        datasource_id, description=get_random_name()
+    )
+    assert_that(
+        datasource_utils.get_datasource(datasource_id).embeddings_model,
+        equal_to(other_embedding_model),
+        "An update without embedding_model must keep the stored model",
+    )
+
+    datasource_utils.send_knowledge_base_update(datasource_id, embedding_model="")
+    assert_that(
+        datasource_utils.get_datasource(datasource_id).embeddings_model,
+        equal_to(other_embedding_model),
+        "An empty embedding_model must keep the stored model",
+    )
