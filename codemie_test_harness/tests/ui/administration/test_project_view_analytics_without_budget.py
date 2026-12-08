@@ -33,7 +33,7 @@ def test_view_analytics_of_project_without_budget_opens_from_month_start(page, p
     created = project()
 
     details_page = ProjectDetailsPage(page)
-    details_page.navigate_to(created.name)
+    details_page.navigate_to_without_budget(created.name)
 
     analytics_page = details_page.click_view_analytics()
     analytics_page.should_show_month_start_without_end_date(
@@ -51,7 +51,7 @@ def test_member_row_view_analytics_of_project_without_budget_opens_from_month_st
     member_email = members.emails[0]
 
     details_page = ProjectDetailsPage(page)
-    details_page.navigate_to_members(project_name)
+    details_page.navigate_to_members_without_budget(project_name)
 
     analytics_page = details_page.click_view_analytics_of_member(member_email)
     analytics_page.should_show_month_start_without_end_date(

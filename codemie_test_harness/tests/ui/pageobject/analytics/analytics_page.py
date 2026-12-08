@@ -302,14 +302,24 @@ class AnalyticsPage(BasePage):
             f"Expected month start {expected_start}, got {start_date}"
         )
 
-        assert not any(query.get("end_date", []))
-        assert not any(query.get("time_period", []))
-        assert query.get("projects") == [expected_project]
+        assert not any(query.get("end_date", [])), (
+            f"Expected no end_date, got {query.get('end_date')} in {self.page.url}"
+        )
+        assert not any(query.get("time_period", [])), (
+            f"Expected no time_period, got {query.get('time_period')} in {self.page.url}"
+        )
+        assert query.get("projects") == [expected_project], (
+            f"Expected projects {[expected_project]}, got {query.get('projects')}"
+        )
 
         if expected_user_id is not None:
-            assert query.get("users") == [expected_user_id]
+            assert query.get("users") == [expected_user_id], (
+                f"Expected users {[expected_user_id]}, got {query.get('users')}"
+            )
         else:
-            assert not any(query.get("users", []))
+            assert not any(query.get("users", [])), (
+                f"Expected no users filter, got {query.get('users')}"
+            )
 
         expect(self.start_date_picker).to_have_value(expected["picker"])
         expect(self.end_date_picker).to_have_value("")

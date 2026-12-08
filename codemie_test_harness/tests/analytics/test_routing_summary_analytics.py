@@ -54,9 +54,8 @@ def _iso(moment: datetime) -> str:
 
 @pytest.mark.analytics
 @pytest.mark.api
-def test_routing_summary_accepts_start_date_without_end_date(
-    routing_analytics_enabled, analytics_utils, project
-):
+@pytest.mark.requires_capability("features:routingAnalytics")
+def test_routing_summary_accepts_start_date_without_end_date(analytics_utils, project):
     created = project()
     month_start = _month_start()
 
@@ -93,8 +92,9 @@ def test_routing_summary_accepts_start_date_without_end_date(
 
 @pytest.mark.analytics
 @pytest.mark.api
+@pytest.mark.requires_capability("features:routingAnalytics")
 def test_routing_summary_of_a_project_without_routing_calls_counts_no_requests(
-    routing_analytics_enabled, analytics_utils, project
+    analytics_utils, project
 ):
     created = project()
 
