@@ -67,6 +67,42 @@ def _delete_project_with_members(project_utils, project_name):
         logger.warning(f"Failed to delete project {project_name}: {e}")
 
 
+@dataclass(frozen=True)
+class BulkAssignMembers:
+    """Two users listed together under `listed_in`, their default; only `member` is in `target`."""
+
+    member_email: str
+    member_id: str
+    second_email: str
+    second_id: str
+    listed_in: str
+    target: str
+
+
+@pytest.fixture
+def bulk_assign_members(second_platform_user, default_project_member, user_utils):
+    """default_project_member and second_platform_user, both members of the member's project_b
+    with it as their default (so a project filter on it lists both); the target project_a has
+    only the member.
+
+    second_platform_user is set up first, so the projects (and its membership) are deleted
+    before the user is.
+    """
+    member = default_project_member
+    second = second_platform_user
+    user_utils.assign_user_to_project(second.user_id, member.project_b)
+    user_utils.set_default_project(member.user_id, member.project_b)
+    user_utils.set_default_project(second.user_id, member.project_b)
+    return BulkAssignMembers(
+        member_email=member.email,
+        member_id=member.user_id,
+        second_email=second.email,
+        second_id=second.user_id,
+        listed_in=member.project_b,
+        target=member.project_a,
+    )
+
+
 @pytest.fixture
 def extra_project(request, admin_utils, project_utils):
     """A project the member is not part of yet (for the Add project dialog)."""
