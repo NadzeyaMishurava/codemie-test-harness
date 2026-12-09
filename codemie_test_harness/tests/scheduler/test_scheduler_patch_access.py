@@ -292,6 +292,7 @@ def test_patch_scheduler_with_integration_id_is_not_found(
 
 
 @pytest.mark.scheduler
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.skipif(
     EnvironmentResolver.is_sandbox(),
@@ -399,7 +400,10 @@ def test_patch_project_scheduler_as_other_project_admin_is_forbidden(
 )
 @pytest.mark.parametrize(
     "caller_fixture",
-    ["platform_user_client", "admin_client"],
+    [
+        pytest.param("platform_user_client", marks=pytest.mark.prod_regression),
+        "admin_client",
+    ],
     ids=["platform_user", "platform_admin"],
 )
 def test_patch_scheduler_with_unknown_id_is_not_found(request, caller_fixture):

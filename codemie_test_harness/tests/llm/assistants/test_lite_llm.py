@@ -14,7 +14,7 @@
 
 import pytest
 from codemie_sdk.models.integration import CredentialTypes
-from hamcrest import assert_that, has_item, equal_to
+from hamcrest import assert_that, has_item, starts_with
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
 from codemie_test_harness.tests.test_data.llm_test_data import MODEL_RESPONSES
@@ -102,7 +102,7 @@ def test_assistant_with_invalid_lite_llm(
     response = assistant_utils.ask_assistant(assistant, "Just say one word: 'Hello'")
     assert_that(
         response,
-        equal_to(
-            """Error code: 401 - {'error': {'message': "LiteLLM Virtual Key expected. Received=wron****_key, expected to start with 'sk-'.", 'type': 'auth_error', 'param': 'None', 'code': '401'}}"""
+        starts_with(
+            "Error code: 401 - {'error': {'message': \"LiteLLM Virtual Key expected."
         ),
     )

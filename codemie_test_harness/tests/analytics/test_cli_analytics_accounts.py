@@ -70,7 +70,7 @@ SHARED_ORIGIN_PERSONAL = expected_routing(PERSONAL, LINKED_FOLDER)
 
 # @case classify-cli-sessions-by-subscription_TC_027
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("row", READ_ROWS)
 @pytest.mark.api
 def test_reading_cli_analytics_follows_the_account_kind(
@@ -145,7 +145,7 @@ def test_reading_cli_analytics_follows_the_account_kind(
 
 # @case classify-cli-sessions-by-subscription_TC_028
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("row", REGISTRATION_RIGHTS_ROWS)
 @pytest.mark.api
 def test_repository_registration_is_allowed_to_admins_and_refused_to_other_kinds(
@@ -183,7 +183,7 @@ def test_repository_registration_is_allowed_to_admins_and_refused_to_other_kinds
 
 # @case classify-cli-sessions-by-subscription_TC_004
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("spec", specs_named(*WORK_PROJECT_SENDER_KINDS))
 @pytest.mark.api
 def test_personal_session_of_an_external_user_or_service_account_is_stored_in_a_work_project(
@@ -217,7 +217,7 @@ def test_personal_session_of_an_external_user_or_service_account_is_stored_in_a_
 
 # @case classify-cli-sessions-by-subscription_TC_004
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_external_user_without_projects_is_retried_after_joining_a_work_project(
     account_world,

@@ -24,6 +24,9 @@ Covers:
     user-management-shows-no-default_TC_003
            A mixed-case personal project is charged under its real name, and its own
            identity in another casing still resolves to the personal budget
+    automate-analytics-insights-page-tests_TC_014
+           Both tests also read the analytics: the person is listed once in Total Spent by
+           User and in Platform Spent by User, and the money equals the personal ledger
 """
 
 import logging
@@ -42,6 +45,14 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     budget_chat_prompt,
     budget_skill_description,
 )
+from codemie_test_harness.tests.utils.analytics_utils import (
+    assert_figures_close_to,
+    sum_costs,
+    wait_for_values_close_to,
+)
+from codemie_test_harness.tests.utils.budget_usage_utils import (
+    wait_for_settled_member_spend,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.proxy_utils import ProxyUtils
 from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
@@ -51,6 +62,49 @@ logger = logging.getLogger(__name__)
 
 # How long the ledger may take to show a charge made through the proxy.
 LEDGER_CHARGE_TIMEOUT = 300
+
+
+def assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
+    analytics_utils, admin_project_utils, user_id
+):
+    """The person is listed once in Total Spent by User and in Platform Spent by User.
+
+    Total Spent by User adds the personal platform and CLI ledgers, Platform Spent by User
+    holds the platform ledger alone; the analytics are read for the user id only.
+    """
+    platform_ledger = wait_for_settled_member_spend(
+        admin_project_utils, DEFAULT_PLATFORM_BUDGET_ID, "platform", user_id
+    )
+    cli_ledger = wait_for_settled_member_spend(
+        admin_project_utils, DEFAULT_CLI_BUDGET_ID, "cli", user_id
+    )
+    assert_that(
+        platform_ledger, greater_than(0), "No personal platform spend in the ledger"
+    )
+    assert_that(cli_ledger, greater_than(0), "No personal CLI spend in the ledger")
+
+    def read_rows():
+        total_rows = analytics_utils.get_users_spending_rows(user_id)
+        platform_rows = analytics_utils.get_platform_spending_rows(user_id)
+        return {
+            "total_spent_by_user_rows": float(len(total_rows)),
+            "platform_spent_by_user_rows": float(len(platform_rows)),
+            "total_spent_by_user": sum_costs(total_rows),
+            "platform_spent_by_user": sum_costs(platform_rows),
+        }
+
+    expected = {
+        "total_spent_by_user_rows": 1.0,
+        "platform_spent_by_user_rows": 1.0,
+        "total_spent_by_user": platform_ledger + cli_ledger,
+        "platform_spent_by_user": platform_ledger,
+    }
+    assert_figures_close_to(
+        wait_for_values_close_to(read_rows, expected),
+        expected,
+        "The person must be listed once in Total Spent by User and Platform Spent by User, "
+        "with the money of the personal ledger",
+    )
 
 
 @pytest.fixture(scope="function")
@@ -86,7 +140,9 @@ def user_with_own_username(keycloak_utils, lite_llm_budget_utils):
 # ── TC-42 ──────────────────────────────────────────────────────────────────────
 
 
+# @case automate-analytics-insights-page-tests_TC_014
 @pytest.mark.budget
+@pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
 @pytest.mark.timeout(1200)
@@ -94,6 +150,8 @@ def test_web_and_cli_personal_fallback_use_the_username_customers(
     user_with_own_username,
     default_llm,
     lite_llm_budget_utils,
+    admin_project_utils,
+    analytics_utils,
 ):
     user = user_with_own_username
     customers = {
@@ -125,11 +183,18 @@ def test_web_and_cli_personal_fallback_use_the_username_customers(
         "A CLI request must be charged to the CLI customer named after the username",
     )
 
+    logger.info("The analytics list the person once, with the money of the ledger")
+    assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
+        analytics_utils, admin_project_utils, user.client.users.about_me().user_id
+    )
+
 
 # ── user-management-shows-no-default_TC_003 ────────────────────────────────
 
 
+# @case automate-analytics-insights-page-tests_TC_014
 @pytest.mark.budget
+@pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
 @pytest.mark.timeout(1500)
@@ -141,6 +206,7 @@ def test_mixed_case_personal_project_is_charged_under_its_real_name(
     default_llm,
     admin_project_utils,
     lite_llm_budget_utils,
+    analytics_utils,
 ):
     """@case user-management-shows-no-default_TC_003
 
@@ -225,4 +291,11 @@ def test_mixed_case_personal_project_is_charged_under_its_real_name(
         charged.current_spending,
         greater_than(ledger_before),
         "The ledger must show the spend on the personal CLI budget",
+    )
+
+    logger.info(
+        "Phase 3: the analytics list the person once, with the money of the ledger"
+    )
+    assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
+        analytics_utils, admin_project_utils, mixed_case_user_id
     )

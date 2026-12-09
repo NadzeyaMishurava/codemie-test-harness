@@ -12,10 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import pytest
+from dataclasses import dataclass
 
+import pytest
+from codemie_sdk.models.project import BulkAssignmentUserItem
+
+from codemie_test_harness.tests.test_data.bulk_assign_default_project_test_data import (
+    INVALID_BULK_BATCHES,
+    InvalidBulkBatch,
+)
+from codemie_test_harness.tests.test_data.user_status_test_data import (
+    unknown_user_id,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
@@ -40,14 +51,15 @@ def default_user_utils():
 
 
 @pytest.fixture
-def updated_user(user_utils):
-    me = user_utils.get_about_me()
-    original_name = me.name
+def updated_user(user_utils, platform_user):
+    """(user_id, new_name, updated detail) of a fresh platform_user the harness admin renamed.
+
+    Not the harness admin itself: renaming the shared account races every test that reads
+    its name on another xdist worker.
+    """
     new_name = get_random_name()
-    updated = user_utils.update_admin_user(me.user_id, name=new_name)
-    yield me.user_id, new_name, updated
-    if original_name is not None:
-        user_utils.update_admin_user(me.user_id, name=original_name)
+    updated = user_utils.update_admin_user(platform_user.user_id, name=new_name)
+    return platform_user.user_id, new_name, updated
 
 
 @pytest.fixture
@@ -59,11 +71,14 @@ def temp_project(admin_utils, project_utils):
 
 
 @pytest.fixture
-def temp_project_with_me(user_utils, temp_project):
-    me = user_utils.get_about_me()
-    user_utils.assign_user_to_project(me.user_id, temp_project)
-    yield me, temp_project
-    user_utils.remove_user_from_project(me.user_id, temp_project)
+def temp_project_with_member(user_utils, platform_user, temp_project):
+    """(platform_user, temp_project), with the fresh platform_user a member of the project.
+
+    temp_project is set up after platform_user, so its teardown (which removes every member
+    of the admin-created project, then deletes it) runs before the user is deleted.
+    """
+    user_utils.assign_user_to_project(platform_user.user_id, temp_project)
+    return platform_user, temp_project
 
 
 @pytest.fixture
@@ -110,3 +125,61 @@ ACTOR_FIXTURES = {
 def actor_utils(request):
     """UserUtils bound to the platform role named by the indirect parameter (see ACTOR_FIXTURES)."""
     return UserUtils(request.getfixturevalue(ACTOR_FIXTURES[request.param]))
+
+
+@pytest.fixture
+def actor_project_utils(request):
+    """ProjectUtils bound to the platform role named by the indirect parameter (see ACTOR_FIXTURES)."""
+    return ProjectUtils(request.getfixturevalue(ACTOR_FIXTURES[request.param]))
+
+
+@dataclass(frozen=True)
+class BulkBatchRequest:
+    """A bulk add request: target project, users, and the error the backend must answer with."""
+
+    project_name: str
+    users: list[BulkAssignmentUserItem]
+    expected: InvalidBulkBatch
+
+
+def _bulk_users(*user_ids: str) -> list[BulkAssignmentUserItem]:
+    return [
+        BulkAssignmentUserItem(user_id=user_id, is_project_admin=False)
+        for user_id in user_ids
+    ]
+
+
+# kind -> (request, member, valid user id) -> (project name, user ids). Each batch holds the
+# valid, not-yet-assigned user, so a partial write would be visible on it.
+_INVALID_BATCH_BUILDERS = {
+    "unknown-user": lambda request, member, user_id: (
+        member.project_a,
+        [user_id, unknown_user_id()],
+    ),
+    "duplicate-user": lambda request, member, user_id: (
+        member.project_a,
+        [user_id, user_id],
+    ),
+    "deactivated-user": lambda request, member, user_id: (
+        member.project_a,
+        [user_id, request.getfixturevalue("deactivated_user")[1]],
+    ),
+    "personal-project": lambda request, member, user_id: (
+        member.personal_project,
+        [user_id],
+    ),
+}
+
+
+@pytest.fixture
+def invalid_bulk_batch(request, second_platform_user, default_project_member):
+    """BulkBatchRequest for the INVALID_BULK_BATCHES kind named by the indirect parameter.
+
+    second_platform_user is the valid user in every batch and is set up before
+    default_project_member, so the member's projects are deleted before that user is.
+    """
+    expected = next(b for b in INVALID_BULK_BATCHES if b.kind == request.param)
+    project_name, user_ids = _INVALID_BATCH_BUILDERS[request.param](
+        request, default_project_member, second_platform_user.user_id
+    )
+    return BulkBatchRequest(project_name, _bulk_users(*user_ids), expected)

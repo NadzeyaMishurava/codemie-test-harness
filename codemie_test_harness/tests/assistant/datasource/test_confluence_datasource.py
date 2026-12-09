@@ -42,6 +42,7 @@ from codemie_test_harness.tests.test_data.confluence_metadata_search_test_data i
     COVERAGE_KEY,
     KB_SEARCH_SYSTEM_PROMPT,
     LONG_PAGE_MIN_TOTAL_PARTS,
+    ROUTING_MAX_PARTS,
     SearchPageSpec,
     coverage_entry,
     coverage_lines,
@@ -50,6 +51,7 @@ from codemie_test_harness.tests.test_data.confluence_metadata_search_test_data i
     kb_query,
     long_page_spec,
     page_ids_cql,
+    sections_for_parts,
     short_page_spec,
 )
 from codemie_test_harness.tests.utils.confluence_utils import ConfluenceUtils
@@ -254,6 +256,12 @@ class MetadataSearchPages:
     short: SearchPage
     long: SearchPage
     filler: SearchPage
+    # A second filler page, for the datasource with two filler pages.
+    second_filler: SearchPage
+    # Pages of exactly ROUTING_MAX_PARTS and ROUTING_MAX_PARTS + 1 parts: the last size
+    # routed to the LLM and the first size excluded from routing.
+    routing_limit: SearchPage
+    over_routing_limit: SearchPage
 
 
 @pytest.fixture(scope="module")
@@ -263,7 +271,10 @@ def confluence_server_utils():
 
 @pytest.fixture(scope="module")
 def metadata_search_pages(confluence_server_utils):
-    """Fresh short, long and filler Confluence Server pages with labels; deleted by id at teardown."""
+    """Fresh short, long, filler and routing-boundary Confluence Server pages with labels.
+
+    Every page is deleted by id at teardown.
+    """
     created = []
 
     def _create(spec: SearchPageSpec) -> SearchPage:
@@ -283,10 +294,24 @@ def metadata_search_pages(confluence_server_utils):
             short=_create(short_page_spec()),
             long=_create(long_page_spec()),
             filler=_create(filler_page_spec()),
+            second_filler=_create(filler_page_spec()),
+            routing_limit=_create(
+                long_page_spec(sections=sections_for_parts(ROUTING_MAX_PARTS))
+            ),
+            over_routing_limit=_create(
+                long_page_spec(sections=sections_for_parts(ROUTING_MAX_PARTS + 1))
+            ),
         )
         # Datasources select these pages by the same CQL; wait until Confluence search
         # returns all of them with their labels, or indexing imports no pages.
-        all_pages = [pages.short, pages.long, pages.filler]
+        all_pages = [
+            pages.short,
+            pages.long,
+            pages.filler,
+            pages.second_filler,
+            pages.routing_limit,
+            pages.over_routing_limit,
+        ]
         confluence_server_utils.wait_until_cql_finds_pages(
             page_ids_cql(
                 confluence_server_utils.space_key, [page.id for page in all_pages]
@@ -324,6 +349,48 @@ def metadata_search_datasource(
         cql=page_ids_cql(
             confluence_server_utils.space_key,
             [pages.short.id, pages.long.id, pages.filler.id],
+        ),
+    )
+    yield datasource
+    if datasource:
+        datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture(scope="module")
+def two_filler_datasource(
+    datasource_utils,
+    confluence_server_utils,
+    metadata_search_integration,
+    metadata_search_pages,
+):
+    """Confluence datasource over the short, long and both filler pages; indexing COMPLETED."""
+    pages = metadata_search_pages
+    datasource = datasource_utils.create_confluence_datasource(
+        setting_id=metadata_search_integration.id,
+        cql=page_ids_cql(
+            confluence_server_utils.space_key,
+            [pages.short.id, pages.long.id, pages.filler.id, pages.second_filler.id],
+        ),
+    )
+    yield datasource
+    if datasource:
+        datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture(scope="module")
+def routing_boundary_datasource(
+    datasource_utils,
+    confluence_server_utils,
+    metadata_search_integration,
+    metadata_search_pages,
+):
+    """Confluence datasource over the two routing-boundary pages and one filler page; indexing COMPLETED."""
+    pages = metadata_search_pages
+    datasource = datasource_utils.create_confluence_datasource(
+        setting_id=metadata_search_integration.id,
+        cql=page_ids_cql(
+            confluence_server_utils.space_key,
+            [pages.routing_limit.id, pages.over_routing_limit.id, pages.filler.id],
         ),
     )
     yield datasource
@@ -430,43 +497,12 @@ def search_kb_output(
     return output
 
 
-class TargetPageNotReturned(AssertionError):
-    """The searched page is missing from search_kb results: the known product defect."""
-
-
-def assert_target_page_returned(actual, matcher, reason):
-    # Same hamcrest check; only the exception type changes, so the xfail marks below
-    # cover this check alone and every other assertion still fails the row.
-    try:
-        assert_that(actual, matcher, reason)
-    except AssertionError as error:
-        raise TargetPageNotReturned(str(error)) from error
-
-
-# Known product defect: strict so the rows fail loudly once the product is fixed;
-# raises= limits it to TargetPageNotReturned, so setup errors stay ERROR.
-METADATA_SEARCH_DEFECT = (
-    "Known product defect: a Confluence page excluded from LLM routing (more than "
-    "20 chunks) or matched only by section header is not returned in the top_k "
-    "results when another page's body is semantically close to the query"
-)
-
-
 @pytest.mark.parametrize(
     "token_of",
     [
         pytest.param(lambda spec: spec.title_token, id="title"),
         pytest.param(lambda spec: spec.label_tokens[0], id="label"),
-        # Strict xfail on the known defect, not a passing regression guard: XPASS fails the
-        # run once the product is fixed (the header text also reaches the chunk body through
-        # window joining, yet the page is still not returned).
-        pytest.param(
-            lambda spec: spec.header_token,
-            id="section header",
-            marks=pytest.mark.xfail(
-                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
-            ),
-        ),
+        pytest.param(lambda spec: spec.header_token, id="section header"),
     ],
 )
 @pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
@@ -487,7 +523,7 @@ def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
 
     output = search(kb_query(token_of(target.spec)))
 
-    assert_target_page_returned(
+    assert_that(
         output,
         contains_string(coverage_entry(target.url)),
         f"The target page is among the documents search_kb returned. "
@@ -498,20 +534,8 @@ def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
 @pytest.mark.parametrize(
     "token_of",
     [
-        pytest.param(
-            lambda spec: spec.title_token,
-            id="title",
-            marks=pytest.mark.xfail(
-                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
-            ),
-        ),
-        pytest.param(
-            lambda spec: spec.label_tokens[0],
-            id="label",
-            marks=pytest.mark.xfail(
-                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
-            ),
-        ),
+        pytest.param(lambda spec: spec.title_token, id="title"),
+        pytest.param(lambda spec: spec.label_tokens[0], id="label"),
     ],
 )
 @pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
@@ -532,7 +556,7 @@ def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_wor
     output = search(kb_query(token_of(target.spec)))
 
     coverage = coverage_total_pattern(target.url).search(output)
-    assert_target_page_returned(
+    assert_that(
         coverage,
         is_not(none()),
         f"The long page is among the documents search_kb returned, with a verified total. "
@@ -549,7 +573,118 @@ def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_wor
 @pytest.mark.datasource
 @pytest.mark.confluence
 @pytest.mark.api
-def test_search_confluence_datasource_finds_page_by_label_and_title_after_full_reindex(
+def test_search_confluence_datasource_finds_page_by_header_with_two_filler_pages(
+    kb_search,
+    two_filler_datasource,
+    metadata_search_pages,
+):
+    """A section-header query with extra words finds the short page when two filler pages,
+    whose bodies carry the extra words, share the datasource."""
+    target = metadata_search_pages.short
+    search = kb_search(two_filler_datasource)
+
+    output = search(kb_query(target.spec.header_token))
+
+    assert_that(
+        output,
+        contains_string(coverage_entry(target.url)),
+        f"The target page is among the documents search_kb returned next to two filler "
+        f"pages. Returned sources: {coverage_lines(output)}",
+    )
+
+
+@pytest.mark.parametrize(
+    "token_of",
+    [
+        pytest.param(lambda spec: spec.title_token, id="title"),
+        pytest.param(lambda spec: spec.label_tokens[0], id="label"),
+    ],
+)
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_long_page_by_metadata_with_two_filler_pages(
+    kb_search,
+    two_filler_datasource,
+    metadata_search_pages,
+    token_of,
+):
+    """A title or label query with extra words finds the long page (excluded from LLM
+    routing) when two filler pages, whose bodies carry the extra words, share the datasource."""
+    target = metadata_search_pages.long
+    search = kb_search(two_filler_datasource)
+
+    output = search(kb_query(token_of(target.spec)))
+
+    coverage = coverage_total_pattern(target.url).search(output)
+    assert_that(
+        coverage,
+        is_not(none()),
+        f"The long page is among the documents search_kb returned next to two filler "
+        f"pages, with a verified total. Returned sources: {coverage_lines(output)}",
+    )
+    assert_that(
+        int(coverage.group(2)),
+        greater_than(LONG_PAGE_MIN_TOTAL_PARTS),
+        "The long page is indexed as more than 20 parts",
+    )
+
+
+@pytest.mark.parametrize(
+    "page_of, expected_total",
+    [
+        pytest.param(
+            lambda pages: pages.routing_limit,
+            ROUTING_MAX_PARTS,
+            id="routed page",
+        ),
+        pytest.param(
+            lambda pages: pages.over_routing_limit,
+            ROUTING_MAX_PARTS + 1,
+            id="page over routing limit",
+        ),
+    ],
+)
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_page_at_routing_boundary_by_title(
+    kb_search,
+    routing_boundary_datasource,
+    metadata_search_pages,
+    page_of,
+    expected_total,
+):
+    """A title query with extra words finds a page of exactly 20 parts (the largest source
+    routed to the LLM) and of exactly 21 parts (the smallest one excluded from routing)
+    next to a filler page. The total check fails loudly if the page size drifts."""
+    target = page_of(metadata_search_pages)
+    search = kb_search(routing_boundary_datasource)
+
+    output = search(kb_query(target.spec.title_token))
+
+    coverage = coverage_total_pattern(target.url).search(output)
+    assert_that(
+        coverage,
+        is_not(none()),
+        f"The page is among the documents search_kb returned, with a verified total. "
+        f"Returned sources: {coverage_lines(output)}",
+    )
+    assert_that(
+        int(coverage.group(2)),
+        equal_to(expected_total),
+        f"The page is indexed as exactly {expected_total} parts; another total means the "
+        f"test data no longer sits on the routing boundary",
+    )
+
+
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_page_by_label_title_and_header_after_full_reindex(
     datasource_utils,
     kb_search,
     reindex_datasource,
@@ -590,4 +725,13 @@ def test_search_confluence_datasource_finds_page_by_label_and_title_after_full_r
         title_output,
         contains_string(coverage_entry(target.url)),
         "A title query finds the page after a full reindex",
+    )
+
+    # The header metadata is rebuilt by the full reindex too.
+    header_output = search(kb_query(target.spec.header_token))
+    assert_that(
+        header_output,
+        contains_string(coverage_entry(target.url)),
+        f"A section-header query finds the page after a full reindex. "
+        f"Returned sources: {coverage_lines(header_output)}",
     )

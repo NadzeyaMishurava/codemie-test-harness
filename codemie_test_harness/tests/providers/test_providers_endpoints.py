@@ -38,6 +38,7 @@ nonexistent_id = "nonexistent-provider-id-12345"
 
 
 @pytest.mark.provider
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_providers_endpoint(providers_utils):
     response = providers_utils.send_get_request_to_providers_endpoint()
@@ -127,6 +128,7 @@ def test_post_providers_endpoint_with_existing_name(providers_utils):
 
 
 @pytest.mark.provider
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_providers_datasource_schema_endpoint(providers_utils):
     response = providers_utils.send_get_request_datasource_schemas_endpoint()
@@ -167,6 +169,7 @@ def test_get_provider_by_id_endpoint(providers_utils):
 
 
 @pytest.mark.provider
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_nonexistent_provider(providers_utils):
     """Test error handling when requesting nonexistent provider."""

@@ -25,9 +25,15 @@ Evidence:
   VersionedFieldHistoryTab.tsx:100     — ConfirmationModal with restore warning text
 """
 
+import re
+
 from hamcrest import assert_that, greater_than_or_equal_to, matches_regexp
 from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
+
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
+)
 
 
 class WorkflowVersionHistoryPopup:
@@ -100,6 +106,17 @@ class WorkflowVersionHistoryPopup:
         (VersionedFieldHistoryTab.tsx:48).
         """
         return self.popup_container.get_by_role("button", name="Restore")
+
+    # ------ Graph comparison (visual editor popup) ------
+
+    @property
+    def diff_canvas_nodes(self) -> Locator:
+        """Nodes of the graph comparison canvas."""
+        return self.popup_container.locator(".react-flow__node")
+
+    def diff_node(self, state_id: str) -> Locator:
+        """Comparison canvas node of ``state_id`` (``data-testid=rf__node-<state_id>``)."""
+        return self.popup_container.get_by_test_id(f"rf__node-{state_id}")
 
     # ------ ConfirmationModal ------
 
@@ -218,6 +235,21 @@ class WorkflowVersionHistoryPopup:
         )
 
     @step
+    def should_have_version_entry_dates_in_format(self, date_shape: re.Pattern):
+        """Assert every version entry reads '[NN] - <date> - <author>' with the date in the shape.
+
+        Opens the dropdown, checks every option, then closes it via the toggle button.
+        """
+        self.version_selector_toggle.click()
+        expect(self.version_entries.first).to_be_visible()
+        entry = re.compile(rf"^\[\d{{2}}\] - {date_shape.pattern} - ")
+        expect(self.version_entries).to_have_text(
+            [entry] * self.version_entries.count()
+        )
+        self.version_selector_toggle.click()
+        self.version_entries.first.wait_for(state="hidden")
+
+    @step
     def should_have_diff_tabs_visible(self):
         """Assert both diff comparison buttons are visible."""
         expect(self.previous_version_tab).to_be_visible()
@@ -227,6 +259,21 @@ class WorkflowVersionHistoryPopup:
     def should_have_diff_view_visible(self):
         """Assert the diff view is visible (version comparison buttons are rendered)."""
         expect(self.current_version_tab).to_be_visible()
+
+    @step
+    def should_show_node_diff_tag(self, state_id: str, tag: str):
+        """The comparison node ``state_id`` carries the diff tag ``tag`` (e.g. 'MODIFIED',
+        diffChromeContext.ts DIFF_BADGE_LABEL) and it is the only node with that tag."""
+        expect(self.diff_node(state_id)).to_contain_text(tag)
+        expect(self.popup_container.get_by_text(tag, exact=True)).to_have_count(1)
+        return self
+
+    @step
+    def should_have_no_node_findings_badge(self):
+        """The comparison canvas renders its nodes without a runtime findings badge."""
+        expect(self.diff_canvas_nodes.first).to_be_visible()
+        expect_no_findings_badge(self.popup_container)
+        return self
 
     @step
     def should_have_restore_confirmation_visible(self):

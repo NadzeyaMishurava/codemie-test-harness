@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-11-17T10:36:16Z",
+  "generated": "2026-12-01T13:33:43Z",
   "test_repo": {
     "separate": false,
     "root": "."
@@ -183,5 +183,25 @@
         }
       }
     }
-  ]
+  ],
+  "prod_suite": {
+    "enabled": true,
+    "layers": {
+      "api": {
+        "marker": "@pytest.mark.prod_regression"
+      },
+      "e2e_ui": {
+        "marker": "@pytest.mark.prod_regression"
+      }
+    },
+    "ticket_types": [
+      "feature"
+    ],
+    "selection": "critical-paths",
+    "exclude_roles": [
+      "maintainer",
+      "auditor"
+    ],
+    "max_test_seconds": 240
+  }
 }

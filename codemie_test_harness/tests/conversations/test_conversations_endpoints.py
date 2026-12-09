@@ -29,6 +29,10 @@ from hamcrest import (
     contains_string,
 )
 
+from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
+    build_cli_server,
+    masked_env,
+)
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_error_details,
@@ -40,6 +44,7 @@ from codemie_test_harness.tests.utils.constants import FILES_PATH
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_list_conversations(assistant, assistant_utils, conversation_utils):
     assistant = assistant()
@@ -141,6 +146,7 @@ def test_delete_conversation(assistant, assistant_utils, conversation_utils):
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_non_existent_conversation(assistant, assistant_utils, conversation_utils):
     invalid_id = get_random_name()
@@ -171,6 +177,7 @@ def test_get_non_existent_conversation(assistant, assistant_utils, conversation_
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_create_conversation(assistant, conversation_utils):
     """Test creating a new conversation with initial assistant."""
@@ -362,26 +369,33 @@ def test_get_conversation_files_with_uploaded_file(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
-def test_delete_all_conversations(assistant, assistant_utils, conversation_utils):
-    """Test deleting all conversations for the current user."""
-    # Create multiple conversations
-    assistant1 = assistant()
-    assistant2 = assistant()
+def test_delete_all_conversations(isolated_user, isolated_assistant):
+    """Test deleting all conversations for the current user.
 
-    assistant_utils.ask_assistant(assistant1, f"prompt1 {get_random_name()}")
-    assistant_utils.ask_assistant(assistant2, f"prompt2 {get_random_name()}")
+    Runs as isolated_user: delete-all removes every conversation of the calling user, so as
+    the shared harness account it would delete the conversations of parallel tests.
+    """
+    # Create multiple conversations
+    assistant1 = isolated_assistant()
+    assistant2 = isolated_assistant()
+
+    isolated_user.assistant_utils.ask_assistant(
+        assistant1, f"prompt1 {get_random_name()}"
+    )
+    isolated_user.assistant_utils.ask_assistant(
+        assistant2, f"prompt2 {get_random_name()}"
+    )
 
     # Verify conversations exist
-    conversations_before = conversation_utils.list_conversations()
+    conversations_before = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_before, has_length(greater_than_or_equal_to(2)))
 
     # Delete all conversations
-    result = conversation_utils.delete_all_conversations()
+    result = isolated_user.conversation_utils.delete_all_conversations()
     assert_that(result, has_property("message"))
 
     # Verify all conversations are deleted
-    conversations_after = conversation_utils.list_conversations()
+    conversations_after = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_after, has_length(0))
 
 
@@ -682,3 +696,32 @@ def test_upsert_history_conversation(assistant, conversation_utils, default_llm)
     # Verify conversation history length updated
     conversation = conversation_utils.get_conversation_by_id(conversation_id)
     assert_that(conversation.history, has_length(4))
+
+
+@pytest.mark.smoke
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.mcp
+@pytest.mark.api
+def test_conversation_export_masks_assistant_mcp_secrets(
+    assistant_factory, assistant_utils, conversation_utils
+):
+    # @case assistant-responses-return-inline-mcp_TC_016
+    server = build_cli_server()
+    created = assistant_factory.create(mcp_servers=[server])
+    assistant_utils.ask_assistant(created, f"prompt {get_random_name()}")
+    conversation = conversation_utils.get_conversation_by_assistant_id(created.id)[0]
+
+    exported = conversation_utils.export_conversation(conversation.id)
+
+    entries = [entry for entry in exported["assistants"] if entry["id"] == created.id]
+    assert_that(entries, has_length(1), "the export must hold the assistant")
+    servers = [
+        entry for entry in entries[0]["mcp_servers"] if entry["name"] == server.name
+    ]
+    assert_that(servers, has_length(1), "the exported assistant must hold the server")
+    assert_that(
+        servers[0]["config"]["env"],
+        equal_to(masked_env(server)),
+        "the export must mask every env value of the assistant's MCP server",
+    )

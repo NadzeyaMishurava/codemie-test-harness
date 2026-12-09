@@ -248,7 +248,9 @@ class ExpandedYamlDialog:
         self.editor.evaluate(script, arg)
 
     def _read_clipboard(self) -> str:
-        return self.page.evaluate("() => navigator.clipboard.readText()")
+        """Clipboard text with line endings normalised to LF (Chromium on Windows returns CRLF)."""
+        text = self.page.evaluate("() => navigator.clipboard.readText()")
+        return text.replace("\r\n", "\n")
 
     # ====================
     # VERIFICATIONS

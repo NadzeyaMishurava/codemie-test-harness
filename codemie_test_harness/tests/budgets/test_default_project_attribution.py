@@ -496,7 +496,9 @@ def test_member_project_without_budget_falls_back_to_funded_default_project(
     user2_assistant_utils,
     budget_project_factory,
     lite_llm_budget_utils,
+    analytics_utils,
 ):
+    # @case TC-002
     email, _ = keycloak_user_2
     default_project = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (user2_id,))
     unfunded_project = budget_project_factory(None, (user2_id,))
@@ -518,6 +520,16 @@ def test_member_project_without_budget_falls_back_to_funded_default_project(
         equal_to({"default_project"}),
         "A project without a budget must fall back to the funded default project, "
         "not to the personal budget",
+    )
+    # Grounding: when the default project pays, the reported project is that project
+    # (settings.py:226).
+    assert_that(
+        analytics_utils.wait_for_projects_with_spend(
+            [unfunded_project, default_project, email], default_project, user2_id
+        ),
+        equal_to({default_project}),
+        "The analytics must show the default project that paid, not the unfunded "
+        "member project the assistant belongs to",
     )
 
 
@@ -640,7 +652,9 @@ def test_cli_unfunded_member_project_falls_back_to_default_project(
     default_llm,
     budget_project_factory,
     lite_llm_budget_utils,
+    analytics_utils,
 ):
+    # @case TC-002
     email, _ = keycloak_user_2
     default_project = budget_project_factory(CLI_BUDGET_CATEGORIES, (user2_id,))
     unfunded_project = budget_project_factory(None, (user2_id,))
@@ -668,6 +682,16 @@ def test_cli_unfunded_member_project_falls_back_to_default_project(
         equal_to({"default_project"}),
         "A member project without a budget must fall back to the funded default "
         "project, not to the personal CLI budget",
+    )
+    # Grounding: when the default project pays a CLI call, the reported project is that
+    # project (proxy_router.py:1208).
+    assert_that(
+        analytics_utils.wait_for_projects_with_spend(
+            [unfunded_project, default_project, email], default_project, user2_id
+        ),
+        equal_to({default_project}),
+        "The analytics must show the default project that paid, not the unfunded "
+        "member project the CLI request named",
     )
 
 

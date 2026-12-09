@@ -154,6 +154,7 @@ def test_single_skill_stats_increments_on_add(skill_utils, seed_event):
 
 
 @pytest.mark.skill
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_single_skill_stats_returns_404_for_unknown(skill_utils):
     slug = "nonexistent-skill-" + str(uuid4())[:8]

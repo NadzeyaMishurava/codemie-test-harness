@@ -53,11 +53,15 @@ class ToolModel(BaseModel):
     name: Optional[str] = None
     integration_alias: Optional[str] = None
     tool_args: Optional[dict] = None
+    # Context-store key whose value is the namespace the tool's {{...}} arguments resolve from.
+    input_key: Optional[str] = None
     datasource_ids: Optional[List[str]] = None
     # Tools a script step may call (the workspace script tool only): a list of {name, integration_alias?}.
     tool_access: Optional[List["ToolModel"]] = None
     # A workflow tool's own MCP server (as opposed to an assistant's): {name, config: {command/url/args/env/...}}.
     mcp_server: Optional[dict] = None
+    # A code_executor tool state only: hand the run's user input to the script as the USER_INPUT env var.
+    pass_user_input: Optional[bool] = None
 
 
 class AssistantModel(BaseModel):
@@ -84,10 +88,22 @@ class StateModel(BaseModel):
     resolve_dynamic_values_in_prompt: Optional[bool] = True
     # Per-state retry policy: {initial_interval, backoff_factor, max_interval, max_attempts}.
     retry_policy: Optional[dict] = None
+    # Runtime contract keys: the input contract as JSON-schema text and the check mode ("strict" or "warn").
+    input_schema: Optional[str] = None
+    runtime_validation: Optional[str] = None
+    # Save-time contract check mode of this state ("strict" or "warn"); unset inherits the workflow's.
+    save_validation: Optional[str] = None
+    interrupt_before: Optional[bool] = None
 
 
 class WorkflowYamlModel(BaseModel):
     max_concurrency: Optional[int] = None
+    # Workflow-level runtime contract check mode ("strict" or "warn").
+    runtime_validation: Optional[str] = None
+    # Workflow-level save-time contract check mode ("strict" or "warn").
+    save_validation: Optional[str] = None
+    # When true, a save is rejected for every reachable state with no input contract.
+    require_input_contracts: Optional[bool] = None
     enable_summarization_node: Optional[bool] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)

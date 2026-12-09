@@ -168,7 +168,6 @@ def test_generate_workflow_without_persist_returns_workflow_config(client):
 
 @pytest.mark.workflow
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.xfail(
     reason="POST /v1/workflows/generate not deployed on backend",
     strict=False,
@@ -243,7 +242,6 @@ def test_generated_workflow_config_passes_structural_validation(client):
 
 @pytest.mark.workflow
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.xfail(
     reason="POST /v1/workflows/generate not deployed on backend",
     strict=False,
@@ -295,7 +293,6 @@ def test_generated_workflow_config_can_be_saved_explicitly(
 
 @pytest.mark.workflow
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.xfail(
     reason="POST /v1/workflows/generate not deployed on backend",
     strict=False,

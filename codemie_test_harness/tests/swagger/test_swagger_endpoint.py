@@ -42,6 +42,7 @@ BUDGET_USAGE_USER_ID_DESCRIPTION = (
 )
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke
@@ -60,6 +61,7 @@ def test_swagger_endpoint_is_accessible(swagger_utils):
 
 
 @pytest.mark.sanity
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke

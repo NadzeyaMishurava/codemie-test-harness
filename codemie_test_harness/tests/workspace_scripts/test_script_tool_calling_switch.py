@@ -16,7 +16,8 @@
 
 With the switch off, scripts run exactly as before but cannot call tools. The switch is a
 global setting of the environment, so the test flips it for its own duration only and
-restores the YAML default afterwards; it must never run in parallel with other script tests.
+restores the YAML default afterwards; every test that runs a script or reads skill files
+shares ``xdist_group(name="workspace_script_bridge")``, so none overlaps it.
 """
 
 import pytest
@@ -47,13 +48,14 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     tool_state,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 EXECUTE_SCRIPT = AgentWorkspaceTool.EXECUTE_WORKSPACE_SCRIPT.value
 
 
 @pytest.mark.workflow
 @pytest.mark.workspace
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_scripts_run_but_cannot_call_tools_when_bridge_is_switched_off(
     script_bridge_disabled,
     workflow_utils,

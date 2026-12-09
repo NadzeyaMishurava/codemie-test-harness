@@ -23,7 +23,6 @@ from typing import Optional
 
 from hamcrest import assert_that, less_than
 from playwright.sync_api import Locator, expect
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -82,11 +81,6 @@ class IntegrationFormPage(BasePage):
         return self.page.get_by_role("button", name="Cancel")
 
     @property
-    def maybe_later_button(self) -> Locator:
-        """'Maybe Later' button of the guided tour dialog the first form can open."""
-        return self.page.get_by_role("button", name="Maybe Later")
-
-    @property
     def options(self) -> Locator:
         """Options of the open Project or Credential Type list."""
         return self.page.get_by_role("option")
@@ -120,23 +114,14 @@ class IntegrationFormPage(BasePage):
         """Open the form by address, optionally with a query string such as 'scope=user'."""
         self.page.goto(f"/integrations/new?{query}" if query else "/integrations/new")
         expect(self.heading).to_be_visible(timeout=30000)
-        self.dismiss_guided_tour()
-        return self
-
-    @step
-    def dismiss_guided_tour(self):
-        """Close the guided tour dialog when it opened over the form."""
-        try:
-            self.maybe_later_button.click(timeout=3000)
-        except PlaywrightTimeoutError:
-            pass
+        self.dismiss_guided_tour_if_shown()
         return self
 
     @step
     def wait_until_open(self):
         """Wait for the form to show and clear the guided tour that can cover it."""
         expect(self.heading).to_be_visible(timeout=30000)
-        self.dismiss_guided_tour()
+        self.dismiss_guided_tour_if_shown()
         return self
 
     @step

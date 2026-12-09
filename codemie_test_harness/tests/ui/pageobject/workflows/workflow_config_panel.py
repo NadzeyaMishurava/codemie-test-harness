@@ -27,9 +27,16 @@ from codemie_test_harness.tests.ui.pageobject.components.headroom_settings impor
     HeadroomSettings,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_runtime_validation_hint,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
     WorkflowVersionHistoryPopup,
 )
+
+# Workflow-level 'Runtime validation' select (contractModes.ts WORKFLOW_RUNTIME_SELECT_ID);
+# shown while runtime contract checks are on.
+WORKFLOW_RUNTIME_VALIDATION_SELECT_ID = "workflow_runtime_validation_select"
 
 
 class WorkflowConfigPanel:
@@ -830,6 +837,14 @@ class WorkflowConfigPanel:
         expect(
             self.config_panel.get_by_text("Require input contracts", exact=True)
         ).to_be_visible()
+        return self
+
+    @step
+    def should_have_runtime_validation_hint(self, hint: str):
+        """The workflow 'Runtime validation' select is shown and its help reads ``hint``."""
+        expect_runtime_validation_hint(
+            self.config_panel, WORKFLOW_RUNTIME_VALIDATION_SELECT_ID, hint
+        )
         return self
 
     # ------ Config Panel Verifications ------

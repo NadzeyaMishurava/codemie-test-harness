@@ -68,7 +68,6 @@ def workflow_conversation_execution(
 @pytest.mark.workflow
 @pytest.mark.workflow_execution
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_workflow_execution_removed_after_conversation_deleted(
     workflow_conversation_execution, conversation_utils, workflow_utils
 ):

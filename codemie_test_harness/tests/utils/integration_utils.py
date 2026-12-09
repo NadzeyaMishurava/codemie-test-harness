@@ -25,7 +25,6 @@ from codemie_sdk.models.integration import (
     TypeOfIntegration,
 )
 from codemie_test_harness.tests import PROJECT
-from codemie_test_harness.tests.utils.constants import test_project_name
 from codemie_test_harness.tests.utils.base_utils import (
     BaseUtils,
     wait_for_entity,
@@ -165,38 +164,6 @@ class IntegrationUtils(BaseUtils):
         except requests.exceptions.HTTPError as error:
             if error.response is None or error.response.status_code != 404:
                 raise
-
-    def delete_integrations_by_type(
-        self,
-        integration_type: IntegrationType,
-        credential_type: CredentialTypes,
-        project: str = None,
-    ):
-        test_projects = [PROJECT, test_project_name]
-
-        integrations = self.client.integrations.list(
-            setting_type=integration_type,
-            per_page=100,
-            filters={"type": credential_type.value, "search": project}
-            if project
-            else {"type": credential_type.value},
-        )
-
-        for integration in integrations:
-            should_delete = False
-
-            if integration_type == IntegrationType.PROJECT:
-                should_delete = True
-            elif integration_type == IntegrationType.USER:
-                if integration.project_name in test_projects:
-                    should_delete = True
-                elif integration.is_global:
-                    should_delete = True
-
-            if should_delete:
-                self.client.integrations.delete(
-                    setting_id=integration.id, setting_type=integration_type
-                )
 
     def create_user_integration(
         self,

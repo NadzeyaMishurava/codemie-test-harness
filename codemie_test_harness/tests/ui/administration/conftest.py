@@ -67,6 +67,42 @@ def _delete_project_with_members(project_utils, project_name):
         logger.warning(f"Failed to delete project {project_name}: {e}")
 
 
+@dataclass(frozen=True)
+class BulkAssignMembers:
+    """Two users listed together under `listed_in`, their default; only `member` is in `target`."""
+
+    member_email: str
+    member_id: str
+    second_email: str
+    second_id: str
+    listed_in: str
+    target: str
+
+
+@pytest.fixture
+def bulk_assign_members(second_platform_user, default_project_member, user_utils):
+    """default_project_member and second_platform_user, both members of the member's project_b
+    with it as their default (so a project filter on it lists both); the target project_a has
+    only the member.
+
+    second_platform_user is set up first, so the projects (and its membership) are deleted
+    before the user is.
+    """
+    member = default_project_member
+    second = second_platform_user
+    user_utils.assign_user_to_project(second.user_id, member.project_b)
+    user_utils.set_default_project(member.user_id, member.project_b)
+    user_utils.set_default_project(second.user_id, member.project_b)
+    return BulkAssignMembers(
+        member_email=member.email,
+        member_id=member.user_id,
+        second_email=second.email,
+        second_id=second.user_id,
+        listed_in=member.project_b,
+        target=member.project_a,
+    )
+
+
 @pytest.fixture
 def extra_project(request, admin_utils, project_utils):
     """A project the member is not part of yet (for the Add project dialog)."""
@@ -126,13 +162,17 @@ def acting_credentials(request):
     """(username, password) the browser logs in with. Override via indirect parametrization.
 
     Roles: admin (default), admin_user (a fresh platform admin that is not a maintainer),
-    maintainer, auditor, plain_user, plus two project-scoped roles that create a fresh user in
-    `ownership_project`: project_admin_member, plain_member.
+    maintainer, auditor, plain_user (the configured AUTH_USERNAME_DEFAULT account),
+    platform_user (a fresh user with no platform role), plus two project-scoped roles that
+    create a fresh user in `ownership_project`: project_admin_member, plain_member.
     """
     role = getattr(request, "param", "admin")
     if role == "admin_user":
         admin = request.getfixturevalue("admin_user")
         return admin.email, admin.password, admin.user_id
+    if role == "platform_user":
+        user = request.getfixturevalue("platform_user")
+        return user.email, user.password, user.user_id
     if role == "cli_auditor":
         request.getfixturevalue("verified_auditor_client")  # asserts the role is real
         auditor = request.getfixturevalue("auditor_user")

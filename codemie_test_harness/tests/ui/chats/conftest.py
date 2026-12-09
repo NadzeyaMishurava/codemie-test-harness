@@ -117,6 +117,27 @@ def navigate_to_new_chat_page_with_assistant(assistant):
 
 
 @pytest.fixture(scope="function")
+def create_conversation_with_assistant(assistant):
+    """Create a chat bound to an assistant, so the SDK can read it back.
+
+    The SDK's ConversationDetails requires initial_assistant_id, which a chat created without
+    an assistant lacks (see the shared create_new_conversation fixture). Deletes the chat in
+    teardown.
+    """
+    test_assistant = assistant()
+    created_conversation = get_client().conversations.create(
+        ConversationCreateRequest(initial_assistant_id=test_assistant.id, folder="")
+    )
+
+    yield created_conversation
+
+    try:
+        get_client().conversations.delete(created_conversation.get("id"))
+    except HTTPError:
+        pass
+
+
+@pytest.fixture(scope="function")
 def chat_with_described_assistant(assistant):
     created_conversation = None
     DESCRIPTION = "Uniquely described assistant for chat intro area verification"

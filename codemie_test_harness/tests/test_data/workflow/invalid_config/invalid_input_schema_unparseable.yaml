@@ -1,0 +1,14 @@
+# input_schema is not parseable JSON
+assistants:
+  - id: coverage_assistant
+    model: gpt-5-2-2025-12-11
+    system_prompt: >
+      System prompt text.
+
+states:
+  - assistant_id: coverage_assistant
+    id: coverage
+    task: Run
+    input_schema: "{\"type\": \"object\", \"properties\": {"
+    next:
+      state_id: end

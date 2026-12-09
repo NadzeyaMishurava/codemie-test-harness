@@ -19,6 +19,9 @@ from codemie_sdk.models.mcp_config import MCPConfigCreateRequest, MCPServerConfi
 from codemie_test_harness.tests.test_data.mcp_config_test_data import (
     mcp_config_field_persistence_data,
 )
+from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    catalog_entry_create_request,
+)
 
 
 @pytest.fixture
@@ -72,4 +75,30 @@ def test_deploy_mcp_config_preserves_critical_fields(client, mcp_config):
         retrieved.config.audience,
         equal_to(input_data.audience),
         "audience must be preserved post-deployment",
+    )
+
+
+@pytest.fixture
+def created_mcp_config_ids(client):
+    """IDs of MCP configs a test created directly; deleted on teardown."""
+    ids = []
+    yield ids
+    for config_id in ids:
+        client.mcp_configs.delete(config_id)
+
+
+@pytest.mark.mcp
+@pytest.mark.api
+@pytest.mark.xfail(
+    strict=True,
+    reason="Create stores is_public=True whatever the request says; known product defect",
+)
+def test_create_mcp_config_keeps_is_public_false(client, created_mcp_config_ids):
+    """A config created with is_public=False is stored private; only update applies it today."""
+    created = client.mcp_configs.create(catalog_entry_create_request(is_public=False))
+    created_mcp_config_ids.append(created.id)
+
+    assert_that(created.is_public, equal_to(False), "create response")
+    assert_that(
+        client.mcp_configs.get(created.id).is_public, equal_to(False), "stored value"
     )

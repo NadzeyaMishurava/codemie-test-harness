@@ -21,6 +21,7 @@ Covers:
     TC-003b user.reactivated event stored when user is reactivated
     TC-005  user.project.assigned and user.project.removed events stored in sequence
     TC-012  user.project.role_updated event stored when user role is changed
+    Bulk add with 'Set as default' records user.project.assigned for new members only
 
 Parallelism strategy: each test creates its own admin_user (function-scoped)
 and filters audit queries by entity_id=<user_id>, so tests are fully isolated
@@ -28,6 +29,7 @@ regardless of parallel execution.
 """
 
 import pytest
+from codemie_sdk.models.project import BulkAssignmentUserItem
 from hamcrest import (
     assert_that,
     equal_to,
@@ -430,4 +432,61 @@ def test_user_remapped_audit_record_stored(
         record.attributes.get("actor_user_id"),
         equal_to(actor_id),
         "attributes.actor_user_id should be the admin who performed the remap",
+    )
+
+
+def _project_assigned_event_count(
+    activity_utils, user_id: str, project_name: str
+) -> int:
+    """Number of user.project.assigned events of the user that name the project."""
+    events = activity_utils.list_activity_events(
+        entity_id=user_id, event_type=["user.project.assigned"], limit=100
+    )
+    return [(e.attributes or {}).get("project_name") for e in events.data].count(
+        project_name
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bulk add with 'Set as default': user.project.assigned for new members only
+# ---------------------------------------------------------------------------
+
+
+# @case allow-setting-the-default-project_TC_007
+@pytest.mark.activity
+@pytest.mark.api
+def test_bulk_add_with_set_as_default_records_assigned_event_for_new_members_only(
+    activity_utils,
+    project_utils,
+    second_platform_user,
+    trail_project,
+    trail_project_member,
+):
+    """A bulk add with 'Set as default' stores one user.project.assigned event for the user it
+    adds, and none for the user who already was a member."""
+    project_name = trail_project.name
+    new_user_id = second_platform_user.user_id
+    existing_user_id = trail_project_member.user_id
+    existing_events_before = _project_assigned_event_count(
+        activity_utils, existing_user_id, project_name
+    )
+
+    project_utils.bulk_assign_users_to_project(
+        project_name,
+        [
+            BulkAssignmentUserItem(user_id=new_user_id, is_project_admin=False),
+            BulkAssignmentUserItem(user_id=existing_user_id, is_project_admin=True),
+        ],
+        set_as_default=True,
+    )
+
+    assert_that(
+        _project_assigned_event_count(activity_utils, new_user_id, project_name),
+        equal_to(1),
+        "The new member must get exactly one user.project.assigned event for the project",
+    )
+    assert_that(
+        _project_assigned_event_count(activity_utils, existing_user_id, project_name),
+        equal_to(existing_events_before),
+        "The existing member must get no further user.project.assigned event",
     )

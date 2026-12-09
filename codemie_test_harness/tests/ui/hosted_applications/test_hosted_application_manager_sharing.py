@@ -39,9 +39,17 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applica
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_share_dialog import (
     HostedShareDialog,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_tab import (
+    HostedUsageTab,
+)
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_version_list import (
+    HostedVersionList,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
     CLIPBOARD_PERMISSIONS,
+    DOWNLOAD_LIVE_ITEM,
+    DOWNLOAD_VERSION_ITEM,
     MODERATOR_VIEWS,
     NON_MANAGER_VIEWS,
     PRIVATE_APP_HINT_VIEWS,
@@ -224,17 +232,27 @@ def test_non_manager_is_offered_no_share_and_sees_the_signed_in_members_hint(
     page, ui_sharing_world, view
 ):
     # @case hosted-app-managers-share_TC_012
+    # @case download-hosted-app-version_TC_009
     world = ui_sharing_world
 
     applications = HostedApplicationsPage(page).open_collection(
         view.collection, world.app_name
     )
-    applications.open_card_menu(world.app_name).should_not_list_item(SHARE_MENU_ITEM)
+    applications.open_card_menu(world.app_name).should_not_list_item(
+        SHARE_MENU_ITEM
+    ).should_not_list_item(DOWNLOAD_LIVE_ITEM)
 
     details = HostedApplicationDetailsPage(page).open(world.app_id)
     details.should_offer_no_actions(world.app_name)
     details.should_not_show_shared_with()
     details.should_show_access_hint(view.hint)
+    HostedVersionList(page).should_be_absent()
+
+    HostedApplicationViewerPage(page).open(
+        world.app_id
+    ).open_actions_menu().should_not_list_item(DOWNLOAD_LIVE_ITEM).should_not_list_item(
+        DOWNLOAD_VERSION_ITEM
+    )
 
 
 @pytest.mark.requires_capability(CAPABILITY)
@@ -251,3 +269,19 @@ def test_access_hint_of_a_private_unshared_application_follows_the_readers_role(
     HostedApplicationDetailsPage(page).open(
         ui_sharing_world.app_id
     ).should_show_access_hint(view.hint)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "view", NON_MANAGER_VIEWS, ids=[item.id for item in NON_MANAGER_VIEWS]
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_non_manager_sees_no_usage_tab_on_the_details_page(
+    page, ui_sharing_world, view
+):
+    # @case hosted-app-usage-analytics_TC_015
+    HostedApplicationDetailsPage(page).open(ui_sharing_world.app_id)
+
+    HostedUsageTab(page).should_show_no_usage_tab(ui_sharing_world.app_name)

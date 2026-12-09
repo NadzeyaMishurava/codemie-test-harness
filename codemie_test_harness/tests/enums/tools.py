@@ -53,7 +53,7 @@ class GitTool(str, Enum):
     DELETE_FILE = "delete_file"
     CREATE_PULL_REQUEST = "create_pull_request"
     GET_PR_CHANGES = "get_pr_changes"
-    CREATE_PR_CHANGES_COMMENT = "create_pr_changes_comment"
+    CREATE_PR_CHANGE_COMMENT = "create_pr_change_comment"
 
 
 class CodeBaseTool(str, Enum):
@@ -401,6 +401,7 @@ class Default(str, Enum):
     CSV_TOOL = "csv tool"
     PPTX_TOOL = "pptx_tool"
     PDF_TOOL = "pdf_tool"
+    EMAIL_ANALYSIS_TOOL = "email_analysis_tool"
 
 
 class CodeExplorationTools(str, Enum):

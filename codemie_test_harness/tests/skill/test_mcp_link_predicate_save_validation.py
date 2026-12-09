@@ -17,11 +17,13 @@
 Skills share ``MCPAccessControlService.validate_on_save`` with assistants and
 workflows: a link (enabled, carries ``mcp_config_id``, not ``use_custom_config``) is
 checked against the catalog and for duplicates; a disabled or custom-config entry is
-never checked, even with a dead ``mcp_config_id``.
+never checked, even with a dead ``mcp_config_id``. Such an entry saves but is stored by
+the delete rule: a disabled entry of a missing config is not stored, a custom copy is
+stored without the id.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, has_length, is_in, is_not
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
@@ -30,6 +32,7 @@ from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     link_server,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import entry_shape
 
 
 @pytest.fixture
@@ -40,20 +43,41 @@ def dead_catalog_config_id(client, catalog_mcp_config):
     return config.id
 
 
+def _save_with_servers(skill, skill_utils, mcp_servers, write_path):
+    """Save ``mcp_servers`` on a new skill (create) or an existing one (update); returns
+    the skill the save responded with."""
+    if write_path == "create":
+        return skill(mcp_servers=mcp_servers)
+    return skill_utils.update_skill(skill().id, mcp_servers=mcp_servers)
+
+
 @pytest.mark.skill
 @pytest.mark.mcp
 @pytest.mark.api
+@pytest.mark.parametrize("write_path", ["create", "update"])
 @pytest.mark.parametrize(
-    "enabled, use_custom_config",
+    "enabled, use_custom_config, expected_stored",
     [
-        pytest.param(False, False, id="disabled_dead_id_saves"),
-        pytest.param(True, True, id="custom_config_dead_id_saves"),
+        pytest.param(False, False, lambda name: [], id="disabled_dead_id_saves"),
+        pytest.param(
+            True,
+            True,
+            lambda name: [(name, True, True, None)],
+            id="custom_config_dead_id_saves",
+        ),
     ],
 )
 def test_disabled_or_custom_config_dead_catalog_id_saves(
-    skill, dead_catalog_config_id, enabled, use_custom_config
+    skill,
+    skill_utils,
+    dead_catalog_config_id,
+    enabled,
+    use_custom_config,
+    expected_stored,
+    write_path,
 ):
     # @case mcp-link-predicate-save-validation_TC_002
+    # @case mcp-servers-as-rows-catalog_TC_009
     server_name = get_random_name()
     server = link_server(
         name=server_name,
@@ -62,13 +86,24 @@ def test_disabled_or_custom_config_dead_catalog_id_saves(
         use_custom_config=use_custom_config,
     )
 
-    created = skill(mcp_servers=[server])
+    saved = _save_with_servers(skill, skill_utils, [server], write_path)
+    stored = skill_utils.get_skill_by_id(saved.id).mcp_servers
 
-    assert_that(len(created.mcp_servers), equal_to(1))
-    stored = created.mcp_servers[0]
-    assert_that(stored.mcp_config_id, equal_to(dead_catalog_config_id))
-    assert_that(stored.enabled, equal_to(enabled))
-    assert_that(stored.use_custom_config, equal_to(use_custom_config))
+    # A disabled entry of a missing config is not stored; a custom copy is stored
+    # without the dead id.
+    expected = expected_stored(server_name)
+    assert_that(stored, has_length(len(expected)))
+    assert_that(entry_shape(stored), equal_to(expected))
+    assert_that(
+        dead_catalog_config_id,
+        is_not(is_in([entry.mcp_config_id for entry in stored])),
+        "the dead id is never stored",
+    )
+    assert_that(
+        entry_shape(saved.mcp_servers),
+        equal_to(expected),
+        "the skill read back by the save helper shows the same entries",
+    )
 
 
 @pytest.mark.skill

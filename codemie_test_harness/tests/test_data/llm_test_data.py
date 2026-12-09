@@ -62,7 +62,6 @@ MODEL_RESPONSES = [
     LlmResponseData(ModelTypes.GPT_6_1_TERRA, AZURE_ENVS),
     LlmResponseData(ModelTypes.GPT_6_2_SOL, AZURE_ENVS),
     # GCP LLMs test data
-    LlmResponseData(ModelTypes.CLAUDE_SONNET_4_5_VERTEX, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_3_FLASH, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_3_5_FLASH, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_3_7_FLASH, GCP_ENVS),
@@ -70,6 +69,7 @@ MODEL_RESPONSES = [
     LlmResponseData(ModelTypes.GEMINI_4_ARGON, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_4_HYDROGEN, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_4_CARBON, GCP_ENVS),
+    LlmResponseData(ModelTypes.GEMINI_4_NEON, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_31_PRO, GCP_ENVS),
     LlmResponseData(ModelTypes.CLAUDE_SONNET_4_6_VERTEX, GCP_ENVS),
     LlmResponseData(ModelTypes.CLAUDE_OPUS_4_6_VERTEX, GCP_ENVS),

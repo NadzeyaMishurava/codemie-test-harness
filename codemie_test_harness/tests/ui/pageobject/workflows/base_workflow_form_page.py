@@ -31,6 +31,13 @@ from codemie_test_harness.tests.ui.pageobject.workflows.workflow_config_panel im
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_issues_panel import (
     WorkflowIssuesPanel,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
+    WorkflowVersionHistoryPopup,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
+    workflow_canvas,
+)
 
 # Node outline of a node flagged by issues (frontend editor/nodes/common.ts NODE_OUTLINE_CLASS).
 NODE_OUTLINE_CLASS = {
@@ -184,7 +191,7 @@ class BaseWorkflowFormPage(BasePage):
     @property
     def canvas(self) -> Locator:
         """Main visual editor canvas."""
-        return self.page.locator('[role="application"]')
+        return workflow_canvas(self.page)
 
     @property
     def start_node(self) -> Locator:
@@ -360,6 +367,15 @@ class BaseWorkflowFormPage(BasePage):
         self.yaml_button.click()
         expect(self._config_panel.yaml_tab).to_be_visible()
         return self._config_panel
+
+    @step
+    def open_visual_version_history(self) -> WorkflowVersionHistoryPopup:
+        """Open the graph version comparison from the editor's
+        'Version History (visual editor)' button."""
+        self._config_panel.version_history_visual_editor_button.click()
+        popup = WorkflowVersionHistoryPopup(self.page)
+        popup.should_be_visible()
+        return popup
 
     @property
     def workflow_config_panel(self) -> WorkflowConfigPanel:
@@ -554,6 +570,14 @@ class BaseWorkflowFormPage(BasePage):
         expect(node).not_to_have_class(
             re.compile("|".join(NODE_OUTLINE_CLASS.values()))
         )
+        return self
+
+    @step
+    def should_have_no_node_findings_badge(self):
+        """The editor canvas renders its nodes without a runtime findings badge or summary
+        (badges exist only in execution mode, useWorkflowEditorExecution.ts)."""
+        expect(self.non_default_canvas_nodes.first).to_be_visible()
+        expect_no_findings_badge(self.page)
         return self
 
     @step

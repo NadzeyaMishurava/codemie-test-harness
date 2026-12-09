@@ -46,6 +46,8 @@ from codemie_test_harness.tests.utils.skill_workspace_utils import (
     send_message,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 
 @pytest.mark.skill
 @pytest.mark.workspace
@@ -87,6 +89,7 @@ def test_files_over_a_ceiling_are_left_out_without_failing_the_request(
 
 @pytest.mark.skill
 @pytest.mark.workspace
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_bundle_path_longer_than_the_limit_is_refused_at_upload(
     client, skill_utils, create_skill_with_bundle

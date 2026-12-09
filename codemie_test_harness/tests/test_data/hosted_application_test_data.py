@@ -641,3 +641,43 @@ REFUSED_SHARE_INPUTS = [
         lambda user_ids: f"User {user_ids[0]} is not a sharable internal user",
     ),
 ]
+
+
+# Downloading the original of a version. A manager gets the uploaded bytes; the content type
+# follows the kind of the artifact, never its file name.
+NO_LIVE_VERSION_CODE = "NO_LIVE_VERSION"
+VERSION_NOT_DOWNLOADABLE_CODE = "VERSION_NOT_DOWNLOADABLE"
+HTML_CONTENT_TYPE = "text/html"
+ZIP_CONTENT_TYPE = "application/zip"
+ATTACHMENT_DISPOSITION = "attachment"
+DOWNLOAD_MANAGERS = ("creator", "project_admin")
+
+
+def single_page_zip() -> HostedArtifact:
+    """A valid ZIP of one site, accepted without any choice by the owner."""
+    marker = get_random_name()
+    return zip_artifact([("index.html", html_page(marker).encode())], marker)
+
+
+@dataclass(frozen=True)
+class NotDownloadableUpload:
+    """An upload that settles in a state other than accepted, so its original is not served."""
+
+    id: str
+    build: Callable[[], HostedArtifact]
+    state: str
+
+
+NOT_DOWNLOADABLE_UPLOADS = [
+    NotDownloadableUpload("rejected", server_code_zip, "rejected"),
+    NotDownloadableUpload(
+        "awaiting-configuration", two_root_zip, "awaiting_configuration"
+    ),
+]
+
+# Everyone who can read an application but does not manage it, as the sharing tests build them.
+DOWNLOAD_REFUSED_PERSONAS = [
+    SharingPersona("project_member", can_share=False),
+    SharingPersona("named_grantee", can_share=False, shared=False),
+    SharingPersona("marketplace_viewer", can_share=False, shared=False, published=True),
+]

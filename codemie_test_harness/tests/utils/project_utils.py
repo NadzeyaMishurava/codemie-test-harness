@@ -227,6 +227,17 @@ class ProjectUtils(BaseUtils):
             )
         return budget
 
+    def get_project_budget_spending(
+        self, project_name: str, budget_category: str
+    ) -> float:
+        """The project's current ledger spending of the budget category, read now.
+
+        A project holds no figure for a category until the first request of that kind is
+        charged, so a missing figure reads as 0.0 rather than as an error.
+        """
+        budget = self._project_category_budget(project_name, budget_category)
+        return 0.0 if budget is None else budget.current_spending
+
     def _users_holding_budget(self, budget_id: str, user_id: Optional[str]):
         """Users to inspect for a budget assignment.
 
@@ -765,11 +776,13 @@ class ProjectUtils(BaseUtils):
         self,
         project_name: str,
         users: list[BulkAssignmentUserItem],
+        set_as_default: bool = False,
     ) -> BulkAssignmentResponse:
-        """Bulk assign users to a project."""
+        """Bulk assign users to a project; with set_as_default it also becomes their default."""
         return self.client.projects.bulk_assign_users_to_project(
             project_name=project_name,
             users=users,
+            set_as_default=set_as_default,
         )
 
     def bulk_remove_users_from_project(
