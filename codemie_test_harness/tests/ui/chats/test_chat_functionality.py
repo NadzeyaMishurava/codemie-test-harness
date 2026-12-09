@@ -55,8 +55,15 @@ from codemie_test_harness.tests.ui.pageobject.components.external_host_traffic i
 )
 from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     BUNDLED_AI_RUN_ICON_FILES,
+    CHAT_ERROR_MESSAGE,
     CHATBOT_ASSISTANT_SLUG,
     CHATBOT_ICON_FILE,
+    FAILED_FIRST_MESSAGE,
+    MESSAGE_FAILURE_FIRST_READ,
+    MESSAGE_FAILURE_HTTP_500,
+    MESSAGE_FAILURE_MID_STREAM,
+    MESSAGE_FAILURE_PARTIAL_REPLY,
+    RECOVERY_SECOND_MESSAGE,
     FAQ_ASSISTANT_SLUG,
     FAQ_ICON_FILE,
     bundled_icon_stem,
@@ -681,3 +688,66 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     )
     chats_sidebar.menu.should_have_no_broken_assistant_icons()
     traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
+
+
+# @case safari-chat-composer-remains-disabled_TC_001
+@pytest.mark.chat
+@pytest.mark.ui_login_as("isolated_user")
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "failure_mode, partial_reply",
+    [
+        (MESSAGE_FAILURE_FIRST_READ, None),
+        (MESSAGE_FAILURE_MID_STREAM, MESSAGE_FAILURE_PARTIAL_REPLY),
+        (MESSAGE_FAILURE_HTTP_500, None),
+    ],
+    ids=["stream_fails_on_first_read", "stream_fails_mid_reply", "http_500"],
+)
+def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
+    page, isolated_user_new_conversation, failure_mode, partial_reply
+):
+    """When the response to the first message of a new chat fails, the turn shows the
+    error, the composer is usable again without a page reload, the failed turn survives
+    the chat being re-read from the server, and a second message is sent.
+
+    The browser signs in as isolated_user and the chat is its own. The composer is checked
+    in place, before the chat is left: a Send that stays disabled until the chat is reopened
+    fails here. The second message is sent only after the reopen: the failed turn never
+    reached the server, and the server copy replaces the local history once the last turn
+    has succeeded, so the reopen is the check of the failed turn. The mid-reply failure
+    first shows its partial reply in the turn, then the held stream is made to fail, so
+    the recovery is checked after a partial reply was on screen.
+    """
+    chat_id = isolated_user_new_conversation.get("id")
+    chat_page = ChatPage(page)
+    chat_page.open_conversation(chat_id)
+    chat_page.wait_for_model_selector()
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure(failure_mode, partial_reply)
+
+    chat_page.send_message(FAILED_FIRST_MESSAGE)
+    chat_page.should_have_injected_message_failure(failure_mode)
+    chat_page.should_show_partial_reply_then_release_failure(partial_reply)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    chat_page.should_have_message_composer_enabled()
+    chat_page.type_message_without_sending(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_send_button_enabled()
+    chat_page.clear_chat_input()
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    chat_page.disarm_message_failure()
+    chat_page.should_send_message_to_server_and_get_reply(
+        RECOVERY_SECOND_MESSAGE, reply_number=2
+    )
+    chat_page.should_have_message_sent(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_assistant_message_count(2)
+    chat_page.should_not_show_text_in_assistant_turn(2, CHAT_ERROR_MESSAGE)
+    # Checked again once the reopened chat has answered: the failed turn is still listed,
+    # not only in a render from before the refetch was applied.
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
