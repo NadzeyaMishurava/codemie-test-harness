@@ -719,6 +719,14 @@ class ProjectUtils(BaseUtils):
         except Exception as e:
             logger.warning(f"Failed to delete project {project_name}: {e}")
 
+    def delete_project_with_all_members_quietly(self, project_name: str) -> None:
+        """``delete_project_with_all_members`` for a finalizer: any failure is logged and
+        never masks the test's own result."""
+        try:
+            self.delete_project_with_all_members(project_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete project {project_name}: {e}")
+
     def delete_matching_projects(
         self, name_predicate: Callable[[str], bool], search: Optional[str] = None
     ) -> int:
