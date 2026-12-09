@@ -107,7 +107,7 @@ class MemberBudgetOverrideModalPage(BasePage):
     @step
     def set_category_hard_limit(self, category: str, value: float):
         """Enter the hard limit of one budget category."""
-        self.category_hard_limit_input(category).fill(str(value))
+        self.category_hard_limit_input(category).fill(f"{value:g}")
         return self
 
     @step
