@@ -14,6 +14,7 @@
 
 """Test data for the "response ready" tab signal and browser notification."""
 
+import uuid
 from dataclasses import dataclass
 from typing import Optional
 
@@ -33,6 +34,16 @@ NOTIFICATION_BODY = "AI response is ready"
 # conversation fixture is used wherever the reply must still be running.
 SHORT_PROMPT = "Reply with one short greeting."
 LONG_PROMPT = "Explain the history of the Roman Empire"
+
+
+def unique_long_prompt() -> str:
+    """``LONG_PROMPT`` made unique per call.
+
+    The stand caches LLM responses: a repeated prompt to the same assistant is
+    answered at once, so the generation these tests stop, abort or reload through
+    is already over. A unique suffix forces a real, long generation.
+    """
+    return f"{LONG_PROMPT} (request {uuid.uuid4().hex[:8]})"
 
 
 @dataclass
