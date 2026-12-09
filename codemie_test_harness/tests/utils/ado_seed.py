@@ -244,6 +244,19 @@ class AdoSeed:
     def to_dict(self) -> dict:
         return asdict(self)
 
+    def work_items_wiql(self) -> str:
+        """WIQL selecting only the seed work items.
+
+        A work items datasource built from it indexes these two items instead of the
+        whole shared project, so its indexing time does not grow with whatever else
+        (for example large attachments) other users add to that project.
+        """
+        ids = f"{self.work_item.id}, {self.parent_work_item.id}"
+        return (
+            "SELECT [System.Id] FROM WorkItems "
+            f"WHERE [System.TeamProject] = @project AND [System.Id] IN ({ids})"
+        )
+
     @classmethod
     def from_dict(cls, data: dict) -> "AdoSeed":
         return cls(
