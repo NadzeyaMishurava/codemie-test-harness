@@ -591,6 +591,20 @@ class WorkflowExecutionsPage(BasePage):
         expect(self.sidebar).not_to_contain_class("w-0")
 
     @step
+    def open_execution_url(self, url: str):
+        """Open an execution link (a full URL, as a workflow step reads it from its metadata)."""
+        self.page.goto(url)
+
+    @step
+    def should_be_on_execution(self, workflow_id: str, execution_id: str):
+        """The page route is the one of this execution of this workflow."""
+        expect(self.page).to_have_url(
+            re.compile(
+                rf"/workflows/{re.escape(workflow_id)}/workflow-executions/{re.escape(execution_id)}/?$"
+            )
+        )
+
+    @step
     def should_have_workflow_title(self, expected_title: str):
         """Verify the workflow title."""
         expect(self.workflow_title).to_have_text(expected_title)

@@ -251,6 +251,30 @@ class WorkflowConfigPanel:
         """Edit mode tab in YAML editor (previously named 'Edit Current Version')."""
         return self.page.get_by_role("tab", name="Edit mode")
 
+    # ------ Execution Elements (in Advanced Tab) ------
+    # The switch id is "expose_codemie_execution"; it writes the top-level YAML key of that name.
+    @property
+    def execution_accordion(self) -> Locator:
+        """'Execution' accordion header of the Advanced tab; collapsed by default."""
+        return self.config_panel.get_by_role("button", name="Execution", exact=True)
+
+    @property
+    def expose_execution_metadata_switch(self) -> Locator:
+        """'Expose execution metadata' switch."""
+        return self.config_panel.get_by_role("switch", name="Expose execution metadata")
+
+    @property
+    def expose_execution_metadata_label(self) -> Locator:
+        """Visible label of the switch; the input itself is visually hidden (sr-only)."""
+        return self.config_panel.get_by_text("Expose execution metadata", exact=True)
+
+    @property
+    def expose_execution_metadata_hint(self) -> Locator:
+        """Help text under the 'Expose execution metadata' switch."""
+        return self.config_panel.get_by_text(
+            re.compile(r"Makes execution metadata available")
+        )
+
     # ------ Headroom Elements (in Advanced Tab) ------
     @property
     def headroom_accordion(self) -> Locator:
@@ -589,6 +613,45 @@ class WorkflowConfigPanel:
         expect(self.headroom_accordion).to_have_attribute("aria-expanded", "true")
         self.headroom.should_be_visible()
         return self.headroom
+
+    @step
+    def open_execution_settings(self):
+        """Open the Advanced tab and expand its 'Execution' accordion."""
+        self.switch_to_advanced_tab()
+        expect(self.execution_accordion).to_be_visible()
+        if self.execution_accordion.get_attribute("aria-expanded") != "true":
+            self.execution_accordion.click()
+        expect(self.execution_accordion).to_have_attribute("aria-expanded", "true")
+        return self
+
+    @step
+    def set_expose_execution_metadata(self, enabled: bool):
+        """Put the 'Expose execution metadata' switch in the given state."""
+        if self.expose_execution_metadata_switch.is_checked() != enabled:
+            self.expose_execution_metadata_label.click()
+        return self.should_have_expose_execution_metadata(enabled)
+
+    @step
+    def should_have_expose_execution_metadata(self, enabled: bool):
+        """The 'Expose execution metadata' switch is on or off."""
+        expect(self.expose_execution_metadata_switch).to_be_checked(checked=enabled)
+        return self
+
+    @step
+    def should_show_expose_execution_metadata_hint(self):
+        """The help text says the metadata is available at runtime and off by default."""
+        expect(self.expose_execution_metadata_hint).to_contain_text(
+            "available to this workflow at runtime"
+        )
+        expect(self.expose_execution_metadata_hint).to_contain_text("Off by default")
+        return self
+
+    @step
+    def cancel_configuration(self):
+        """Cancel the panel and wait for it to close; unsaved changes are discarded."""
+        self.click_cancel()
+        self.wait_for_closed()
+        return self
 
     @step
     def open_contracts_settings(self):

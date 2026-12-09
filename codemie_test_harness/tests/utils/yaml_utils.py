@@ -81,6 +81,8 @@ class StateModel(BaseModel):
     assistant_id: Optional[str] = None
     custom_node_id: Optional[str] = None
     tool_id: Optional[str] = None
+    # Arguments of the tool step; they override the arguments of the tool entry.
+    tool_args: Optional[dict] = None
     workflow_id: Optional[str] = None
     task: Optional[str] = None
     next: Optional[dict] = {"state_id": "end"}
@@ -105,6 +107,8 @@ class WorkflowYamlModel(BaseModel):
     # When true, a save is rejected for every reachable state with no input contract.
     require_input_contracts: Optional[bool] = None
     enable_summarization_node: Optional[bool] = None
+    # When true, steps can read the reserved `codemie_execution` object (identity and usage).
+    expose_codemie_execution: Optional[bool] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)
     assistants: List[AssistantModel] = Field(default_factory=list)
