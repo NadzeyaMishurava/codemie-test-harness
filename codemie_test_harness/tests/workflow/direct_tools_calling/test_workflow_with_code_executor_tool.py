@@ -23,6 +23,7 @@ from hamcrest import (
     empty,
     equal_to,
     greater_than,
+    has_entry,
     has_length,
     is_not,
 )
@@ -219,10 +220,10 @@ def test_workflow_code_executor_output_routes_by_condition(
         f"The first state classifies a {len(prompt)}-character prompt",
     )
     assert_that(
-        workflow_utils.get_state_row_output(
+        workflow_utils.get_state_row_output_as_dict(
             workflow.id, execution_id, classify_rows[0].id
         ),
-        contains_string(f'"{LENGTH_FIELD}": {len(prompt)}}}'),
+        has_entry(LENGTH_FIELD, len(prompt)),
         "The script received the whole submitted prompt",
     )
     assert_that(

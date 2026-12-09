@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
 import json
 import logging
 import os
@@ -1275,6 +1276,20 @@ class WorkflowUtils(BaseUtils):
             execution_id
         )
         return states_service.get_output(state_row_id).output or ""
+
+    def get_state_row_output_as_dict(
+        self, workflow_id: str, execution_id: str, state_row_id: str
+    ) -> dict:
+        """A structured state output as a dict.
+
+        The endpoint renders a JSON-object tool output as a Python dict string
+        (single quotes), so JSON text and a Python literal are both accepted.
+        """
+        output = self.get_state_row_output(workflow_id, execution_id, state_row_id)
+        try:
+            return json.loads(output)
+        except ValueError:
+            return ast.literal_eval(output)
 
     def find_execution_in_list(
         self, workflow_id: str, execution_id: str, per_page: int = 50
