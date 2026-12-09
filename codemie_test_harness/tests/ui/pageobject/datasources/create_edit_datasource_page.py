@@ -448,10 +448,10 @@ class CreateEditDatasourcePage(BasePage):
 
     @property
     def provider_repositories_input(self):
-        """The AICE combined provider's `Repositories` field.
-        Rendered as a <textarea>, unlike the other provider fields' <input>.
+        """The AICE combined provider's `Repositories` field. Matched by id only:
+        the frontend has rendered it both as a <textarea> and as an <input>.
         """
-        return self.page.locator("textarea#repositories")
+        return self.page.locator("#repositories")
 
     @property
     def provider_graphdb_username_input(self):
