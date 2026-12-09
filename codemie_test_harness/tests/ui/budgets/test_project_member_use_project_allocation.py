@@ -21,6 +21,9 @@ from codemie_test_harness.tests.test_data.budget_member_override_test_data impor
     MEMBER_OVERRIDE_MAX,
     MEMBER_OVERRIDE_SOFT,
 )
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    MEMBER_OVERRIDE_EDITED_MAX,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,
 )
@@ -36,23 +39,6 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 
 
 # @case remove-reset-budget-usage_TC_003
-@pytest.mark.xfail(
-    reason=(
-        "Confirmed pre-existing product defect, not a test bug, and unrelated to "
-        "the budget-usage reset removal this file was written for: clearing a "
-        "member's LAST fixed budget override hides the whole per-category action row (including the 'Undo' button), because "
-        "MemberAllocationOverrideModal computes hasAnyOverride across all categories "
-        "(codemie-ui src/pages/settings/administration/projectsManagement/components/"
-        "MemberAllocationOverrideModal.tsx:153) and passes that single flag as "
-        "hasActionRow to every category card (:325, :351). Once the only override is "
-        "cleared, 'Undo' disappears, so should_mark_category_as_using_project_allocation "
-        "fails. strict=True: when this is fixed upstream the test XPASSes and the "
-        "suite flags it so this mark gets removed. See "
-        "remove-reset-budget-usage_TC_008 for the case where Undo works."
-    ),
-    raises=AssertionError,
-    strict=True,
-)
 @pytest.mark.budget
 @pytest.mark.ui
 def test_use_project_allocation_clears_member_override(
@@ -102,12 +88,14 @@ def test_use_project_allocation_clears_member_override(
 # @case remove-reset-budget-usage_TC_008
 @pytest.mark.budget
 @pytest.mark.ui
-def test_use_project_allocation_shows_undo_when_another_category_stays_overridden(
+def test_use_project_allocation_resets_every_override_and_an_edit_keeps_one(
     page,
     project_admin_setup,
     project_admin_setup_client,
     member_override_ui_ready,
 ):
+    """One footer action resets every overridden category; typing a limit into one
+    of them keeps that category overridden while the others stay reset."""
     project_name, group_id, _, _ = project_admin_setup
     member_email, _, member_id = member_override_ui_ready
     group_utils = AdminProjectBudgetGroupUtils(project_admin_setup_client)
@@ -136,10 +124,15 @@ def test_use_project_allocation_shows_undo_when_another_category_stays_overridde
     members.should_show_fixed_allocation_marker_for(member_email, "CLI")
 
     modal = members.open_override_modal_from_category(member_email, "CLI")
-    modal.use_project_allocation_for("Platform")
+    modal.should_offer_single_use_project_allocation()
+    modal.use_project_allocation()
 
-    modal.should_show_undo_for("Platform")
-    modal.should_still_offer_use_project_allocation_for("CLI")
+    modal.should_mark_category_as_using_project_allocation()
+    modal.should_note_reset_on_save_of("Platform and CLI")
+
+    modal.set_hard_limit_for("CLI", MEMBER_OVERRIDE_EDITED_MAX)
+    modal.should_note_reset_on_save_of("Platform")
+    modal.should_mark_category_as_using_project_allocation()
     # Nothing is saved: the pre-save UI state is the whole contract under test.
     modal.cancel()
     modal.should_be_closed()
