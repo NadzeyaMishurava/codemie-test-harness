@@ -33,7 +33,9 @@ from codemie_sdk.models.conversation import (
 )
 from codemie_sdk.models.assistant import AssistantChatRequest
 
+from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
+from codemie_test_harness.tests.utils.http_utils import RequestHandler
 
 
 # The history upsert route requires ``assistant_id`` and documents it as "can be placeholder
@@ -54,6 +56,18 @@ class ConversationUtils(BaseUtils):
 
     def get_conversation_by_id(self, conversation_id: str) -> requests.Response:
         return self.client.conversations.get_conversation(conversation_id)
+
+    def get_conversation_json(self, conversation_id: str) -> dict:
+        """The conversation exactly as the API returns it, with every field of each message.
+
+        The SDK models drop fields they do not declare, so a check on a newer field reads the
+        raw JSON.
+        """
+        response = RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL).get(
+            f"/v1/conversations/{conversation_id}"
+        )
+        response.raise_for_status()
+        return response.json()
 
     def create_conversation(
         self,
