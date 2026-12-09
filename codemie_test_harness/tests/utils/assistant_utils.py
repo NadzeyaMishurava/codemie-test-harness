@@ -548,6 +548,33 @@ class AssistantUtils(BaseUtils):
         }
         return self._raw_api().get("/v1/assistants", params=params)
 
+    def ask_assistant_with_disable_cache(
+        self,
+        assistant,
+        user_prompt: str,
+        conversation_id: str,
+        disable_cache: bool,
+    ) -> str:
+        """Send one non-streaming chat turn with the request's ``disable_cache`` flag.
+
+        The SDK's ``AssistantChatRequest`` has no ``disable_cache`` field, so this posts the
+        request itself. ``user_prompt`` is sent unchanged; returns the generated text.
+        """
+        response = self._raw_api().post(
+            f"/v1/assistants/{assistant.id}/model",
+            json_data={
+                "conversation_id": conversation_id,
+                "text": user_prompt,
+                "stream": False,
+                "disable_cache": disable_cache,
+            },
+            stream=True,
+        )
+        assert response.status_code == 200, (
+            f"Chat with assistant {assistant.id} returned HTTP {response.status_code}: {response.text}"
+        )
+        return response.json()["generated"]
+
     def _raw_api(self) -> RequestHandler:
         return RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL)
 
