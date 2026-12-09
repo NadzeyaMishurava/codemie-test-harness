@@ -34,6 +34,48 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
     AdminProjectBudgetUtils,
 )
 
+# Project shares in percent; a member override has to fit inside its category's share.
+GROUP_WITH_PREMIUM_SHARE = {"platform": 45.0, "cli": 40.0, "premium_models": 15.0}
+GROUP_PLATFORM_AND_CLI = {"platform": 60.0, "cli": 40.0}
+CLI_OVERRIDE_MAX = 30.0
+CLI_OVERRIDE_SOFT = 10.0
+# Typed after the reset: above the pre-click override and inside the platform share.
+EDITED_PLATFORM_HARD = 50.0
+
+
+@pytest.fixture
+def member_with_platform_and_cli_overrides(
+    project_admin_setup, project_admin_setup_client, member_override_ui_ready
+):
+    """The member holds fixed Platform and CLI overrides that differ from every project limit.
+
+    Returns:
+        tuple: (budget_ids by category, member_id, member_email, budget_utils).
+    """
+    _, group_id, _, _ = project_admin_setup
+    member_email, _, member_id = member_override_ui_ready
+    group_utils = AdminProjectBudgetGroupUtils(project_admin_setup_client)
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+
+    group_utils.update_group(group_id, GROUP_PLATFORM_AND_CLI)
+    budget_ids = AdminProjectBudgetUtils.budget_ids_by_category(
+        group_utils.get_group(group_id)
+    )
+    overrides = {
+        "platform": (MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT),
+        "cli": (CLI_OVERRIDE_MAX, CLI_OVERRIDE_SOFT),
+    }
+    for category, (hard, soft) in overrides.items():
+        budget_utils.override_member(budget_ids[category], member_id, hard, soft)
+        assert_that(
+            budget_utils.get_member_allocation(budget_ids[category], member_id)[
+                "allocation_mode"
+            ],
+            equal_to("fixed"),
+            f"Precondition: the member must hold a fixed {category} override",
+        )
+    return budget_ids, member_id, member_email, budget_utils
+
 
 # @case remove-reset-budget-usage_TC_003
 @pytest.mark.budget
@@ -83,6 +125,7 @@ def test_use_project_allocation_clears_member_override(
 
 
 # @case remove-reset-budget-usage_TC_008
+# @case single-use-project-allocation-action_TC_001
 @pytest.mark.budget
 @pytest.mark.ui
 def test_use_project_allocation_is_one_staged_action_for_all_overridden_categories(
@@ -91,12 +134,19 @@ def test_use_project_allocation_is_one_staged_action_for_all_overridden_categori
     project_admin_setup_client,
     member_override_ui_ready,
 ):
+    # Steps:
+    # 1. The group gets Platform, CLI and Premium Models shares; the member overrides
+    #    Platform and CLI and keeps the Premium Models share.
+    # 2. Open the member's popup: one 'Use project allocation' action, left of Cancel and Save.
+    # 3. Click it: all three categories show the project values, Premium Models included.
+    # 4. Cancel: the saved overrides stay.
     project_name, group_id, _, _ = project_admin_setup
     member_email, _, member_id = member_override_ui_ready
     group_utils = AdminProjectBudgetGroupUtils(project_admin_setup_client)
     budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
 
-    group_utils.update_group(group_id, {"platform": 60.0, "cli": 40.0})
+    # Step 1: shares and overrides
+    group_utils.update_group(group_id, GROUP_WITH_PREMIUM_SHARE)
     budget_ids = AdminProjectBudgetUtils.budget_ids_by_category(
         group_utils.get_group(group_id)
     )
@@ -111,19 +161,47 @@ def test_use_project_allocation_is_one_staged_action_for_all_overridden_categori
             equal_to("fixed"),
             f"Precondition: the member must hold a fixed {category} override",
         )
+    premium_allocation = budget_utils.get_member_allocation(
+        budget_ids["premium_models"], member_id
+    )
+    assert_that(
+        premium_allocation["allocation_mode"],
+        is_not(equal_to("fixed")),
+        "Precondition: the member must hold no premium_models override",
+    )
     details_page = ProjectDetailsPage(page)
     members = ProjectMembersBudgetSection(page)
 
+    # Step 2: open the popup, check the single action and its place
     details_page.navigate_to(project_name)
     details_page.open_members_tab()
     members.should_show_fixed_allocation_marker_for(member_email, "CLI")
 
     modal = members.open_override_modal_from_category(member_email, "CLI")
     modal.should_offer_single_use_project_allocation()
+    modal.should_place_use_project_allocation_left_of_cancel_and_save()
+    modal.should_show_category_limits(
+        "premium_models",
+        premium_allocation["allocated_max_budget"],
+        premium_allocation["allocated_soft_budget"],
+    )
+
+    # Step 3: click and check every category
     modal.use_project_allocation()
 
     modal.should_mark_category_as_using_project_allocation()
     modal.should_show_reset_note("Platform and CLI")
+    for category in ("platform", "cli"):
+        project_budget = budget_utils.get_budget(budget_ids[category])
+        modal.should_show_category_limits(
+            category, project_budget["max_budget"], project_budget["soft_budget"]
+        )
+    modal.should_show_category_limits(
+        "premium_models",
+        premium_allocation["allocated_max_budget"],
+        premium_allocation["allocated_soft_budget"],
+    )
+    # Step 4: Cancel
     # Nothing is saved on click: Cancel must leave both overrides in place.
     modal.cancel()
     modal.should_be_closed()
@@ -199,3 +277,118 @@ def test_use_project_allocation_without_saved_override_follows_unsaved_changes(
         is_not(equal_to("fixed")),
         "Discarding unsaved limits must not create an override",
     )
+
+
+# @case single-use-project-allocation-action_TC_003
+@pytest.mark.budget
+@pytest.mark.ui
+def test_edit_after_use_project_allocation_saves_the_category_as_a_normal_override(
+    page,
+    project_admin_setup,
+    member_with_platform_and_cli_overrides,
+):
+    # Steps:
+    # 1. Open the member's popup and click 'Use project allocation'.
+    # 2. Type a new Platform hard limit: Platform shows it, CLI keeps the project values.
+    # 3. Save Override: Platform is a fixed override with the typed limit, CLI is not fixed.
+    project_name, _, _, _ = project_admin_setup
+    budget_ids, member_id, member_email, budget_utils = (
+        member_with_platform_and_cli_overrides
+    )
+    platform_project = budget_utils.get_budget(budget_ids["platform"])
+    cli_project = budget_utils.get_budget(budget_ids["cli"])
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    # Step 1: open the popup and reset
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    members.should_show_fixed_allocation_marker_for(member_email, "CLI")
+    modal = members.open_override_modal_from_category(member_email, "CLI")
+    modal.use_project_allocation()
+    modal.should_mark_category_as_using_project_allocation()
+
+    # Step 2: edit Platform after the reset
+    modal.set_category_hard_limit("platform", EDITED_PLATFORM_HARD)
+    modal.should_show_category_limits(
+        "platform", EDITED_PLATFORM_HARD, platform_project["soft_budget"]
+    )
+    modal.should_show_category_limits(
+        "cli", cli_project["max_budget"], cli_project["soft_budget"]
+    )
+
+    # Step 3: save
+    modal.save_override()
+
+    modal.should_be_closed()
+    members.should_not_show_error_notification()
+    platform_allocation = budget_utils.get_member_allocation(
+        budget_ids["platform"], member_id
+    )
+    assert_that(
+        platform_allocation["allocation_mode"],
+        equal_to("fixed"),
+        "An edit after the reset must save Platform as a fixed override",
+    )
+    assert_that(
+        platform_allocation["allocated_max_budget"],
+        equal_to(EDITED_PLATFORM_HARD),
+        "Platform must keep the typed hard limit",
+    )
+    assert_that(
+        budget_utils.get_member_allocation(budget_ids["cli"], member_id)[
+            "allocation_mode"
+        ],
+        is_not(equal_to("fixed")),
+        "CLI was reset and not edited: its override must be cleared",
+    )
+
+
+# @case single-use-project-allocation-action_TC_006
+@pytest.mark.budget
+@pytest.mark.ui
+def test_undo_after_use_project_allocation_restores_the_pre_click_limits(
+    page,
+    project_admin_setup,
+    member_with_platform_and_cli_overrides,
+):
+    # Steps:
+    # 1. Open the member's popup: Platform and CLI show their override limits.
+    # 2. Click 'Use project allocation': both show the project limits, the action reads 'Undo'.
+    # 3. Click 'Undo': both show the override limits again, the action reads 'Use project allocation'.
+    project_name, _, _, _ = project_admin_setup
+    budget_ids, _, member_email, budget_utils = member_with_platform_and_cli_overrides
+    platform_project = budget_utils.get_budget(budget_ids["platform"])
+    cli_project = budget_utils.get_budget(budget_ids["cli"])
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    # Step 1: open the popup
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    members.should_show_fixed_allocation_marker_for(member_email, "CLI")
+    modal = members.open_override_modal_from_category(member_email, "CLI")
+    modal.should_show_category_limits(
+        "platform", MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT
+    )
+    modal.should_show_category_limits("cli", CLI_OVERRIDE_MAX, CLI_OVERRIDE_SOFT)
+
+    # Step 2: reset
+    modal.use_project_allocation()
+
+    modal.should_mark_category_as_using_project_allocation()
+    modal.should_show_category_limits(
+        "platform", platform_project["max_budget"], platform_project["soft_budget"]
+    )
+    modal.should_show_category_limits(
+        "cli", cli_project["max_budget"], cli_project["soft_budget"]
+    )
+
+    # Step 3: undo
+    modal.undo_project_allocation()
+
+    modal.should_offer_single_use_project_allocation()
+    modal.should_show_category_limits(
+        "platform", MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT
+    )
+    modal.should_show_category_limits("cli", CLI_OVERRIDE_MAX, CLI_OVERRIDE_SOFT)
