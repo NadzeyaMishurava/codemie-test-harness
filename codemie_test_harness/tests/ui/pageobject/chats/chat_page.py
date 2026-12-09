@@ -38,6 +38,7 @@ from reportportal_client import step
 
 from codemie_test_harness.tests.ui import conversation_ids
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.chat_test_data import CHAT_SEND_REQUEST_URL
 from codemie_test_harness.tests.ui.pageobject.components.export_conversation_dialog import (
     ExportConversationDialog,
 )
@@ -947,8 +948,8 @@ class ChatPage(BasePage):
     @step
     def send_message_and_capture_model_request(self, message: str, assistant_name=""):
         """
-        Send a message and capture the outgoing request to the model endpoint
-        (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model).
+        Send a message and capture the outgoing request that starts the reply
+        (POST .../conversations/{id}/messages).
 
         Returns the Playwright Request so callers can assert on
         ``request.post_data_json["skill_ids"]`` and ``request.response().status``
@@ -959,7 +960,8 @@ class ChatPage(BasePage):
             assistant_name: assistant_name to @-mention, if any
         """
         with self.page.expect_request(
-            re.compile(r"/assistants/(?:virtual|[^/]+)/model(?:\?.*)?$"),
+            lambda request: request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
             timeout=30000,
         ) as request_info:
             self.send_message(message, assistant_name=assistant_name)

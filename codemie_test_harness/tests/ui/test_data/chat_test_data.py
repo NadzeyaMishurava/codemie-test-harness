@@ -23,7 +23,12 @@ Architecture follows the same patterns as other test data modules in the framewo
 """
 
 import os
+import re
 from dataclasses import dataclass
+
+# The request the chat UI sends to start an assistant reply:
+# POST v1/conversations/{id}/messages, with assistant_id in the body.
+CHAT_SEND_REQUEST_URL = re.compile(r"/conversations/[^/]+/messages(?:\?.*)?$")
 
 
 @dataclass
