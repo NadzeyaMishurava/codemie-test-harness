@@ -33,6 +33,7 @@ from codemie_test_harness.tests.enums.tools import FileManagementTool, ResearchT
 from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
     CLASSIFY_SCRIPT,
     CLASSIFY_STATE,
+    CODE_EXECUTOR_RUN_TIMEOUT,
     DERIVED_OUTPUT,
     JSON_FIELD,
     JSON_FIELD_VALUE,
@@ -205,7 +206,9 @@ def test_workflow_code_executor_output_routes_by_condition(
     workflow = yaml_workflow(_classify_workflow())
 
     execution_id = workflow_utils.start_execution(workflow.id, prompt)
-    execution = workflow_utils.wait_for_execution_to_stop(workflow.id, execution_id)
+    execution = workflow_utils.wait_for_execution_to_stop(
+        workflow.id, execution_id, timeout=CODE_EXECUTOR_RUN_TIMEOUT
+    )
 
     assert_that(execution.status, equal_to(ExecutionStatus.SUCCEEDED))
     classify_rows = workflow_utils.get_state_rows(
@@ -266,6 +269,7 @@ def test_workflow_code_executor_tool_node_without_pass_user_input_has_no_user_in
         test_workflow.id,
         tool_and_state_name,
         user_input=json.dumps({JSON_FIELD: JSON_FIELD_VALUE}),
+        timeout=CODE_EXECUTOR_RUN_TIMEOUT,
     )
     assert_that(
         response,

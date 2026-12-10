@@ -182,11 +182,14 @@ class WorkflowUtils(BaseUtils):
         session_id: Optional[str] = None,
         modify_prompt: bool = True,
         file_names: Optional[List[str]] = None,
+        timeout: Optional[int] = None,
     ):
         """Execute a workflow and return the output of the named state.
 
         Args:
             file_names: Run-start file references (several files at once).
+            timeout: Override the shared ``DEFAULT_TIMEOUT`` completion poll timeout
+                (seconds) for this call only, e.g. for a step that provisions a sandbox.
             modify_prompt: When True (default), prepends a unique nonce to bust
                 prompt caching.  Pass False when user_input is structured JSON
                 that must not be prefixed — a _debug_id key is injected inside
@@ -226,8 +229,11 @@ class WorkflowUtils(BaseUtils):
             timeout=30,
         )
 
-        self.wait_for_completion(service=states_service, _id=state.id)
-        self.wait_for_completion(service=executions_service, _id=execution_id)
+        wait_kwargs = {"timeout": timeout} if timeout is not None else {}
+        self.wait_for_completion(service=states_service, _id=state.id, **wait_kwargs)
+        self.wait_for_completion(
+            service=executions_service, _id=execution_id, **wait_kwargs
+        )
 
         return states_service.get_output(state_id=state.id).output
 
@@ -1077,6 +1083,7 @@ class WorkflowUtils(BaseUtils):
         file_name: Optional[str] = None,
         tags: Optional[List[str]] = None,
         session_id: Optional[str] = None,
+        timeout: Optional[int] = None,
     ):
         """Use when user_input is structured JSON that must not be prefixed.
 
@@ -1091,6 +1098,7 @@ class WorkflowUtils(BaseUtils):
             tags=tags,
             session_id=session_id,
             modify_prompt=False,
+            timeout=timeout,
         )
 
     def create_workflow_execution_without_prompt_modification(

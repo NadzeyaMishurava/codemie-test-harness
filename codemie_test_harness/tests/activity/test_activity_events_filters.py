@@ -23,7 +23,7 @@ Covers:
     TC-009  Pagination controls work: limit, offset, and total are consistent (merged)
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from hamcrest import (
@@ -284,8 +284,6 @@ def test_date_range_filter_and_sort_direction_control_results(
     user_id = admin_user.user_id
 
     # Record timestamps bracketing the user.created event that admin_user produced
-    from datetime import timedelta
-
     now = datetime.now(timezone.utc)
 
     # (a) Date range filter: all returned created_at must fall within range
@@ -355,48 +353,58 @@ def test_date_range_filter_and_sort_direction_control_results(
 
 @pytest.mark.activity
 @pytest.mark.api
-def test_pagination_controls_limit_offset_and_total_are_consistent(activity_utils):
+def test_pagination_controls_limit_offset_and_total_are_consistent(
+    activity_utils, populated_trail
+):
     """TC-009: limit, offset, and total pagination controls work correctly."""
-    # (a) limit=5: at most 5 items, pagination.per_page=5
-    page_a = activity_utils.list_activity_events(limit=5)
+    # Page through the events of a fresh project only: events that parallel tests write
+    # elsewhere cannot shift the offset window. The trail fills more than one page of 2.
+    # The global log keys a project's events by the project name.
+    entity_id = populated_trail.project.name
+    page_size = 2
+
+    # (a) limit=2: at most 2 items, pagination.per_page=2
+    page_a = activity_utils.list_activity_events(entity_id=entity_id, limit=page_size)
 
     assert_that(
         len(page_a.data),
-        less_than_or_equal_to(5),
-        "limit=5 should return at most 5 events",
+        less_than_or_equal_to(page_size),
+        f"limit={page_size} should return at most {page_size} events",
     )
     assert_that(
         page_a.pagination.per_page,
-        equal_to(5),
+        equal_to(page_size),
         "pagination.per_page should equal the requested limit",
     )
 
-    # (b) offset=5: returned IDs should be disjoint from page (a)
+    # (b) offset=2: returned IDs should be disjoint from page (a)
     # CR-007: assert page_b is non-empty before the disjointness check to avoid
-    # a vacuous pass when total events < 6
-    page_b = activity_utils.list_activity_events(limit=5, offset=5)
+    # a vacuous pass when there are too few events
+    page_b = activity_utils.list_activity_events(
+        entity_id=entity_id, limit=page_size, offset=page_size
+    )
 
     ids_a = {e.id for e in page_a.data}
     ids_b = {e.id for e in page_b.data}
     assert_that(
         len(page_b.data),
         greater_than(0),
-        "offset=5 should return at least one event; total events may be insufficient",
+        f"offset={page_size} should return at least one event of the project",
     )
     assert_that(
         len(ids_a & ids_b),
         equal_to(0),
-        "Events at offset=5 should be disjoint from events at offset=0",
+        f"Events at offset={page_size} should be disjoint from events at offset=0",
     )
 
     # (c) pagination metadata sanity
     assert_that(
         page_a.pagination.total,
-        greater_than(0),
-        "pagination.total should be > 0 when events exist",
+        greater_than(page_size),
+        f"pagination.total should count more than one page of {page_size}",
     )
     assert_that(
         page_a.pagination.pages,
-        greater_than_or_equal_to(1),
-        "pagination.pages should be >= 1",
+        greater_than_or_equal_to(2),
+        "pagination.pages should be >= 2",
     )
