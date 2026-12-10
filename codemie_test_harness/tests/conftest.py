@@ -1447,6 +1447,30 @@ def isolated_assistant(isolated_user, default_llm):
 
 
 @pytest.fixture
+def isolated_conversation(isolated_user):
+    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every one is deleted
+    after the test.
+
+    Take it after ``isolated_assistant`` so the conversation is deleted before its assistant.
+    """
+    created = []
+
+    def _create(assistant_id: str) -> str:
+        conversation_id = isolated_user.conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            isolated_user.conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
+
+
+@pytest.fixture
 def isolated_integration(isolated_user):
     """Factory: an integration of isolated_user; every one is deleted after the test.
 
