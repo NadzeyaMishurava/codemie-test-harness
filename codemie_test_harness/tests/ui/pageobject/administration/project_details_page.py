@@ -460,6 +460,22 @@ class ProjectDetailsPage(BasePage):
         return self
 
     @step
+    def should_be_on_budgets_tab(self, project_name: str):
+        """Verify the page is the Budgets tab of this project: the URL ends in .../budgets,
+        the heading is the project's name and the Budgets tab is selected."""
+        expect(self.page).to_have_url(
+            re.compile(
+                rf"/projects/{re.escape(quote(project_name, safe=''))}/budgets/?$"
+            ),
+            timeout=15000,
+        )
+        expect(self.project_heading).to_have_text(project_name, timeout=15000)
+        expect(self.budgets_tab).to_have_attribute(
+            "aria-selected", "true", timeout=15000
+        )
+        return self
+
+    @step
     def should_be_on_overview_tab(self, project_name: str):
         """Verify the page is the default (Overview) tab of this project: the URL ends in the
         project name, the Overview tab is selected and the Members tab is not."""

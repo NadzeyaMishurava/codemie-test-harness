@@ -23,7 +23,8 @@ from uuid import UUID
 
 from codemie_sdk.models.cost_center import CostCenterResponse
 from codemie_test_harness.tests import autotest_entity_prefix
-from codemie_test_harness.tests.utils.base_utils import BaseUtils
+from codemie_test_harness.tests.test_data.budget_test_data import BUDGET_CACHE_DELAY
+from codemie_test_harness.tests.utils.base_utils import BaseUtils, poll_until
 
 if TYPE_CHECKING:
     # Only the rollup helpers use these; importing them at runtime would break every test
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from codemie_sdk.models.cost_center import (
         CostCenterAssignedBudgetSummary,
         CostCenterBudgetSummary,
+        LinkedProjectBudgetSummary,
     )
 
 logger = logging.getLogger(__name__)
@@ -130,3 +132,55 @@ class CostCenterUtils(BaseUtils):
         is not a zero entry.
         """
         return next((b for b in summary.budgets if b.budget_category == category), None)
+
+    def get_project_budgets(
+        self, cost_center_id: UUID
+    ) -> "list[LinkedProjectBudgetSummary]":
+        """List the budget summary of each project linked to a cost center, ordered by name.
+
+        Args:
+            cost_center_id: UUID of the cost center
+
+        Returns:
+            One LinkedProjectBudgetSummary per linked project, unbudgeted ones included
+        """
+        return self.client.cost_centers.get_project_budgets(
+            cost_center_id=cost_center_id
+        )
+
+    def wait_until_projects_assigned(
+        self,
+        cost_center_id: UUID,
+        project_names: list[str],
+        timeout: float = BUDGET_CACHE_DELAY,
+    ) -> "list[LinkedProjectBudgetSummary]":
+        """Poll the project-budgets list until the named projects are 'assigned' with every
+        budget synced with the provider, and return the last list read.
+
+        A budget that has not finished syncing leaves its project 'unassigned' (or lists the
+        category with zeros), so a read right after the budget group was created can lag.
+        The caller asserts the figures; this only absorbs that lag.
+        """
+
+        def settled(summaries) -> bool:
+            by_name = {s.project_name: s for s in summaries}
+            return all(
+                name in by_name
+                and by_name[name].budget_state == "assigned"
+                and not any(b.unsynced_count for b in by_name[name].budgets)
+                for name in project_names
+            )
+
+        return poll_until(
+            lambda: self.get_project_budgets(cost_center_id),
+            settled,
+            timeout=timeout,
+            interval=5.0,
+        )
+
+    @staticmethod
+    def project_summary(
+        summaries: "list[LinkedProjectBudgetSummary]", project_name: str
+    ) -> "LinkedProjectBudgetSummary | None":
+        """Return the list's entry of a project, or None when the project is not listed."""
+        return next((s for s in summaries if s.project_name == project_name), None)

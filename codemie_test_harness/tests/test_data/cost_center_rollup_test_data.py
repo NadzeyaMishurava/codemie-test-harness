@@ -50,3 +50,10 @@ SPENDING_PLATFORM_ONLY = {"platform": {"max_budget": 20.0, "soft_budget": 10.0}}
 
 # One platform budget whose equal member shares split evenly between one and two members.
 MEMBERSHIP_SHARE_PLATFORM = {"platform": {"max_budget": 30.0, "soft_budget": 15.0}}
+
+# Per-project budgets list: each project keeps its own categories and its own reset window.
+LINKED_PROJECT_PLATFORM_AND_CLI = {
+    "platform": {"max_budget": 12.0, "soft_budget": 6.0},
+    "cli": {"max_budget": 8.0, "soft_budget": 4.0},
+}
+LINKED_PROJECT_PLATFORM_ONLY = {"platform": {"max_budget": 40.0, "soft_budget": 20.0}}

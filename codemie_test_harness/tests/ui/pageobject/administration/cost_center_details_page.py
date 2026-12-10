@@ -26,6 +26,9 @@ import re
 from playwright.sync_api import expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.administration.cost_center_linked_projects_section import (
+    CostCenterLinkedProjectsSection,
+)
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.utils.money import format_money
 
@@ -49,6 +52,11 @@ class CostCenterDetailsPage(BasePage):
     def budget_rollup_section(self):
         """The <section> holding the 'Budget rollup' heading and the rollup card."""
         return self.page.locator("section").filter(has=self.budget_rollup_heading)
+
+    @property
+    def linked_projects(self) -> CostCenterLinkedProjectsSection:
+        """The 'Linked projects' section: the projects table with its Budgets column."""
+        return CostCenterLinkedProjectsSection(self.page)
 
     @property
     def budget_rollup_error(self):
