@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import List
 
 import pytest
+from hamcrest import assert_that, has_items
 from codemie_sdk.models.activity_event import ActivityEventListItem
 
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
@@ -39,7 +40,10 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
 )
 from codemie_test_harness.tests.test_data.project_activity_test_data import (
     ADMIN_UPDATES,
+    ASSISTANT_GRANT_ADDED,
+    ASSISTANT_GRANT_REMOVED,
 )
+from codemie_test_harness.tests.utils.base_utils import poll_until
 
 
 @pytest.fixture(scope="session")
@@ -218,3 +222,81 @@ def populated_trail(trail_project, trail_project_admin, project_utils, activity_
         admin_user_id=trail_project_admin.user_id,
         events=activity_utils.list_all_project_events(trail_project.instance_id),
     )
+
+
+@dataclass(frozen=True)
+class AssistantGrantTrail:
+    project: TrailProject
+    assistant_id: str
+    assistant_name: str
+    owner_id: str
+    """User who owns the assistant and made both changes."""
+    grantee_id: str
+    events: List[ActivityEventListItem]
+    """The assistant events of the project trail, newest first."""
+
+
+@pytest.fixture
+def assistant_grant_trail(
+    trail_project,
+    second_platform_user,
+    assistant_factory,
+    client,
+    activity_utils,
+):
+    """A fresh project whose trail holds one assistant grant followed by its revoke.
+
+    The assistant is created in the project, shared with a second user and the share is
+    revoked again. Each test gets its own project, so the trail holds no other assistant.
+    """
+    assistant = assistant_factory.create(project_name=trail_project.name)
+    grantee_id = second_platform_user.user_id
+    client.assistants.share(assistant.id, [grantee_id])
+    client.assistants.revoke_share(assistant.id, [grantee_id])
+
+    def read_assistant_events():
+        return activity_utils.list_all_project_events(
+            trail_project.instance_id, domain=["assistant"]
+        )
+
+    # Activity events are written asynchronously, so wait until both are readable.
+    events = poll_until(
+        read_assistant_events,
+        lambda found: {ASSISTANT_GRANT_ADDED, ASSISTANT_GRANT_REMOVED}
+        <= {event.event_type for event in found},
+        timeout=20.0,
+    )
+    assert_that(
+        {event.event_type for event in events},
+        has_items(ASSISTANT_GRANT_ADDED, ASSISTANT_GRANT_REMOVED),
+        "both assistant events should be readable in the project trail",
+    )
+    return AssistantGrantTrail(
+        project=trail_project,
+        assistant_id=assistant.id,
+        assistant_name=assistant.name,
+        owner_id=client.users.about_me().user_id,
+        grantee_id=grantee_id,
+        events=events,
+    )
+
+
+@pytest.fixture
+def direct_project_budget(
+    admin_project_budget_utils, lite_llm_budget_utils, trail_project
+):
+    """A single platform budget created directly for trail_project, deleted after the test.
+
+    Yields the created budget as returned by the admin API.
+    """
+    budget = admin_project_budget_utils.create_project_budget(
+        trail_project.name, f"autotest-pbd-{secrets.token_hex(4)}"
+    )
+    yield budget
+    try:
+        admin_project_budget_utils.delete_project_budget(budget["budget_id"])
+    finally:
+        with contextlib.suppress(Exception):
+            lite_llm_budget_utils.delete_key_by_alias(
+                project_key_alias(trail_project.name, "platform")
+            )

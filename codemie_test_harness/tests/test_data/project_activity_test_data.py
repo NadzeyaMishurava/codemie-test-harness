@@ -33,7 +33,12 @@ EVENT_TAXONOMY = {
     "user.project.assigned": ("User Project Assigned", "Members"),
     "budget.project_budget_group.created": ("Project Budget Group Created", "Budget"),
     "budget.project_budget_group.deleted": ("Project Budget Group Deleted", "Budget"),
+    "assistant.grant.added": ("Assistant Grant Added", "Settings"),
+    "assistant.grant.removed": ("Assistant Grant Removed", "Settings"),
 }
+
+ASSISTANT_GRANT_ADDED = "assistant.grant.added"
+ASSISTANT_GRANT_REMOVED = "assistant.grant.removed"
 
 # Description updates the project administrator makes in the populated trail.
 ADMIN_UPDATES = 2

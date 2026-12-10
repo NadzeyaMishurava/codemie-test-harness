@@ -30,7 +30,13 @@ so resources are cleaned up automatically regardless of assertion outcome.
 import secrets
 
 import pytest
-from hamcrest import assert_that, equal_to, greater_than_or_equal_to
+from hamcrest import (
+    assert_that,
+    equal_to,
+    greater_than_or_equal_to,
+    has_entries,
+    has_length,
+)
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
     project_key_alias,
@@ -192,10 +198,10 @@ def test_project_budget_created_audit_record_stored(
 ):
     """TC-015a: budget.project_budget_group.created audit record is stored.
 
-    Project budgets are only ever created via budget groups now, which emit a
-    single group-level created event (entity_id=group_id) rather than a
-    per-category one — confirmed via backend source
-    (project_budget_service.py::create_project_budget_group).
+    Creating a budget group emits a single group-level created event
+    (entity_id=group_id), not one per category budget. The per-budget
+    budget.project_budget.created event comes from creating a budget directly;
+    see test_direct_project_budget_creation_stores_audit_record.
     """
     # disposable_project_budget fixture just ensures the group exists before the query below
     group_id = admin_project_budget_utils.get_group_id_for_project(activity_project)
@@ -226,6 +232,50 @@ def test_project_budget_created_audit_record_stored(
         record.entity_type,
         equal_to("project_budget_group"),
         "entity_type should be project_budget_group",
+    )
+
+
+# @case project-budget-creation-audit_TC_001
+@pytest.mark.activity
+@pytest.mark.api
+def test_direct_project_budget_creation_stores_audit_record(
+    activity_utils, maintainer_client, direct_project_budget, trail_project
+):
+    """Creating a project budget through the admin API stores budget.project_budget.created."""
+    budget_id = direct_project_budget["budget_id"]
+
+    response = activity_utils.list_activity_events(
+        entity_id=budget_id,
+        event_type=["budget.project_budget.created"],
+        domain=["budget_management"],
+    )
+
+    assert_that(
+        response.data, has_length(1), "exactly one created event for the budget"
+    )
+    record = response.data[0]
+    assert_that(record.domain, equal_to("budget_management"), "domain")
+    assert_that(record.entity_id, equal_to(budget_id), "entity_id is the budget id")
+    assert_that(
+        record.entity_type, equal_to("project_budget_group"), "entity_type of the event"
+    )
+    assert_that(
+        record.entity_label,
+        equal_to(direct_project_budget["name"]),
+        "entity_label is the budget name",
+    )
+    assert_that(
+        record.actor_id,
+        equal_to(maintainer_client.users.about_me().user_id),
+        "the administrator who created the budget",
+    )
+    assert_that(
+        record.project_name, equal_to(trail_project.name), "project_name of the budget"
+    )
+    assert_that(
+        record.attributes,
+        has_entries(project_name=trail_project.name),
+        "attributes name the project",
     )
 
 
