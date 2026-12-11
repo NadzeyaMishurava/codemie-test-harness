@@ -20,7 +20,7 @@ from codemie_sdk.models.integration import CredentialTypes
 from codemie_test_harness.tests.test_data.provider_toolkit_test_data import (
     DEFAULT_GRAPHDB_PASSWORD_VALUE,
     DEFAULT_GRAPHDB_USERNAME_VALUE,
-    default_repositories_json,
+    provider_payload_with_default_repositories,
     provider_payload_with_default_value,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
@@ -252,9 +252,7 @@ def provider_with_default_values(providers_utils):
     """
     payload = providers_utils.provider_request_json()
     payload["name"] = get_random_name()
-    payload = provider_payload_with_default_value(
-        payload, "repositories", default_repositories_json()
-    )
+    payload = provider_payload_with_default_repositories(payload)
     payload = provider_payload_with_default_value(
         payload, "graphdb_username", DEFAULT_GRAPHDB_USERNAME_VALUE
     )
@@ -282,9 +280,7 @@ def provider_datasource_without_default_password(providers_utils, datasource_uti
     Teardown deletes the data source first, then the provider.
     """
     payload = providers_utils.provider_request_json()
-    payload = provider_payload_with_default_value(
-        payload, "repositories", default_repositories_json()
-    )
+    payload = provider_payload_with_default_repositories(payload)
     payload = provider_payload_with_default_value(
         payload, "graphdb_username", DEFAULT_GRAPHDB_USERNAME_VALUE
     )
@@ -321,9 +317,7 @@ def isolated_provider(providers_utils):
     """
     payload = providers_utils.provider_request_json()
     payload["name"] = get_random_name()
-    payload = provider_payload_with_default_value(
-        payload, "repositories", default_repositories_json()
-    )
+    payload = provider_payload_with_default_repositories(payload)
 
     create_response = providers_utils.send_post_request_to_providers_endpoint(payload)
     provider = create_response.json()

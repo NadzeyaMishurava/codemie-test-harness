@@ -39,3 +39,11 @@ TOTAL_BUDGET = PLATFORM_BUDGET.max_budget + CLI_BUDGET.max_budget
 PLATFORM_LABEL = "Platform"
 CLI_LABEL = "CLI"
 PREMIUM_MODELS_LABEL = "Premium models"
+
+# A second budgeted project with a different category set and amounts than the first one.
+SECOND_PLATFORM_BUDGET = CategoryBudget(max_budget=12.0, soft_budget=6.0)
+PLATFORM_ONLY_CATEGORIES = {"platform": SECOND_PLATFORM_BUDGET.as_category()}
+
+# Each project of a linked-projects test has its own reset window.
+PLATFORM_AND_CLI_DURATION = "30d"
+PLATFORM_ONLY_DURATION = "7d"

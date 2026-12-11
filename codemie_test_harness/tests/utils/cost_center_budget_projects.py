@@ -81,18 +81,33 @@ class CostCenterBudgetProjects:
             track_members: Enable per-member budget tracking before the group is created, so
                 members spend against the project budget.
         """
-        project_name = f"autotest-project-{secrets.token_hex(4)}"
-        (creator_utils or self._admin).create_project(
-            name=project_name, description="Autotest cost center rollup project"
-        )
-        self._project_names.append(project_name)
-        self._admin.update_project(project_name, cost_center_id=cost_center_id)
+        project_name = self._create_linked_project(cost_center_id, creator_utils)
         if track_members:
             self._admin.enable_member_budget_tracking(project_name)
             return self._create_group_when_accepted(
                 project_name, categories, budget_duration
             )
         return self._create_group(project_name, categories, budget_duration)
+
+    def create_without_budget(self, cost_center_id) -> str:
+        """Create a project linked to the cost center that has no budget group.
+
+        Returns:
+            The project name.
+        """
+        return self._create_linked_project(cost_center_id)
+
+    def _create_linked_project(
+        self, cost_center_id, creator_utils: ProjectUtils | None = None
+    ) -> str:
+        """Create a project, track it for teardown and link it to the cost center."""
+        project_name = f"autotest-project-{secrets.token_hex(4)}"
+        (creator_utils or self._admin).create_project(
+            name=project_name, description="Autotest cost center rollup project"
+        )
+        self._project_names.append(project_name)
+        self._admin.update_project(project_name, cost_center_id=cost_center_id)
+        return project_name
 
     def _create_group(
         self, project_name: str, categories: dict, budget_duration: str

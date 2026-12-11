@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
+import json
+
 import requests
 from typing import List, Union, Optional, Dict
 from requests import HTTPError
@@ -32,6 +35,7 @@ from codemie_sdk.models.conversation import (
     FeedbackMark,
 )
 from codemie_sdk.models.assistant import AssistantChatRequest
+from hamcrest import assert_that, has_length
 
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
 
@@ -316,3 +320,55 @@ class ConversationUtils(BaseUtils):
             return 200
         except HTTPError as e:
             return e.response.status_code
+
+    def get_tool_thoughts(self, conversation_id: str, tool) -> list:
+        """Every thought the given tool left in the saved conversation, in call order.
+
+        The thought author is the tool's display name, matched the way
+        ``assert_tool_triggered`` matches it (the tool name, or the name with spaces for
+        underscores)."""
+        names = (tool.value.lower(), tool.value.replace("_", " ").lower())
+        history = self.get_conversation_by_id(conversation_id).history
+        return [
+            thought
+            for item in history
+            for thought in item.thoughts or []
+            if any(name in (thought.author_name or "").lower() for name in names)
+        ]
+
+    def get_tool_output(self, conversation_id: str, tool) -> str:
+        """Every message the given tool left in the saved conversation thoughts, joined."""
+        return "\n".join(
+            thought.message or ""
+            for thought in self.get_tool_thoughts(conversation_id, tool)
+        )
+
+    @staticmethod
+    def _parse_tool_arguments(raw: Optional[str]) -> dict:
+        """The arguments object a tool-call thought's ``input_text`` records.
+
+        The backend writes ``input_text`` as the string form of the tool input the model
+        supplied, and reads it back with ``json.loads`` first and ``ast.literal_eval``
+        second (``_safe_parse_tool_args`` in codemie ``agents/callbacks/callback_utils.py``).
+        Both forms are accepted here the same way: a JSON object, or a Python dict repr."""
+        for parser in (json.loads, ast.literal_eval):
+            try:
+                parsed = parser(raw or "")
+            except (ValueError, SyntaxError, TypeError, RecursionError):
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+        raise AssertionError(
+            f"The tool call's recorded input is not an arguments object: {raw!r}"
+        )
+
+    def get_tool_call_arguments(self, conversation_id: str, tool) -> dict:
+        """The arguments the model supplied to the given tool, from its single call's thought."""
+        thoughts = self.get_tool_thoughts(conversation_id, tool)
+        assert_that(
+            thoughts,
+            has_length(1),
+            f"Expected exactly one {tool.value} call in the conversation, found "
+            f"{len(thoughts)}: {[thought.input_text for thought in thoughts]!r}",
+        )
+        return self._parse_tool_arguments(thoughts[0].input_text)

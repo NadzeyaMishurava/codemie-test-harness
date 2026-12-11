@@ -1043,7 +1043,6 @@ class CreateEditAssistantPage(BasePage):
         "claude-sonnet-4-6": "Bedrock Claude Sonnet 4.6",
         "claude-sonnet-4-6-vertex": "VertexAI Claude Sonnet 4.6",
         "claude-4-5-sonnet": "Bedrock Claude 4.5 Sonnet",
-        "claude-4-5-sonnet-vertex": "VertexAI Claude Sonnet 4.5",
         "claude-sonnet-5": "Bedrock Claude Sonnet 5",
         "claude-opus-4-6-20260205": "Bedrock Claude Opus 4.6",
         "claude-opus-4-6-vertex": "VertexAI Claude Opus 4.6",

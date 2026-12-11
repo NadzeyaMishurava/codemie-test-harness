@@ -719,6 +719,14 @@ class ProjectUtils(BaseUtils):
         except Exception as e:
             logger.warning(f"Failed to delete project {project_name}: {e}")
 
+    def delete_project_with_all_members_quietly(self, project_name: str) -> None:
+        """``delete_project_with_all_members`` for a finalizer: any failure is logged and
+        never masks the test's own result."""
+        try:
+            self.delete_project_with_all_members(project_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete project {project_name}: {e}")
+
     def delete_matching_projects(
         self, name_predicate: Callable[[str], bool], search: Optional[str] = None
     ) -> int:
@@ -776,11 +784,13 @@ class ProjectUtils(BaseUtils):
         self,
         project_name: str,
         users: list[BulkAssignmentUserItem],
+        set_as_default: bool = False,
     ) -> BulkAssignmentResponse:
-        """Bulk assign users to a project."""
+        """Bulk assign users to a project; with set_as_default it also becomes their default."""
         return self.client.projects.bulk_assign_users_to_project(
             project_name=project_name,
             users=users,
+            set_as_default=set_as_default,
         )
 
     def bulk_remove_users_from_project(

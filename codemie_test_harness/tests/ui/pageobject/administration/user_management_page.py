@@ -29,6 +29,13 @@ deactivated user carries a 'Deactivated' badge under the name.
 Default project: the users list marks the stored default inside the Projects cell
 (`default-project-marker`); the User Details projects table has one 'Default' radio per project
 (`default-radio-<project>`).
+
+Bulk assign (platform admin only, UsersManagementPage.tsx renders row checkboxes and 'Bulk
+Actions' under isAdmin): select rows, 'Bulk Actions' > 'Assign to Project' opens a dialog with
+a Project select, a Role select, a 'Set as default project' checkbox (no test id, unchecked by
+default, reset on reopen) and Cancel / Assign. The 'Bulk Actions' button sits past the right
+edge of the viewport at rest; Playwright scrolls it into view on click. A successful Assign
+shows an info toast and reloads the list.
 """
 
 import re
@@ -65,6 +72,10 @@ _COLUMNS_LAID_OUT_JS = """
     return ordered && headersOrdered && inside;
 }
 """
+
+
+# POST target of the bulk add (the single-user route is '/assignment/<user id>').
+_BULK_ASSIGNMENTS_URL = re.compile(r"/v1/projects/[^/?]+/assignments(\?|$)")
 
 
 class UserManagementPage(BasePage):
@@ -204,6 +215,47 @@ class UserManagementPage(BasePage):
         """Confirmation dialog shown before a project is unassigned."""
         return self.page.get_by_role("dialog", name="Unassign from Project?")
 
+    def _row_checkbox(self, email: str):
+        """Selection checkbox of the user's row (rendered for a platform admin only)."""
+        return self._user_row(email).get_by_role("checkbox")
+
+    @property
+    def row_checkboxes(self):
+        """Selection checkboxes of all rows in the users table."""
+        return self.user_rows.get_by_role("checkbox")
+
+    @property
+    def bulk_actions_button(self):
+        """'Bulk Actions' dropdown trigger shown above the table."""
+        return self.page.get_by_role("button", name="Bulk Actions")
+
+    @property
+    def assign_to_project_menu_item(self):
+        """'Assign to Project' item of the open 'Bulk Actions' menu."""
+        return self.page.get_by_role("menuitem", name="Assign to Project", exact=True)
+
+    @property
+    def assign_to_project_dialog(self):
+        """'Assign to Project' bulk dialog."""
+        return self.page.get_by_role("dialog", name="Assign to Project")
+
+    @property
+    def set_as_default_project_checkbox(self):
+        """'Set as default project' checkbox of the Assign to Project dialog (its only checkbox)."""
+        return self.assign_to_project_dialog.get_by_role("checkbox")
+
+    @property
+    def _set_as_default_project_label(self):
+        """Clickable label of the 'Set as default project' checkbox."""
+        return self.assign_to_project_dialog.get_by_text(
+            "Set as default project", exact=True
+        )
+
+    @property
+    def set_as_default_project_text(self):
+        """Any 'Set as default project' text on the page."""
+        return self.page.get_by_text("Set as default project", exact=True)
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -335,7 +387,118 @@ class UserManagementPage(BasePage):
         expect(self._details_project_row(project)).to_be_visible(timeout=15000)
         return self
 
+    @step
+    def select_users(self, emails: list[str]):
+        """Tick the row checkbox of each listed user (the rows must be on the current page)."""
+        for email in emails:
+            expect(self._user_row(email)).to_have_count(1, timeout=15000)
+            self._row_checkbox(email).click()
+            expect(self._row_checkbox(email)).to_be_checked(timeout=5000)
+        return self
+
+    @step
+    def open_assign_to_project_dialog(self):
+        """Open 'Bulk Actions' > 'Assign to Project' for the selected users."""
+        self.bulk_actions_button.click()
+        self.assign_to_project_menu_item.click()
+        expect(self.assign_to_project_dialog).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def start_recording_bulk_assignment_requests(self):
+        """Record every POST to /v1/projects/<name>/assignments from now on, for
+        `should_have_sent_bulk_assignment_requests`, which also stops the recording."""
+        self._stop_recording_bulk_assignment_requests()
+        self._bulk_assignment_requests = []
+        self.page.on("request", self._record_bulk_assignment_request)
+        self._recording_bulk_assignments = True
+        return self
+
+    def _record_bulk_assignment_request(self, request):
+        if request.method == "POST" and _BULK_ASSIGNMENTS_URL.search(request.url):
+            self._bulk_assignment_requests.append(request.url)
+
+    def _stop_recording_bulk_assignment_requests(self):
+        if getattr(self, "_recording_bulk_assignments", False):
+            self.page.remove_listener("request", self._record_bulk_assignment_request)
+            self._recording_bulk_assignments = False
+
+    def _choose_project_in_assign_dialog(self, project: str):
+        """Pick the project in the open Assign to Project dialog and close the dropdown."""
+        dialog = self.assign_to_project_dialog
+        # The project selector is a PrimeReact MultiSelect (single value) without a test id.
+        dialog.locator(".p-multiselect").click()
+        self.page.get_by_placeholder("Search for project").fill(project)
+        option = self.page.get_by_role("option").filter(has_text=project)
+        expect(option).to_have_count(1, timeout=15000)
+        option.click()
+        # Escape would close the whole dialog; clicking its title only closes the dropdown panel.
+        dialog.get_by_text("Assign to Project", exact=True).first.click()
+
+    def _tick_set_as_default_project(self):
+        self._set_as_default_project_label.click()
+        expect(self.set_as_default_project_checkbox).to_be_checked(timeout=5000)
+
+    @step
+    def fill_assign_dialog_and_cancel(self, project: str):
+        """Pick the project, tick 'Set as default project', then leave the open Assign to
+        Project dialog with its footer Cancel button; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
+        self._tick_set_as_default_project()
+        # Popup's footer cancel button (cancelText defaults to 'Cancel', no test id here).
+        self.assign_to_project_dialog.get_by_role(
+            "button", name="Cancel", exact=True
+        ).click()
+        expect(self.assign_to_project_dialog).to_be_hidden(timeout=10000)
+        return self
+
+    @step
+    def assign_selected_users_to_project(self, project: str, set_as_default: bool):
+        """Pick the project in the open Assign to Project dialog, tick 'Set as default project'
+        when asked, and submit; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
+        if set_as_default:
+            self._tick_set_as_default_project()
+        dialog = self.assign_to_project_dialog
+        dialog.get_by_role("button", name="Assign", exact=True).click()
+        expect(dialog).to_be_hidden(timeout=15000)
+        return self
+
     # ── Assertions ────────────────────────────────────────────────────────────
+
+    @step
+    def should_see_set_as_default_project_unchecked(self):
+        """Assert the open Assign to Project dialog offers 'Set as default project', unchecked."""
+        expect(self._set_as_default_project_label).to_be_visible(timeout=10000)
+        expect(self.set_as_default_project_checkbox).not_to_be_checked(timeout=5000)
+        return self
+
+    @step
+    def should_have_sent_bulk_assignment_requests(self, count: int):
+        """Assert exactly `count` POSTs to /v1/projects/<name>/assignments were sent since
+        `start_recording_bulk_assignment_requests`, then stop recording."""
+        self.page.wait_for_load_state("networkidle", timeout=15000)
+        self._stop_recording_bulk_assignment_requests()
+        sent = list(self._bulk_assignment_requests)
+        assert len(sent) == count, (
+            f"Expected {count} bulk assignment request(s), got {len(sent)}: {sent}"
+        )
+        return self
+
+    @step
+    def should_see_bulk_assign_toast(self, text: str):
+        """Assert the info toast of a finished bulk assignment shows the text."""
+        self.toast.should_show(text, ("info",))
+        return self
+
+    @step
+    def should_not_see_bulk_assign_controls(self):
+        """Assert no row selection, no 'Bulk Actions' and no 'Set as default project' option
+        is offered on the page."""
+        expect(self.bulk_actions_button).to_have_count(0)
+        expect(self.row_checkboxes).to_have_count(0)
+        expect(self.set_as_default_project_text).to_have_count(0)
+        return self
 
     @step
     def should_see_status_confirmation(self, action: str, display_name: str):

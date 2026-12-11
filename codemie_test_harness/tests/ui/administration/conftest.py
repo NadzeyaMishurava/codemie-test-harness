@@ -50,6 +50,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
+    new_service_account,
     user_email,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
@@ -60,11 +61,40 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 logger = setup_logger(__name__)
 
 
-def _delete_project_with_members(project_utils, project_name):
-    try:
-        project_utils.delete_project_with_all_members(project_name)
-    except Exception as e:
-        logger.warning(f"Failed to delete project {project_name}: {e}")
+@dataclass(frozen=True)
+class BulkAssignMembers:
+    """Two users listed together under `listed_in`, their default; only `member` is in `target`."""
+
+    member_email: str
+    member_id: str
+    second_email: str
+    second_id: str
+    listed_in: str
+    target: str
+
+
+@pytest.fixture
+def bulk_assign_members(second_platform_user, default_project_member, user_utils):
+    """default_project_member and second_platform_user, both members of the member's project_b
+    with it as their default (so a project filter on it lists both); the target project_a has
+    only the member.
+
+    second_platform_user is set up first, so the projects (and its membership) are deleted
+    before the user is.
+    """
+    member = default_project_member
+    second = second_platform_user
+    user_utils.assign_user_to_project(second.user_id, member.project_b)
+    user_utils.set_default_project(member.user_id, member.project_b)
+    user_utils.set_default_project(second.user_id, member.project_b)
+    return BulkAssignMembers(
+        member_email=member.email,
+        member_id=member.user_id,
+        second_email=second.email,
+        second_id=second.user_id,
+        listed_in=member.project_b,
+        target=member.project_a,
+    )
 
 
 @pytest.fixture
@@ -72,7 +102,9 @@ def extra_project(request, admin_utils, project_utils):
     """A project the member is not part of yet (for the Add project dialog)."""
     name = get_random_name()
     admin_utils.create_project(name)
-    request.addfinalizer(lambda: _delete_project_with_members(project_utils, name))
+    request.addfinalizer(
+        lambda: project_utils.delete_project_with_all_members_quietly(name)
+    )
     return name
 
 
@@ -83,13 +115,16 @@ def _project_member_credentials(request, is_project_admin):
     """
     keycloak_utils = request.getfixturevalue("keycloak_utils")
     project_utils = request.getfixturevalue("project_utils")
+    user_utils = request.getfixturevalue("user_utils")
     project = request.getfixturevalue("ownership_project")
 
     # acting_credentials returns rather than yields, so the user's cleanup goes to a finalizer.
     cleanup = ExitStack()
     request.addfinalizer(cleanup.close)
     user = cleanup.enter_context(
-        new_logged_in_user(keycloak_utils, user_email("member"), admin=False)
+        new_logged_in_user(
+            keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+        )
     )
     project_utils.assign_user_to_project(
         project.name, user.user_id, is_project_admin=is_project_admin
@@ -103,6 +138,47 @@ def _project_member_credentials(request, is_project_admin):
             logger.warning(f"Failed to unassign {user.email} from {project.name}: {e}")
 
     return user.email, user.password
+
+
+def _unassign_quietly(project_utils, project_name, user):
+    try:
+        project_utils.remove_user_from_project(project_name, user.user_id)
+    except Exception as e:
+        logger.warning(f"Failed to unassign {user.email} from {project_name}: {e}")
+
+
+@pytest.fixture
+def project_service_account(
+    keycloak_utils, user_utils, project_utils, ownership_project
+):
+    """A fresh service account that is a plain member of `ownership_project`.
+
+    Unassigned and deleted before the project is torn down.
+    """
+    with new_service_account(keycloak_utils, user_email("svc"), user_utils) as account:
+        project_utils.assign_user_to_project(
+            ownership_project.name, account.user_id, is_project_admin=False
+        )
+        yield account
+        _unassign_quietly(project_utils, ownership_project.name, account)
+
+
+@pytest.fixture
+def project_regular_member(
+    keycloak_utils, user_utils, project_utils, ownership_project
+):
+    """A fresh regular user that is a plain member of `ownership_project`.
+
+    Unassigned and deleted before the project is torn down.
+    """
+    with new_logged_in_user(
+        keycloak_utils, user_email("regular"), admin=False, admin_users=user_utils
+    ) as member:
+        project_utils.assign_user_to_project(
+            ownership_project.name, member.user_id, is_project_admin=False
+        )
+        yield member
+        _unassign_quietly(project_utils, ownership_project.name, member)
 
 
 @pytest.fixture
@@ -219,7 +295,9 @@ def cli_ui_world(keycloak_utils, user_utils, admin_utils, project_utils, client)
         }
         # Registered after the users, so it runs first: projects, then users.
         for name in names:
-            cleanup.callback(_delete_project_with_members, project_utils, name)
+            cleanup.callback(
+                project_utils.delete_project_with_all_members_quietly, name
+            )
         for name in names:
             admin_utils.create_project(name)
         assert_roles_are_real(accounts["cli_unrelated_user"].client, names[0])

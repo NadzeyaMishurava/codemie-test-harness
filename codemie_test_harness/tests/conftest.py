@@ -1447,6 +1447,30 @@ def isolated_assistant(isolated_user, default_llm):
 
 
 @pytest.fixture
+def isolated_conversation(isolated_user):
+    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every one is deleted
+    after the test.
+
+    Take it after ``isolated_assistant`` so the conversation is deleted before its assistant.
+    """
+    created = []
+
+    def _create(assistant_id: str) -> str:
+        conversation_id = isolated_user.conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            isolated_user.conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
+
+
+@pytest.fixture
 def isolated_integration(isolated_user):
     """Factory: an integration of isolated_user; every one is deleted after the test.
 
@@ -3010,9 +3034,10 @@ def xwiki_basic_datasource(datasource_utils, xwiki_basic_integration, xwiki_seed
 
 @pytest.fixture(scope="function")
 def ado_work_items_datasource(datasource_utils, ado_integration, ado_seed):
-    """Create an Azure DevOps Work Items datasource for testing."""
+    """Azure DevOps Work Items datasource over the seed work items only."""
     datasource = datasource_utils.create_azure_devops_work_items_datasource(
-        setting_id=ado_integration.id
+        setting_id=ado_integration.id,
+        wiql_query=ado_seed.work_items_wiql(),
     )
     yield datasource
     if datasource:

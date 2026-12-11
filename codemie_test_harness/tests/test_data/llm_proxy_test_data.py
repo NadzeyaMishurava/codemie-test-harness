@@ -14,6 +14,7 @@
 
 """Test data for the LLM proxy endpoint tests (/v1/messages and friends)."""
 
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -79,5 +80,59 @@ REJECTED_INTEGRATION_ROWS = [
             expected_message=INTEGRATION_OTHER_PROJECT_MESSAGE,
         ),
         id="own_integration_of_another_project",
+    ),
+]
+
+# Request header that carries the CodeMie CLI version; the proxy rejects a version below
+# the backend's CODEMIE_MIN_CLI_VERSION (or one it cannot parse) with HTTP 426.
+CLI_VERSION_HEADER = "X-CodeMie-CLI"
+UNSUPPORTED_CLI_VERSION_STATUS = 426
+# Recovery hint that closes every 426 unsupported-CLI-version message.
+CLI_SELF_UPDATE_HINT = "Run: codemie self-update"
+# Install command the 426 message recommended before the self-update hint replaced it.
+LEGACY_CLI_INSTALL_HINT = "npm install"
+# The minimum version is deployment config, so it is matched by pattern, not as a literal.
+MIN_CLI_VERSION_SENTENCE_PATTERN = r"Please upgrade to CodeMie CLI \S+ or higher\."
+
+
+@dataclass(frozen=True)
+class UnsupportedCliVersionRow:
+    """One X-CodeMie-CLI value the proxy must reject with HTTP 426.
+
+    header: value sent in X-CodeMie-CLI.
+    installed_in_detail: version the 426 detail quotes as installed. The proxy quotes the
+        parsed version for a valid one and the raw header for one it cannot parse.
+    """
+
+    header: str
+    installed_in_detail: str
+
+
+def unsupported_cli_version_detail_pattern(installed: str) -> str:
+    """Full 426 detail: installed version, minimum-version sentence, self-update hint."""
+    return (
+        rf"^Unsupported CodeMie CLI version '{re.escape(installed)}'\. "
+        rf"{MIN_CLI_VERSION_SENTENCE_PATTERN} "
+        rf"{re.escape(CLI_SELF_UPDATE_HINT)}$"
+    )
+
+
+UNSUPPORTED_CLI_VERSION_ROWS = [
+    pytest.param(
+        UnsupportedCliVersionRow(
+            header="codemie-cli/0.0.1", installed_in_detail="0.0.1"
+        ),
+        id="prefixed_version_below_minimum",
+    ),
+    pytest.param(
+        UnsupportedCliVersionRow(header="0.0.1", installed_in_detail="0.0.1"),
+        id="plain_version_below_minimum",
+    ),
+    pytest.param(
+        UnsupportedCliVersionRow(
+            header="codemie-cli/not-a-version",
+            installed_in_detail="codemie-cli/not-a-version",
+        ),
+        id="unparseable_version",
     ),
 ]

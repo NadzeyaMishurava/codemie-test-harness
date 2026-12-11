@@ -12,12 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
+
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.workflows.base_workflow_form_page import (
     BaseWorkflowFormPage,
 )
+
+
+# The integrations list the editor loads for its tool and assistant nodes.
+INTEGRATIONS_URL_PATTERN = re.compile(r"/v1/settings/user/available(\?.*)?$")
 
 
 class EditWorkflowPage(BaseWorkflowFormPage):
@@ -31,6 +37,7 @@ class EditWorkflowPage(BaseWorkflowFormPage):
 
     def __init__(self, page):
         super().__init__(page)
+        self._held_integrations_routes = []
 
     # ====================
     # PROPERTIES
@@ -46,10 +53,17 @@ class EditWorkflowPage(BaseWorkflowFormPage):
     # ====================
 
     @step
-    def navigate_to(self, workflow_id: str):
-        """Navigate to the Edit Workflow page with workflow ID."""
+    def navigate_to(self, workflow_id: str, wait_for_network_idle: bool = True):
+        """Navigate to the Edit Workflow page with workflow ID.
+
+        Pass ``wait_for_network_idle=False`` while a request is held (the network never
+        goes idle then); the method waits for the canvas instead.
+        """
         url = f"{self.page_url}/{workflow_id}/edit"
         self.page.goto(url)
+        if not wait_for_network_idle:
+            expect(self.canvas).to_be_visible()
+            return
         # Wait for the visual editor canvas to finish loading before returning
         self.wait_for_page_load()
 
@@ -70,6 +84,29 @@ class EditWorkflowPage(BaseWorkflowFormPage):
         self.click_save()
         noun = "warning" if count == 1 else "warnings"
         self.toast.should_show(f"Workflow saved with {count} {noun}", ("info",))
+        return self
+
+    @step
+    def hold_integrations_requests(self):
+        """Hold every integrations-list request until ``release_held_integrations_requests``,
+        so the editor opens a node before its integrations have loaded."""
+        self.page.route(
+            INTEGRATIONS_URL_PATTERN,
+            lambda route: self._held_integrations_routes.append(route),
+        )
+        return self
+
+    @step
+    def release_held_integrations_requests(self):
+        """Let the held integrations-list requests through, wait for the last answer and
+        stop holding new ones."""
+        held, self._held_integrations_routes = self._held_integrations_routes, []
+        if held:
+            with self.page.expect_response(INTEGRATIONS_URL_PATTERN):
+                for route in held:
+                    route.continue_()
+        # Unrouting also lets through any request held after the list was taken.
+        self.page.unroute(INTEGRATIONS_URL_PATTERN)
         return self
 
     # ====================

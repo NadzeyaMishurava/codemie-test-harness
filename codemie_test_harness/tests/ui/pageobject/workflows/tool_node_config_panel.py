@@ -276,6 +276,16 @@ class ToolNodeConfigPanel(BasePage):
         return self
 
     @step
+    def should_have_tool_bound(self, tool_name: str):
+        """Assert the panel shows ``tool_name`` as the node's tool.
+
+        The panel renders the tool card only once the toolkits have loaded, so this also
+        waits until the form has built its toolkit from the stored node.
+        """
+        expect(self.config_panel).to_contain_text(tool_name)
+        return self
+
+    @step
     def should_have_integration_selected(self, integration_alias: str):
         """Assert the toolkit-level integration dropdown shows the given integration.
 
@@ -461,6 +471,13 @@ class ToolNodeConfigPanel(BasePage):
         """Fill the Code textarea with the provided text."""
         self.code_field.click()
         self.code_field.fill(code_text)
+        return self
+
+    @step
+    def fill_tool_argument(self, label: str, value: str):
+        """Replace the value of the bound tool's argument field labelled ``label``."""
+        field = self.tool_configuration_region.get_by_label(label)
+        field.fill(value)
         return self
 
     @step

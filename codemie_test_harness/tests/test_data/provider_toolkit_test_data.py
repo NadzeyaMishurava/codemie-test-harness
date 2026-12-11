@@ -36,10 +36,29 @@ def default_repositories_json() -> str:
         {
             "repo": {
                 "repo_url": CredentialsManager.get_parameter("GITLAB_PROJECT"),
-                "token": CredentialsManager.get_parameter("GITLAB_TOKEN"),
                 "branch": PROVIDER_DEFAULT_BRANCH,
             }
         }
+    )
+
+
+def default_repository_tokens_json() -> str:
+    """The `repository_tokens` value: the access token for the `repo` key of
+    `default_repositories_json()`. The token lives in this separate Secret
+    parameter; `repositories` rejects a `token` field.
+    """
+    return json.dumps({"repo": CredentialsManager.get_parameter("GITLAB_TOKEN")})
+
+
+def provider_payload_with_default_repositories(base_payload: dict) -> dict:
+    """Return a copy of an AICE provider payload whose `repositories` and
+    `repository_tokens` default to the GitLab project the suite indexes.
+    """
+    payload = provider_payload_with_default_value(
+        base_payload, "repositories", default_repositories_json()
+    )
+    return provider_payload_with_default_value(
+        payload, "repository_tokens", default_repository_tokens_json()
     )
 
 

@@ -17,6 +17,7 @@ import json
 import pytest
 from hamcrest import (
     assert_that,
+    contains_string,
     equal_to,
     only_contains,
     greater_than_or_equal_to,
@@ -35,6 +36,19 @@ from codemie_sdk.models.user import (
     CodeMieUserDetail,
     PaginatedUserListResponse,
 )
+from requests import HTTPError
+
+from codemie_test_harness.tests.test_data.user_list_visibility_test_data import (
+    PLAIN_MEMBER_ALLOWED_SCOPE_IDS,
+    PLAIN_MEMBER_ALLOWED_SCOPES,
+    PLAIN_MEMBER_DENIED_SCOPE_IDS,
+    PLAIN_MEMBER_DENIED_SCOPES,
+    PROJECT_ADMIN_DENIED_SCOPE_IDS,
+    PROJECT_ADMIN_DENIED_SCOPES,
+    SERVICE_ACCOUNT_USER_TYPE,
+    UserListScope,
+)
+from codemie_test_harness.tests.utils.user_utils import UserUtils
 
 
 @pytest.mark.user
@@ -389,4 +403,145 @@ def test_admin_user_has_required_permissions(user_utils):
         detail.is_admin,
         equal_to(True),
         "Admin detail endpoint should confirm is_admin flag for admin user",
+    )
+
+
+@pytest.mark.user
+@pytest.mark.prod_regression
+@pytest.mark.api
+def test_project_admin_lists_only_service_accounts_of_their_project(
+    service_account_scene,
+):
+    # @case enable-project-managers-manage-budgets_TC_001
+    scene = service_account_scene
+    project_admin_utils = UserUtils(scene.project_admin.client)
+    scope = UserListScope(("own",), SERVICE_ACCOUNT_USER_TYPE)
+
+    response = project_admin_utils.list_admin_users(
+        filters=scope.filters(scene.project, scene.foreign_project)
+    )
+
+    # Another project's service account and the project's regular members must stay out.
+    assert_that(
+        [user.id for user in response.data],
+        equal_to([scene.service_account.user_id]),
+        "A project admin must get exactly the service account of their project",
+    )
+    assert_that(
+        response.data,
+        only_contains(has_property("user_type", SERVICE_ACCOUNT_USER_TYPE)),
+        "Every listed account must be a service account",
+    )
+    assert_that(
+        response.pagination.total,
+        equal_to(1),
+        "The total must count only the service account of the project",
+    )
+
+
+@pytest.mark.user
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "scope", PROJECT_ADMIN_DENIED_SCOPES, ids=PROJECT_ADMIN_DENIED_SCOPE_IDS
+)
+def test_project_admin_cannot_list_users_of_project_they_do_not_administer(
+    service_account_scene, scope
+):
+    # @case enable-project-managers-manage-budgets_TC_002
+    scene = service_account_scene
+    project_admin_utils = UserUtils(scene.project_admin.client)
+
+    with pytest.raises(HTTPError) as refused:
+        project_admin_utils.list_admin_users(
+            filters=scope.filters(scene.project, scene.foreign_project)
+        )
+
+    assert_that(
+        refused.value.response.status_code,
+        equal_to(403),
+        "Listing a project the caller does not administer must be refused with 403",
+    )
+    assert_that(
+        UserUtils.error_text(refused.value),
+        contains_string(scope.denial),
+        "The refusal must name the rule that applied",
+    )
+
+
+@pytest.mark.user
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "scope", PLAIN_MEMBER_DENIED_SCOPES, ids=PLAIN_MEMBER_DENIED_SCOPE_IDS
+)
+def test_plain_member_cannot_list_service_accounts(service_account_scene, scope):
+    # @case enable-project-managers-manage-budgets_TC_003
+    scene = service_account_scene
+    member_utils = UserUtils(scene.plain_member.client)
+
+    with pytest.raises(HTTPError) as refused:
+        member_utils.list_admin_users(
+            filters=scope.filters(scene.project, scene.foreign_project)
+        )
+
+    assert_that(
+        refused.value.response.status_code,
+        equal_to(403),
+        "Listing service accounts without administering the project must be refused with 403",
+    )
+    assert_that(
+        UserUtils.error_text(refused.value),
+        contains_string(scope.denial),
+        "The refusal must say service accounts are listed by project admins only",
+    )
+
+
+@pytest.mark.user
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "scope", PLAIN_MEMBER_ALLOWED_SCOPES, ids=PLAIN_MEMBER_ALLOWED_SCOPE_IDS
+)
+def test_plain_member_user_listing_excludes_service_accounts(
+    user_utils, service_account_scene, scope
+):
+    # @case enable-project-managers-manage-budgets_TC_004
+    scene = service_account_scene
+    member_utils = UserUtils(scene.plain_member.client)
+    filters = scope.filters(scene.project, scene.foreign_project)
+
+    # Searching by e-mail picks out the one account, so its absence cannot come from paging.
+    seen_by_platform_admin = user_utils.list_admin_users(
+        search=scene.service_account.email
+    )
+    service_account_for_member = member_utils.list_admin_users(
+        search=scene.service_account.email, filters=filters
+    )
+    regular_member_for_member = member_utils.list_admin_users(
+        search=scene.regular_member.email, filters=filters
+    )
+
+    assert_that(
+        seen_by_platform_admin.data,
+        has_item(
+            has_properties(
+                id=scene.service_account.user_id, user_type=SERVICE_ACCOUNT_USER_TYPE
+            )
+        ),
+        "Control: a platform admin must see the service account",
+    )
+    assert_that(
+        [user.id for user in regular_member_for_member.data],
+        has_item(scene.regular_member.user_id),
+        "Control: the plain member must still see regular users",
+    )
+    assert_that(
+        service_account_for_member.data,
+        empty(),
+        "A plain member's listing must not hold the service account",
+    )
+    assert_that(
+        service_account_for_member.pagination.total,
+        equal_to(0),
+        "A plain member's total must not count the service account",
     )

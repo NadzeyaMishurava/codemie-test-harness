@@ -51,7 +51,10 @@ from requests import HTTPError
 from codemie_test_harness.tests.test_data.scheduler_patch_test_data import (
     enabled_scheduler_credential_values,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.base_utils import get_random_name, poll_until
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
@@ -66,28 +69,45 @@ class OwnedScheduler:
     owner_client: CodeMieClient
 
 
+def _wait_until_member(user, project_name):
+    """Wait until every replica's cached profile of ``user`` lists ``project_name``.
+
+    Settings calls check project access against that cached profile, not the database,
+    so a grant that GET /v1/projects already shows can still be rejected with 403.
+    """
+    wait_until_profile(
+        user.client,
+        lambda profile: project_name in profile["applications"],
+        f"membership of {project_name}",
+    )
+
+
 @pytest.fixture
 def shared_project(platform_user, second_platform_user, project, user_utils):
     """A project both plain members belong to, without project admin rights.
 
     The users are requested before ``project`` so they outlive its teardown, which
-    unassigns every member before deleting the project.
+    unassigns every member before deleting the project. The grants are waited for on
+    every replica, so the members' own settings calls are not rejected with 403.
     """
     shared = project()
     for member in (platform_user, second_platform_user):
         user_utils.assign_user_to_project(
             member.user_id, shared.name, is_project_admin=False
         )
+    for member in (platform_user, second_platform_user):
+        _wait_until_member(member, shared.name)
     return shared
 
 
 @pytest.fixture
 def member_project(platform_user, project, user_utils):
-    """A project platform_user belongs to as a plain member."""
+    """A project platform_user belongs to as a plain member, effective on every replica."""
     member = project()
     user_utils.assign_user_to_project(
         platform_user.user_id, member.name, is_project_admin=False
     )
+    _wait_until_member(platform_user, member.name)
     return member
 
 
@@ -213,7 +233,15 @@ def _credential_pairs(client: CodeMieClient, integration_id: str) -> list[tuple]
 
 
 def _is_enabled(client: CodeMieClient, scheduler_id: str) -> bool:
-    scheduler = SchedulerUtils(client).find_scheduler(scheduler_id)
+    # The list filters by the caller's cached project memberships; a replica whose cache
+    # still lacks a fresh grant leaves the row out for a moment, so poll until it shows.
+    utils = SchedulerUtils(client)
+    scheduler = poll_until(
+        lambda: utils.find_scheduler(scheduler_id),
+        lambda row: row is not None,
+        timeout=60,
+        interval=2,
+    )
     assert_that(
         scheduler, is_(not_none()), "The scheduler must be in its owner's list."
     )

@@ -36,20 +36,31 @@ Covers:
     TC-15  Defaults of different users in the same project are independent
     TC-16  A new default can be set after the previous default membership was removed
     TC-17  Setting a default for an unknown user is rejected (404)
+
+The bulk add with 'Set as default' (POST /v1/projects/{name}/assignments) is covered by the
+tests marked with an `@case` comment at the end of the module.
 """
 
 import pytest
+from codemie_sdk.models.project import BulkAssignmentUserItem
 from hamcrest import (
     assert_that,
     contains_exactly,
+    contains_string,
     equal_to,
     greater_than_or_equal_to,
     has_item,
     is_in,
     not_,
 )
+from requests import HTTPError
 
+from codemie_test_harness.tests.test_data.bulk_assign_default_project_test_data import (
+    ACCESS_DENIED_MESSAGE,
+    INVALID_BULK_BATCHES,
+)
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_utils import UserUtils
 
 
@@ -543,4 +554,302 @@ def test_mixed_case_email_user_gets_one_membership_and_one_default_project(
         events.data[0].entity_id,
         equal_to(email),
         "project.created must carry the application's real (mixed-case) name as entity_id",
+    )
+
+
+def _results(response):
+    """(user_id, action, is_project_admin, is_default) of every bulk result, in response order."""
+    return [
+        (r.user_id, r.action, r.is_project_admin, r.is_default)
+        for r in response.results
+    ]
+
+
+# @case allow-setting-the-default-project_TC_001
+@pytest.mark.user
+@pytest.mark.parametrize(
+    "stored_role", [False, True], ids=["existing member", "existing project admin"]
+)
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_bulk_add_with_set_as_default_sets_default_for_new_and_existing_members(
+    user_utils, project_utils, second_platform_user, default_project_member, stored_role
+):
+    """One bulk request with 'Set as default' adds the new user with the requested role,
+    keeps the existing member's stored role, and makes the project the only default of both;
+    the previous default stays an ordinary membership. Repeating it changes nothing."""
+    member = default_project_member
+    new_user_id = second_platform_user.user_id
+    user_utils.update_user_project_role(member.user_id, member.project_a, stored_role)
+    user_utils.set_default_project(member.user_id, member.project_b)
+    users = [
+        BulkAssignmentUserItem(user_id=new_user_id, is_project_admin=stored_role),
+        BulkAssignmentUserItem(
+            user_id=member.user_id, is_project_admin=not stored_role
+        ),
+    ]
+
+    response = project_utils.bulk_assign_users_to_project(
+        member.project_a, users, set_as_default=True
+    )
+
+    assert_that(
+        _results(response),
+        contains_exactly(
+            (new_user_id, "assigned", stored_role, True),
+            (member.user_id, "updated", stored_role, True),
+        ),
+        "New user is assigned with the requested role, the existing member keeps its role; "
+        "both are marked default, in request order",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(member.project_a),
+        "The target project must be the new user's only default",
+    )
+    assert_that(
+        user_utils.get_default_project_names(member.user_id),
+        contains_exactly(member.project_a),
+        "The target project must replace the member's previous default",
+    )
+    member_projects = {
+        p.project_name: p for p in user_utils.get_user_projects(member.user_id)
+    }
+    assert_that(
+        member.project_b,
+        is_in(member_projects),
+        "The previous default must remain a membership",
+    )
+    assert_that(
+        member_projects[member.project_b].is_default,
+        equal_to(False),
+        "The previous default must lose the default flag",
+    )
+
+    repeated = project_utils.bulk_assign_users_to_project(
+        member.project_a, users, set_as_default=True
+    )
+
+    assert_that(
+        _results(repeated),
+        contains_exactly(
+            (new_user_id, "updated", stored_role, True),
+            (member.user_id, "updated", stored_role, True),
+        ),
+        "A repeated request only reports both users as updated defaults",
+    )
+    assert_that(
+        user_utils.get_user_project_names(new_user_id).count(member.project_a),
+        equal_to(1),
+        "The repeat must not duplicate the new user's membership",
+    )
+    assert_that(
+        user_utils.get_user_project_names(member.user_id).count(member.project_a),
+        equal_to(1),
+        "The repeat must not duplicate the member's membership",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(member.project_a),
+        "The repeat must leave the new user with one default",
+    )
+    assert_that(
+        user_utils.get_default_project_names(member.user_id),
+        contains_exactly(member.project_a),
+        "The repeat must leave the member with one default",
+    )
+    assert_that(
+        UserUtils(member.client).get_default_project_names_from_profile(),
+        contains_exactly(member.project_a),
+        "The member's own profile must show the new default",
+    )
+    assert_that(
+        UserUtils(second_platform_user.client).get_default_project_names_from_profile(),
+        contains_exactly(member.project_a),
+        "The new user's own profile must show the new default",
+    )
+
+
+# @case allow-setting-the-default-project_TC_002
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_bulk_add_without_set_as_default_keeps_defaults(
+    user_utils, project_utils, second_platform_user, default_project_member
+):
+    """Without 'Set as default' the bulk add upserts as before: the new user is assigned, the
+    existing member gets the requested role, nobody is marked default and the stored
+    default stays."""
+    member = default_project_member
+    new_user_id = second_platform_user.user_id
+    user_utils.set_default_project(member.user_id, member.project_b)
+
+    response = project_utils.bulk_assign_users_to_project(
+        member.project_a,
+        [
+            BulkAssignmentUserItem(user_id=new_user_id, is_project_admin=False),
+            BulkAssignmentUserItem(user_id=member.user_id, is_project_admin=True),
+        ],
+    )
+
+    assert_that(
+        _results(response),
+        contains_exactly(
+            (new_user_id, "assigned", False, False),
+            (member.user_id, "updated", True, False),
+        ),
+        "Without the flag no result is a default and the existing member's role is overwritten",
+    )
+    assert_that(
+        user_utils.get_default_project_names(member.user_id),
+        contains_exactly(member.project_b),
+        "The member's stored default must not change",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(second_platform_user.email),
+        "The new user must keep the reported (personal) default",
+    )
+
+
+# @case allow-setting-the-default-project_TC_003
+@pytest.mark.user
+@pytest.mark.parametrize(
+    "invalid_bulk_batch",
+    [batch.kind for batch in INVALID_BULK_BATCHES],
+    indirect=True,
+)
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_invalid_bulk_add_with_set_as_default_writes_nothing(
+    user_utils,
+    project_utils,
+    second_platform_user,
+    default_project_member,
+    invalid_bulk_batch,
+):
+    """A rejected bulk add with 'Set as default' adds no membership and changes no default,
+    also for the valid user in the same batch."""
+    member = default_project_member
+    batch = invalid_bulk_batch
+    batch_user_id = second_platform_user.user_id
+    # Give the batch user a stored default outside the batch target, so a rejection that
+    # cleared it would show (the fallback would report the personal project instead).
+    user_utils.assign_user_to_project(batch_user_id, member.project_b)
+    user_utils.set_default_project(batch_user_id, member.project_b)
+    assert_that(
+        user_utils.get_default_project_names(batch_user_id),
+        contains_exactly(member.project_b),
+        "Precondition: the batch user's stored default is set",
+    )
+
+    with pytest.raises(HTTPError) as error:
+        project_utils.bulk_assign_users_to_project(
+            batch.project_name, batch.users, set_as_default=True
+        )
+
+    assert_that(
+        error.value.response.status_code,
+        equal_to(batch.expected.expected_status),
+        f"Status of the rejected batch ({batch.expected.kind})",
+    )
+    assert_that(
+        UserUtils.error_text(error.value),
+        contains_string(batch.expected.message),
+        f"Error message of the rejected batch ({batch.expected.kind})",
+    )
+    assert_that(
+        user_utils.get_user_project_names(batch_user_id),
+        not_(has_item(batch.project_name)),
+        "The valid user of the batch must not be added",
+    )
+    assert_that(
+        user_utils.get_default_project_names(batch_user_id),
+        contains_exactly(member.project_b),
+        "The batch user's stored default must survive the rejection",
+    )
+
+
+# @case allow-setting-the-default-project_TC_004
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_project_admin_cannot_bulk_add_with_set_as_default(
+    user_utils, second_platform_user, default_project_member, fresh_project_admin_client
+):
+    """A project admin is refused 'Set as default' with 403 'Access denied' and nothing is
+    written; the same bulk add without the flag still works for them."""
+    member = default_project_member
+    new_user_id = second_platform_user.user_id
+    project_admin_utils = ProjectUtils(fresh_project_admin_client)
+    users = [BulkAssignmentUserItem(user_id=new_user_id, is_project_admin=False)]
+
+    with pytest.raises(HTTPError) as error:
+        project_admin_utils.bulk_assign_users_to_project(
+            member.project_a, users, set_as_default=True
+        )
+
+    assert_that(
+        error.value.response.status_code,
+        equal_to(403),
+        "'Set as default' must be forbidden for a project admin",
+    )
+    assert_that(
+        UserUtils.error_text(error.value),
+        contains_string(ACCESS_DENIED_MESSAGE),
+        "The refusal must be the access-denied error",
+    )
+    assert_that(
+        user_utils.get_user_project_names(new_user_id),
+        not_(has_item(member.project_a)),
+        "A refused request must not add the user",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(second_platform_user.email),
+        "A refused request must not change the user's default",
+    )
+
+    response = project_admin_utils.bulk_assign_users_to_project(member.project_a, users)
+
+    assert_that(
+        _results(response),
+        contains_exactly((new_user_id, "assigned", False, False)),
+        "The regular bulk add must keep working for a project admin",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(second_platform_user.email),
+        "The regular bulk add must not change the user's default",
+    )
+
+
+# @case allow-setting-the-default-project_TC_004
+@pytest.mark.user
+@pytest.mark.parametrize("actor_project_utils", ["admin", "maintainer"], indirect=True)
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_admin_and_maintainer_can_bulk_add_with_set_as_default(
+    user_utils, second_platform_user, default_project_member, actor_project_utils
+):
+    """Platform admin and maintainer may use 'Set as default': the user is assigned and the
+    project becomes their default."""
+    member = default_project_member
+    new_user_id = second_platform_user.user_id
+
+    response = actor_project_utils.bulk_assign_users_to_project(
+        member.project_a,
+        [BulkAssignmentUserItem(user_id=new_user_id, is_project_admin=False)],
+        set_as_default=True,
+    )
+
+    assert_that(
+        _results(response),
+        contains_exactly((new_user_id, "assigned", False, True)),
+        "The actor's request must assign the user and mark the project default",
+    )
+    assert_that(
+        user_utils.get_default_project_names(new_user_id),
+        contains_exactly(member.project_a),
+        "The target project must become the user's default",
     )

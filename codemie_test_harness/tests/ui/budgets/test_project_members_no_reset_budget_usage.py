@@ -95,7 +95,7 @@ def test_members_page_has_no_reset_budget_usage_control(
     details_page.open_members_tab()
     members.should_show_allocation_column()
     members.should_show_override_control(member_email)
-    allocation_before = members.allocation_text(member_email)
+    limit_before = members.allocated_limit_text(member_email)
     stored_before = budget_utils.get_member_allocation(platform_budget_id, member_id)
 
     modal = members.open_override_modal(member_email)
@@ -105,7 +105,7 @@ def test_members_page_has_no_reset_budget_usage_control(
     modal.cancel()
 
     modal.should_be_closed()
-    members.should_show_allocation_text(member_email, allocation_before)
+    members.should_show_allocated_limit(member_email, limit_before)
     stored_after = budget_utils.get_member_allocation(platform_budget_id, member_id)
     assert_that(
         stored_after["allocation_mode"],

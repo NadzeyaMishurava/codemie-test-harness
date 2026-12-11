@@ -18,10 +18,13 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
 
+from requests import HTTPError
+
 from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
     SEED_PROMPT,
     SKILL_FOLDER_ID_LENGTH,
     SKILL_FOLDER_PREFIX,
+    TURN_RUNNING_REASON,
     BundleFile,
 )
 from codemie_test_harness.tests.utils.workspace_script_utils import build_file_token
@@ -60,13 +63,39 @@ def send_message(assistant_utils, assistant, conversation_id: str) -> str:
     )
 
 
+def is_turn_running_rejection(error: HTTPError) -> bool:
+    """Whether the request was refused because another answer is running in the conversation."""
+    response = error.response
+    if response is None or response.status_code != 409:
+        return False
+    try:
+        details = response.json()["error"]["details"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(details, dict) and details.get("reason") == TURN_RUNNING_REASON
+
+
 def send_messages_in_parallel(
     assistant_utils, assistant, conversation_id: str, count: int
-) -> list[str]:
-    """Send ``count`` messages at the same moment in one conversation and return the replies."""
+) -> tuple[list[str], list[HTTPError]]:
+    """Send ``count`` messages at the same moment in one conversation.
+
+    One conversation runs one answer at a time: a request that arrives while another
+    answer runs is refused with 409 ``turn_running``. Returns the replies and those
+    refusals; any other error is raised.
+    """
+    replies: list[str] = []
+    refusals: list[HTTPError] = []
     with ThreadPoolExecutor(max_workers=count) as pool:
         futures = [
             pool.submit(send_message, assistant_utils, assistant, conversation_id)
             for _ in range(count)
         ]
-        return [future.result() for future in futures]
+        for future in futures:
+            try:
+                replies.append(future.result())
+            except HTTPError as error:
+                if not is_turn_running_rejection(error):
+                    raise
+                refusals.append(error)
+    return replies, refusals

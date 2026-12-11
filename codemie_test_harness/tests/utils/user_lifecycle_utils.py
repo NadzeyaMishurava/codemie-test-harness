@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from typing import Iterator, NamedTuple, Optional
 
 from codemie_sdk import CodeMieClient
+from hamcrest import assert_that, equal_to
 
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
@@ -96,6 +97,43 @@ def new_user(
             logger.warning(f"Failed to delete user {email}: {e}")
 
 
+def delete_user_records(
+    user_lifecycle: UserLifecycleUtils,
+    email: str,
+    admin_users,
+    user_id: Optional[str],
+    *,
+    strict: bool = False,
+    identity: bool = True,
+    kind: str = "user",
+) -> None:
+    """Delete the backend record of a signed-in user by id, then (when `identity`) the user itself.
+
+    On an auth-server stand `delete_user` removes the identity only, so the record the first
+    sign-in created is deleted by id through the admin client (`admin_users`, the UserUtils
+    of a platform admin) first. Local auth needs no extra step: its `delete_user` removes the
+    backend record. No `user_id` (the sign-in never succeeded) leaves the identity cleanup
+    alone. Both steps run even when the first fails; `strict` raises the first failure
+    afterwards, otherwise each is logged.
+    """
+    first_error = None
+    steps = []
+    if user_id is not None and not isinstance(user_lifecycle, LocalUserUtils):
+        steps.append(
+            lambda: LocalUserUtils(admin_users.client).delete_user_by_id(user_id)
+        )
+    if identity:
+        steps.append(lambda: user_lifecycle.delete_user(email))
+    for step in steps:
+        try:
+            step()
+        except Exception as e:
+            first_error = first_error or e
+            logger.warning(f"Failed to delete {kind} {email}: {e}")
+    if strict and first_error:
+        raise first_error
+
+
 @contextmanager
 def new_logged_in_user(
     user_lifecycle: UserLifecycleUtils,
@@ -104,12 +142,79 @@ def new_logged_in_user(
     admin: bool,
     project_name: Optional[str] = None,
     strict: bool = False,
+    admin_users=None,
 ) -> Iterator[LoggedInUser]:
-    """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails."""
+    """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails.
+
+    The sign-in creates a backend record that `delete_user` does not remove on an auth-server
+    stand. Pass `admin_users` (the UserUtils of a platform admin) to delete that record by id
+    too; it goes before the identity, and only when the sign-in produced a user id. Without
+    it the cleanup is the identity delete alone.
+    """
     with new_user(
         user_lifecycle, email, admin=admin, project_name=project_name, strict=strict
     ) as password:
+        user_id = None
+        try:
+            user_client = get_client(username=email, password=password)
+            user_id = user_client.users.about_me().user_id
+            yield LoggedInUser(email, password, user_id, user_client)
+        finally:
+            # Inside new_user's block, so new_user's own identity delete still runs after it.
+            if admin_users is not None:
+                delete_user_records(
+                    user_lifecycle,
+                    email,
+                    admin_users,
+                    user_id,
+                    strict=strict,
+                    identity=False,
+                )
+
+
+@contextmanager
+def new_service_account(
+    user_lifecycle: UserLifecycleUtils,
+    email: str,
+    admin_users,
+    *,
+    strict: bool = False,
+) -> Iterator[LoggedInUser]:
+    """Create a service account, sign it in once, yield a LoggedInUser, delete it on leaving.
+
+    The account has the `service_account` user type from its first sign-in and no personal
+    project, so it belongs to no project until a test assigns one. The first sign-in creates
+    its backend record; `admin_users` (the UserUtils of a platform admin) then confirms the
+    stored type, so a test never runs against an account of another kind. The account is
+    deleted even when the sign-in or the check fails.
+
+    On an auth-server stand `delete_user` removes the identity only, so the backend record the
+    first sign-in created is deleted by id through the admin client first, as the
+    orphaned-creator budget fixture does. The id is known only once the sign-in succeeded; a
+    partly provisioned account gets the identity cleanup alone. Local auth needs no extra step:
+    its `delete_user` removes the backend record. Both steps run even when the first fails;
+    `strict` raises the first failure afterwards, otherwise each is logged.
+    """
+    user_id = None
+    try:
+        # Inside the try: a failure after the account is created must still reach delete_user.
+        password = user_lifecycle.create_platform_user_of_type(
+            email, "service_account", personal_project=False
+        )
         user_client = get_client(username=email, password=password)
-        yield LoggedInUser(
-            email, password, user_client.users.about_me().user_id, user_client
+        user_id = user_client.users.about_me().user_id
+        assert_that(
+            admin_users.get_admin_user(user_id).user_type,
+            equal_to("service_account"),
+            f"{email} must be stored as a service account",
+        )
+        yield LoggedInUser(email, password, user_id, user_client)
+    finally:
+        delete_user_records(
+            user_lifecycle,
+            email,
+            admin_users,
+            user_id,
+            strict=strict,
+            kind="service account",
         )

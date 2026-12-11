@@ -25,6 +25,9 @@ Covered cases:
     TC-008  Rows with a different reset window are excluded, mixed periods null the limit
     TC-009  A member in two linked projects is counted once, both spends are in the total
     TC-011  Cost center spend equals the sum of its projects' spend after real spend
+
+GET /v1/admin/cost-centers/{costCenterId}/project-budgets lists the budget of each linked
+project on its own, with its own reset window. Its tests are tagged with ``@case`` comments.
 """
 
 import logging
@@ -34,11 +37,13 @@ from hamcrest import (
     all_of,
     assert_that,
     close_to,
+    contains_exactly,
     contains_inanyorder,
     empty,
     equal_to,
     greater_than,
     greater_than_or_equal_to,
+    has_properties,
     is_,
     less_than_or_equal_to,
     none,
@@ -49,6 +54,8 @@ from codemie_test_harness.tests.test_data.budget_test_data import budget_chat_pr
 from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
     AMOUNT_TOLERANCE,
     DEFAULT_RESET_WINDOW,
+    LINKED_PROJECT_PLATFORM_AND_CLI,
+    LINKED_PROJECT_PLATFORM_ONLY,
     PROJECT_A_ALL_CATEGORIES,
     PROJECT_A_PLATFORM_ONLY,
     PROJECT_B_PLATFORM_AND_CLI,
@@ -59,6 +66,7 @@ from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
     SPEND_ROUNDING_TOLERANCE,
     SPENDING_PLATFORM_ONLY,
 )
+from codemie_test_harness.tests.utils.cost_center_utils import CostCenterUtils
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 logger = logging.getLogger(__name__)
@@ -430,4 +438,105 @@ def test_rollup_spend_equals_sum_of_project_spend_after_real_spend_and_collectio
             SPEND_ROUNDING_TOLERANCE,
         ),
         "Platform spend must equal the sum of both projects' own platform spend.",
+    )
+
+
+def _budget_item(category: str, duration: str, amounts: dict):
+    """Matcher of one budgets[] item: its category, its own reset window and its amounts."""
+    return has_properties(
+        budget_category=category,
+        budget_duration=duration,
+        max_budget=close_to(amounts[category]["max_budget"], AMOUNT_TOLERANCE),
+        soft_budget=close_to(amounts[category]["soft_budget"], AMOUNT_TOLERANCE),
+    )
+
+
+# @case cost-center-detail-per-project_TC_001
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.api
+def test_project_budgets_list_returns_each_linked_project_with_its_own_period_ordered_by_name(
+    cost_center, cost_center_budget_projects, cost_center_utils
+):
+    # Steps:
+    # 1. Link three projects to a cost center: A (platform and CLI, 30d), B (platform, 7d)
+    #    and C without a budget
+    # 2. Read the project-budgets list as a platform admin
+    # 3. Check the entries of A and B: assigned, each budget with its own amounts and period
+    # 4. Check the entry of C: listed, unassigned, no budgets
+
+    # Step 1: link the projects
+    cc_id = cost_center()
+    budget_a = cost_center_budget_projects.create(
+        cc_id, LINKED_PROJECT_PLATFORM_AND_CLI, budget_duration=DEFAULT_RESET_WINDOW
+    )
+    budget_b = cost_center_budget_projects.create(
+        cc_id, LINKED_PROJECT_PLATFORM_ONLY, budget_duration=SHORT_RESET_WINDOW
+    )
+    name_c = cost_center_budget_projects.create_without_budget(cc_id)
+    name_a, name_b = budget_a.project_name, budget_b.project_name
+
+    # Step 2: read the list
+    summaries = cost_center_utils.wait_until_projects_assigned(cc_id, [name_a, name_b])
+
+    assert_that(
+        [s.project_name for s in summaries],
+        equal_to(sorted([name_a, name_b, name_c])),
+        "The list must hold exactly the linked projects, ordered by project name.",
+    )
+
+    # Step 3: entries of A and B
+    entry_a = cost_center_utils.project_summary(summaries, name_a)
+    assert_that(entry_a.budget_state, equal_to("assigned"))
+    assert_that(
+        entry_a.budgets,
+        contains_inanyorder(
+            _budget_item(
+                "platform", DEFAULT_RESET_WINDOW, LINKED_PROJECT_PLATFORM_AND_CLI
+            ),
+            _budget_item("cli", DEFAULT_RESET_WINDOW, LINKED_PROJECT_PLATFORM_AND_CLI),
+        ),
+        "Project A must list its platform and CLI budgets, each with the 30d period.",
+    )
+    entry_b = cost_center_utils.project_summary(summaries, name_b)
+    assert_that(entry_b.budget_state, equal_to("assigned"))
+    assert_that(
+        entry_b.budgets,
+        contains_inanyorder(
+            _budget_item("platform", SHORT_RESET_WINDOW, LINKED_PROJECT_PLATFORM_ONLY),
+        ),
+        "Project B must list its platform budget with its own 7d period.",
+    )
+
+    # Step 4: entry of C
+    entry_c = cost_center_utils.project_summary(summaries, name_c)
+    assert_that(entry_c.budget_state, equal_to("unassigned"))
+    assert_that(entry_c.budgets, is_(empty()), "Project C has no budget.")
+
+
+# @case cost-center-detail-per-project_TC_005
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.auditor
+@pytest.mark.api
+def test_auditor_reads_project_budgets_list_of_cost_center(
+    cost_center, cost_center_budget_projects, verified_auditor_client
+):
+    # Steps:
+    # 1. Link one project to a cost center
+    # 2. Read the project-budgets list as an auditor
+
+    # Step 1: link the project
+    cc_id = cost_center()
+    project_name = cost_center_budget_projects.create_without_budget(cc_id)
+
+    # Step 2: read the list as the auditor
+    summaries = CostCenterUtils(verified_auditor_client).get_project_budgets(cc_id)
+
+    assert_that(
+        summaries,
+        contains_exactly(
+            has_properties(project_name=project_name, budget_state="unassigned")
+        ),
+        "The auditor must get the linked project's summary.",
     )

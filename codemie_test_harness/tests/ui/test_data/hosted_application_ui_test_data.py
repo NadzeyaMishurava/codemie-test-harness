@@ -93,3 +93,46 @@ PRIVATE_APP_HINT_VIEWS = [
         "project_admin", "project_admin", shared=False, hint=MANAGER_PRIVATE_HINT
     ),
 ]
+
+
+# Downloading the original file. Menu items: frontend hostedAccess.ts and HostedVersionList.tsx.
+DOWNLOAD_LIVE_ITEM = "Download live version"
+DOWNLOAD_VERSION_ITEM = "Download"
+
+
+@dataclass(frozen=True)
+class DownloadFailure:
+    """A failure of the download route and the message the page shows for it.
+
+    Messages: frontend src/store/hostedApplications.ts, ``downloadErrorMessage`` and its code table.
+    ``code`` is the platform error code the answer carries, when the message depends on it.
+    """
+
+    id: str
+    status: int
+    message: str
+    code: str | None = None
+
+
+DOWNLOAD_FAILURES = [
+    DownloadFailure(
+        "busy",
+        503,
+        "Downloads are busy right now. Try again in a moment.",
+        "DOWNLOADS_BUSY",
+    ),
+    DownloadFailure("not-found", 404, "This version cannot be downloaded."),
+    DownloadFailure("forbidden", 403, "Hosted applications are not available."),
+    DownloadFailure(
+        "unauthorized", 401, "Your session has expired. Sign in again to download."
+    ),
+    DownloadFailure(
+        "too-many-requests", 429, "Too many download requests. Try again in a moment."
+    ),
+]
+
+# The failure that stands for all of them where one is enough.
+DOWNLOAD_BUSY = DOWNLOAD_FAILURES[0]
+# Rows of a version that has no Download: a rejected one and one waiting for its configuration.
+VALIDATION_DETAILS_ITEM = "Validation details"
+CHOOSE_CONFIGURATION_ITEM = "Choose configuration"

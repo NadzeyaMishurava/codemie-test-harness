@@ -45,9 +45,11 @@ ACCOUNT_UNAVAILABLE_REASON = "Applications are not available for this account"
 @pytest.mark.hosted_applications
 @pytest.mark.api
 def test_external_account_sees_hosted_applications_as_unavailable(
-    external_account_hosted,
+    external_account_hosted, hosted_live_app
 ):
     # @case hosted-applications-upload-share-view_TC_002
+    # @case download-hosted-app-version_TC_005
+    app, _ = hosted_live_app
     capabilities = external_account_hosted.capabilities()
 
     assert_that(capabilities.view, is_(False), "the account may not open applications")
@@ -70,6 +72,34 @@ def test_external_account_sees_hosted_applications_as_unavailable(
         error_code(refused.value),
         equal_to(ACCOUNT_REFUSAL_CODE),
         "the refusal names the account kind",
+    )
+
+    with pytest.raises(HTTPError) as live_refused:
+        with external_account_hosted.download_original(app.id):
+            pass
+    assert_that(
+        error_status(live_refused.value),
+        equal_to(403),
+        "the live original is refused as forbidden",
+    )
+    assert_that(
+        error_code(live_refused.value),
+        equal_to(ACCOUNT_REFUSAL_CODE),
+        "the live original refusal names the account kind",
+    )
+
+    with pytest.raises(HTTPError) as version_refused:
+        with external_account_hosted.download_original(app.id, app.active_version_id):
+            pass
+    assert_that(
+        error_status(version_refused.value),
+        equal_to(403),
+        "the version original is refused as forbidden",
+    )
+    assert_that(
+        error_code(version_refused.value),
+        equal_to(ACCOUNT_REFUSAL_CODE),
+        "the version original refusal names the account kind",
     )
 
 
