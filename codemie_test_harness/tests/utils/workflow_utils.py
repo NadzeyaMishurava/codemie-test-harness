@@ -516,6 +516,25 @@ class WorkflowUtils(BaseUtils):
         )
         return detail.get("tokens_usage") or {}
 
+    def wait_until_cost_not_pending(
+        self,
+        workflow_id: str,
+        execution_id: str,
+        timeout: int = 300,
+        poll_interval: int = 15,
+    ) -> dict:
+        """Poll the usage record until its cost is no longer pending and return it.
+
+        Returns the last record read when ``timeout`` elapses first, so the caller
+        asserts on what the API reported instead of on a timeout.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            record = self.get_execution_usage_record(workflow_id, execution_id)
+            if not record.get("money_spent_pending") or time.monotonic() >= deadline:
+                return record
+            sleep(poll_interval)
+
     def delete_workflow_execution(self, workflow_id, execution_id):
         """Delete a single workflow execution via the SDK.
 

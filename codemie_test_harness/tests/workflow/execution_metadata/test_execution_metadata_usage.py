@@ -26,6 +26,7 @@ from hamcrest import (
     contains_string,
     equal_to,
     has_key,
+    is_,
     is_not,
 )
 
@@ -104,3 +105,36 @@ def test_workflow_without_the_key_runs_and_keeps_its_usage_record(
     assert_that(execution.tokens_usage.input_tokens, greater_than(0))
     stored = workflow_utils.get_workflow(workflow.id).yaml_config
     assert_that(stored, is_not(contains_string("expose_codemie_execution")))
+
+
+# TC-022 coverage: step 3
+@pytest.mark.workflow
+@pytest.mark.api
+def test_settled_cost_leaves_no_pending_model_line(
+    workflow_utils, yaml_workflow, default_llm
+):
+    """Once the total cost is final, no per-model line may still be pending unless it says it is partial.
+
+    On a stand that prices calls late, the total settles after the run; the model lines must
+    follow it, or ``breakdown_partial`` must say the breakdown is partial.
+    """
+    workflow = yaml_workflow(agent_workflow(default_llm.base_name))
+    workflow_utils.execute_workflow(workflow.id, "ask", "say it")
+    execution = workflow_utils.get_first_execution(workflow)
+
+    record = workflow_utils.wait_until_cost_not_pending(
+        workflow.id, execution.execution_id
+    )
+
+    if record["money_spent_pending"]:
+        pytest.fail(
+            "precondition not met: the total cost was still pending at the end of the wait"
+        )
+    pending_lines = [
+        m for m in record.get("models") or [] if m.get("money_spent_pending")
+    ]
+    assert_that(
+        pending_lines == [] or record.get("breakdown_partial") is True,
+        is_(True),
+        f"model lines still pending after the total settled: {pending_lines}",
+    )
