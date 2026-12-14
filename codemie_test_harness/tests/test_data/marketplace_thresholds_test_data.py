@@ -111,28 +111,16 @@ ACCEPTED_THRESHOLD_VALUES = [
     pytest.param("archiveDeadAfterDays", "400", id="archiveDeadAfterDays-above-365"),
 ]
 
-# (payload mutation, expected message fragment) rows rejected with 400.
-MALFORMED_PAYLOADS = [
-    pytest.param(
-        {"remove": "archiveDeadAfterDays"},
-        "Missing configuration field",
-        id="missing-field",
-    ),
-    pytest.param(
-        {"add": {"unknownField": "1"}},
-        "Unknown configuration fields",
-        id="undeclared-field",
-    ),
-]
+# A save carrying a field the declaration does not have is rejected with 400.
+UNDECLARED_FIELD = {"unknownField": "1"}
+UNDECLARED_FIELD_MESSAGE = "Unknown configuration fields"
+
+# The field a partial save leaves out. A save that carries only some of the declared
+# fields is accepted and changes only those: the field it leaves out keeps its stored
+# override value, or its deployment default when no override is stored.
+PARTIAL_SAVE_OMITTED_FIELD = "archiveDeadAfterDays"
 
 
-def build_malformed_payload(base: dict, mutation: dict) -> dict:
-    """Return a copy of ``base`` with one field removed and/or one field added.
-
-    Args:
-        base: Valid settings payload.
-        mutation: ``{"remove": <field>}`` and/or ``{"add": {<field>: <value>}}``.
-    """
-    payload = {k: v for k, v in base.items() if k != mutation.get("remove")}
-    payload.update(mutation.get("add", {}))
-    return payload
+def without_field(settings: dict, field_name: str) -> dict:
+    """Return a copy of ``settings`` without ``field_name``."""
+    return {k: v for k, v in settings.items() if k != field_name}

@@ -12,16 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 import uuid
 
 from codemie_sdk import CodeMieClient
-from hamcrest import assert_that, greater_than_or_equal_to
+from hamcrest import assert_that, greater_than_or_equal_to, not_none
 
-from codemie_test_harness.tests.utils.base_utils import (
-    wait_for_entity,
-    clean_json,
-)
+from codemie_test_harness.tests.utils.base_utils import wait_for_entity
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
+
+
+_SIMILARITY_RANK = re.compile(r'"similarity_rank"\s*:\s*"?(\d+)')
 
 
 class SimilarityCheck:
@@ -47,7 +48,15 @@ class SimilarityCheck:
         )
         WorkflowUtils.wait_for_completion(service=states_service, _id=state.id)
         output = states_service.get_output(state_id=state.id).output
-        output = int(clean_json(output).get("similarity_rank"))
+        # The judge's output can carry another JSON object before the rank (a file reference
+        # echoed from the answer), so the rank is read wherever it appears.
+        rank = _SIMILARITY_RANK.search(output)
+        assert_that(
+            rank,
+            not_none(),
+            f"the similarity judge returned no similarity_rank; its output: {output}",
+        )
+        output = int(rank.group(1))
         assert_that(
             output,
             greater_than_or_equal_to(similarity_rank),

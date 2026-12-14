@@ -154,10 +154,16 @@ code_tools_test_data = [
             Generate a text file with a short story about a robot learning to code.
             The story should be at least 5 sentences long.
         """,
+        # The workflow's system prompt asks to embed the generated document, so the answer
+        # carries the story text as well as the link.
         """
-            I have created a text file with a short story about a robot learning to code. You can download it using the link below:
-            
-            [Download the story - Robot Learns to Code](sandbox:/v1/files/...Robot_Learns_to_Code.txt)
+            I have created a text file with a short story about a robot learning to code:
+            [robot_learning_to_code.txt](sandbox:/v1/files/...robot_learning_to_code.txt)
+
+            Contents:
+            A small robot found a computer and began to learn programming. It copied simple
+            examples, made mistakes and fixed them, and slowly understood how code works.
+            In the end the robot wrote its first program on its own and felt proud.
         """,
         True,  # expect_file_generation
         id=f"{FileManagementTool.CODE_EXECUTOR}_generate_txt",

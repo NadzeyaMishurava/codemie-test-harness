@@ -426,10 +426,12 @@ class ProjectManagementPage(BasePage):
         """The option of the open dropdown whose label is the cost center name."""
         return self.page.get_by_role("option", name=name)
 
-    def _dropdown_label(self, text: str):
-        """The visible label of a single-select dropdown showing `text`. A bare text match
-        also hits the same text as a native <option> inside the hidden <select>."""
-        return self.page.locator("span.p-dropdown-label").filter(
+    def _dropdown_label(self, select_id: str, text: str):
+        """The visible label of the single-select dropdown `select_id` while it shows `text`.
+        Scoped by id because several filters share a placeholder ('All projects' is both the
+        Budgets and the AI Attribution placeholder); a bare text match also hits the same
+        text as a native <option> inside the hidden <select>."""
+        return self.page.locator(f"#{select_id} span.p-dropdown-label").filter(
             has_text=re.compile(rf"^{re.escape(text)}$")
         )
 
@@ -559,8 +561,12 @@ class ProjectManagementPage(BasePage):
         """Verify the Search box and the Budgets / Budget category filters (shown with their
         'All ...' placeholders while nothing is selected) are in the filter row."""
         expect(self.search_input).to_be_visible(timeout=15000)
-        expect(self._dropdown_label("All projects")).to_be_visible()
-        expect(self._dropdown_label("All categories")).to_be_visible()
+        expect(
+            self._dropdown_label("budget-assignment-filter", "All projects")
+        ).to_be_visible()
+        expect(
+            self._dropdown_label("budget-category-filter", "All categories")
+        ).to_be_visible()
         return self
 
     @step
