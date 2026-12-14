@@ -16,6 +16,7 @@ from operator import methodcaller
 from time import sleep
 
 import pytest
+from hamcrest import assert_that, has_item
 from requests import HTTPError
 
 from codemie_sdk.models.conversation import ConversationCreateRequest
@@ -524,3 +525,29 @@ def prebuilt_assistant_names(client):
         for item in listed
         if icon_urls.get(item.slug) == item.icon_url
     }
+
+
+@pytest.fixture
+def prebuilt_assistant_on_stand(client, assistant_name, assistant_required):
+    """The prebuilt assistant under test is listed on the stand, found by its full name.
+
+    The name comes from the test's ``assistant_name`` parameter. Unlike
+    ``prebuilt_assistant_names`` this does not depend on the slug, which differs per
+    deployment (the Chatbot's does). A stand without an optional assistant skips the case
+    visibly; a missing required one fails it.
+    """
+    listed_names = {
+        item.name
+        for scope in ("marketplace", "visible_to_user")
+        for item in client.assistants.list(
+            scope=scope, per_page=200, filters={"search": assistant_name}
+        )
+    }
+    if assistant_name not in listed_names and not assistant_required:
+        pytest.skip(f"The stand does not list the assistant '{assistant_name}'.")
+    assert_that(
+        listed_names,
+        has_item(assistant_name),
+        f"The stand must list the assistant '{assistant_name}'.",
+    )
+    return assistant_name

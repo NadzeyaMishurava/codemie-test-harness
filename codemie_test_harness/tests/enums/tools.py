@@ -270,6 +270,14 @@ class McpServerInstructionsFixture(str, Enum):
     CONFIRM_REPLY = "confirm_reply"
 
 
+class McpArgumentsEchoTool(str, Enum):
+    """Enum for the arguments-echo fixture MCP server tool names."""
+
+    EMPTY_SCHEMA = "echo_empty_schema"
+    DESCRIPTION_ONLY_PROPERTY = "echo_description_only_property"
+    TYPED_PROPERTY = "echo_typed_property"
+
+
 class McpServerFetch(str, Enum):
     """Enum for MCP Server Fetch tool names."""
 

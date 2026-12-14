@@ -32,6 +32,7 @@ from codemie_sdk.models.analytics import (
     CliAnalyticsSessionsQueryParams,
     CliAnalyticsSessionsResponse,
     CliAnalyticsUsersResponse,
+    CliEnrichedUserQueryParams,
     CliInsightsUserDetailQueryParams,
     PaginatedAnalyticsQueryParams,
     RunAttributesQueryParams,
@@ -140,7 +141,7 @@ def wait_for_values_close_to(
 
     def matches(values: dict[str, float]) -> bool:
         return all(
-            values[name] is not None and abs(values[name] - value) <= tolerance
+            values.get(name) is not None and abs(values[name] - value) <= tolerance
             for name, value in expected.items()
         )
 
@@ -1037,6 +1038,120 @@ class AnalyticsUtils(BaseUtils):
         return self.get_cli_spending_by_users(
             time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
+
+    # ── CLI Insights tab ──────────────────────────────────────────────────────
+
+    def get_cli_insights_overview(
+        self, user_ids: str, projects: str | None = None
+    ) -> dict[str, Any]:
+        """The CLI Overview cards of the last hour for the users, as {metric id: value}."""
+        response = self.get_cli_summary(
+            time_period=INSIGHTS_PERIOD, users=user_ids, projects=projects
+        )
+        return {metric.id: metric.value for metric in response.data.metrics}
+
+    def get_cli_insights_rows(
+        self,
+        method: str,
+        user_ids: str | None = None,
+        projects: str | None = None,
+        **extra,
+    ) -> list[dict]:
+        """Rows of a CLI Insights table of the last hour, by the name of its SDK method.
+
+        Args:
+            method: Name of the analytics service method, e.g. 'get_cli_insights_top_spenders'
+            user_ids: Comma-separated ids of the users the rows are narrowed to
+            projects: Comma-separated projects the rows are narrowed to
+            **extra: Further query parameters, e.g. ``page``, ``per_page`` or a ``time_period``
+        """
+        params = PaginatedAnalyticsQueryParams(
+            time_period=extra.pop("time_period", INSIGHTS_PERIOD),
+            users=user_ids,
+            projects=projects,
+            per_page=extra.pop("per_page", INSIGHTS_PAGE_SIZE),
+            **extra,
+        )
+        return getattr(self.client.analytics, method)(params).data.rows
+
+    def get_cli_insights_enrichment_rows(
+        self, method: str, user_ids: str, projects: str | None = None
+    ) -> list[dict]:
+        """Rows of a User Enrichment widget of the last hour, by the name of its SDK method."""
+        params = CliEnrichedUserQueryParams(
+            time_period=INSIGHTS_PERIOD,
+            users=user_ids,
+            projects=projects,
+            per_page=INSIGHTS_PAGE_SIZE,
+        )
+        return getattr(self.client.analytics, method)(params).data.rows
+
+    def get_cli_insights_project_costs(
+        self, projects: list[str], user_ids: str
+    ) -> dict[str, float]:
+        """Top Projects by Cost of the last hour for the users, per project name.
+
+        A project with no row has no CLI spend of these users, so it reads as 0.0.
+        """
+        costs = dict.fromkeys(projects, 0.0)
+        rows = self.get_cli_insights_rows(
+            "get_cli_insights_top_projects_by_cost", user_ids, ",".join(projects)
+        )
+        costs.update({row["project_name"]: row["total_cost"] or 0.0 for row in rows})
+        return costs
+
+    def get_cli_insights_user_costs(self, method: str, user_ids: str) -> float:
+        """The CLI cost the table fed by ``method`` lists for the users, added up."""
+        return sum_costs(
+            self.get_cli_insights_rows(method, user_ids), column="total_cost"
+        )
+
+    def get_cli_insights_user_sections(
+        self,
+        user_name: str,
+        user_id: str,
+        projects: str | None = None,
+        sections: tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        """The sections of the CLI user dialog of the last hour, as the API returns them.
+
+        Args:
+            sections: Which sections to read, one request each; all of them when omitted. The
+                names are 'detail' (the detail payload), 'key_metrics' and 'intent' ({metric
+                id: value}), and 'tools', 'models' and 'repositories' (rows)
+        """
+        params = CliInsightsUserDetailQueryParams(
+            time_period=INSIGHTS_PERIOD,
+            user_name=user_name,
+            user_id=user_id,
+            projects=projects,
+        )
+        service = self.client.analytics
+        readers = {
+            "detail": lambda: service.get_cli_insights_user_detail(params).data,
+            "key_metrics": lambda: {
+                metric.id: metric.value
+                for metric in service.get_cli_insights_user_key_metrics(
+                    params
+                ).data.metrics
+            },
+            "tools": lambda: service.get_cli_insights_user_tools(params).data.rows,
+            "models": lambda: service.get_cli_insights_user_models(params).data.rows,
+            "repositories": lambda: service.get_cli_insights_user_repositories(
+                params
+            ).data.rows,
+            "intent": lambda: {
+                metric.id: metric.value
+                for metric in service.get_cli_insights_user_workflow_intent(
+                    params
+                ).data.metrics
+            },
+        }
+        return {
+            name: read()
+            for name, read in readers.items()
+            if sections is None or name in sections
+        }
 
     def activity_table_readers(
         self, user1_id: str, user2_id: str

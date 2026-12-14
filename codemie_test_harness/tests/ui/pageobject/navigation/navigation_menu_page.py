@@ -89,6 +89,19 @@ class NavigationMenuPage(BasePage):
         return self.links_wrapper.get_by_role("link", name="Analytics", exact=True)
 
     @property
+    def nav_item_links(self) -> Locator:
+        """Every page link of the menu: the upper, secondary, favorites and bottom navs
+        (Help included). The logo, Profile and Hide Menu are outside the navs."""
+        return self.header.locator("nav a")
+
+    def nav_item(self, label: str) -> Locator:
+        """Menu entry whose label starts with ``label``: a page link, or a prebuilt assistant
+        button (FAQ, Chatbot). A badge such as 'NEW' may follow the label."""
+        return self.header.locator("nav a, nav button").filter(
+            has_text=re.compile(rf"^\s*{re.escape(label)}\b")
+        )
+
+    @property
     def main_scroll_container(self) -> Locator:
         """Scroll container (overflow-y-auto div) inside the main content area."""
         return self.page.locator("main#main-content div.overflow-y-auto").first
@@ -285,4 +298,26 @@ class NavigationMenuPage(BasePage):
                 self._main_scroll_top_before,
             ],
         )
+        return self
+
+    @step
+    def should_have_only_nav_items(self, labels: list[str]):
+        """The menu holds exactly these page links, in this order, and no button entry.
+
+        A link added to the menu changes the count, so any item outside ``labels`` fails. A
+        button entry fails too, wherever it is rendered: any button inside the navs, and the
+        FAQ and Chatbot assistant buttons anywhere in the menu, inside or outside their
+        prebuilt-assistants section."""
+        expect(self.nav_item_links).to_have_text(labels)
+        expect(self.header.locator("nav button")).to_have_count(0)
+        expect(
+            self.header.get_by_role("button", name=re.compile(r"^\s*(FAQ|Chatbot)\s*$"))
+        ).to_have_count(0)
+        expect(self.menu.prebuilt_assistants_section).to_have_count(0)
+        return self
+
+    @step
+    def should_not_have_nav_item(self, label: str):
+        """No menu entry (page link or prebuilt assistant button) is labelled ``label``."""
+        expect(self.nav_item(label)).to_have_count(0)
         return self

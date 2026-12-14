@@ -179,14 +179,16 @@ def new_service_account(
     admin_users,
     *,
     strict: bool = False,
+    personal_project: bool = False,
 ) -> Iterator[LoggedInUser]:
     """Create a service account, sign it in once, yield a LoggedInUser, delete it on leaving.
 
-    The account has the `service_account` user type from its first sign-in and no personal
-    project, so it belongs to no project until a test assigns one. The first sign-in creates
-    its backend record; `admin_users` (the UserUtils of a platform admin) then confirms the
-    stored type, so a test never runs against an account of another kind. The account is
-    deleted even when the sign-in or the check fails.
+    The account has the `service_account` user type from its first sign-in. By default it has no
+    personal project, so it belongs to no project until a test assigns one; with
+    `personal_project` its own project (named by its e-mail) comes with the first sign-in.
+    The first sign-in creates its backend record; `admin_users` (the UserUtils of a platform
+    admin) then confirms the stored type, so a test never runs against an account of another
+    kind. The account is deleted even when the sign-in or the check fails.
 
     On an auth-server stand `delete_user` removes the identity only, so the backend record the
     first sign-in created is deleted by id through the admin client first, as the
@@ -199,7 +201,7 @@ def new_service_account(
     try:
         # Inside the try: a failure after the account is created must still reach delete_user.
         password = user_lifecycle.create_platform_user_of_type(
-            email, "service_account", personal_project=False
+            email, "service_account", personal_project=personal_project
         )
         user_client = get_client(username=email, password=password)
         user_id = user_client.users.about_me().user_id

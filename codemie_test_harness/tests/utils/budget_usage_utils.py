@@ -562,14 +562,21 @@ def _above(value: float, floor: float) -> float:
     return value if value > floor else 0.0
 
 
-def send_cli_request(proxy_utils, model: str, project: str | None = None) -> None:
-    """Send one CLI proxy request with the long prompt and both CLI headers (see cli_request_headers)."""
+def send_cli_request(
+    proxy_utils,
+    model: str,
+    project: str | None = None,
+    extra_headers: dict | None = None,
+) -> None:
+    """Send one CLI proxy request with the long prompt and both CLI headers (see cli_request_headers).
+
+    ``extra_headers`` are added last, so they win over the defaults of the proxy helper."""
     proxy_utils.send_messages_request(
         model=model,
         messages=[{"role": "user", "content": budget_chat_prompt_bigger()}],
         max_tokens=SPEND_REQUEST_MAX_TOKENS,
         timeout=SPEND_REQUEST_TIMEOUT,
-        extra_headers=cli_request_headers(project),
+        extra_headers={**cli_request_headers(project), **(extra_headers or {})},
     ).raise_for_status()
 
 

@@ -72,6 +72,9 @@ from codemie_test_harness.tests.test_data.fixture_generator import (
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
 )
+from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
+    scheduler_credential_values,
+)
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
 from codemie_test_harness.tests.utils.admin_project_budget_utils import (
@@ -125,6 +128,7 @@ from codemie_test_harness.tests.utils.hosted_application_utils import (
 from codemie_test_harness.tests.utils.hosted_sharing_utils import HostedPeople
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
@@ -541,6 +545,12 @@ def integration_utils(client):
 @pytest.fixture(scope="session")
 def datasource_utils(client):
     return DataSourceUtils(client)
+
+
+@pytest.fixture(scope="session")
+def scheduler_utils(client):
+    """Scheduler and scheduler-run helpers of the harness account."""
+    return SchedulerUtils(client)
 
 
 @pytest.fixture
@@ -1116,6 +1126,29 @@ def scoped_integrations():
 
 
 @pytest.fixture
+def personal_scheduler(integration_utils, scoped_integrations):
+    """Factory: a USER scheduler of the harness account in the default project.
+
+    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
+    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    """
+
+    def _create(resource_type, resource_id, prompt=None, **credentials):
+        return scoped_integrations.create(
+            integration_utils,
+            IntegrationType.USER,
+            PROJECT,
+            get_random_name(),
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=scheduler_credential_values(
+                resource_type, resource_id, prompt, **credentials
+            ),
+        )
+
+    return _create
+
+
+@pytest.fixture
 def mixed_case_personal_user(keycloak_utils):
     """Function-scoped user whose email contains uppercase letters; deleted after each test.
 
@@ -1444,6 +1477,30 @@ def isolated_assistant(isolated_user, default_llm):
             isolated_user.assistant_utils.delete_assistant(created_assistant)
         except Exception as e:
             logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
+
+
+@pytest.fixture
+def isolated_conversation(isolated_user):
+    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every one is deleted
+    after the test.
+
+    Take it after ``isolated_assistant`` so the conversation is deleted before its assistant.
+    """
+    created = []
+
+    def _create(assistant_id: str) -> str:
+        conversation_id = isolated_user.conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            isolated_user.conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
 
 
 @pytest.fixture

@@ -32,7 +32,11 @@ import pytest
 from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
     PROJECT_MEMBERS,
 )
-from codemie_test_harness.tests.test_data.budget_test_data import project_key_alias
+from codemie_test_harness.tests.test_data.budget_test_data import (
+    DEFAULT_CLI_BUDGET_ID,
+    DEFAULT_PREMIUM_BUDGET_ID,
+    project_key_alias,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data import (
     starting_budget_categories,
@@ -40,6 +44,7 @@ from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data i
 from codemie_test_harness.tests.utils.admin_project_budget_group_utils import (
     AdminProjectBudgetGroupUtils,
 )
+from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_principal_is,
@@ -450,3 +455,54 @@ def budget_and_expected_display(request, admin_budget_utils):
         return admin_budget_utils.find_preconfigured_budget(), "System"
     budget_id = request.getfixturevalue("orphaned_creator_budget")
     return admin_budget_utils.get_budget(budget_id), "—"
+
+
+@pytest.fixture
+def spending_user(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A fresh platform admin that creates projects and spends in them, never the user the
+    browser is signed in as; yields a LoggedInUser (``client``, ``email``).
+
+    Built like ``personal_budget_user`` of tests/ui/budgets/conftest.py. After the user is
+    deleted, the LiteLLM customers its spending created are removed, best effort.
+    """
+    with new_logged_in_user(
+        keycloak_utils, user_email("budget"), admin=True, admin_users=user_utils
+    ) as user:
+        user_utils.update_admin_user(user.user_id, is_admin=True)
+        email = user.email
+        yield user
+    for customer_id in (
+        email,
+        f"{email}_{DEFAULT_CLI_BUDGET_ID}",
+        f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}",
+    ):
+        try:
+            lite_llm_budget_utils.delete_customer(customer_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete LiteLLM customer {customer_id}: {e}")
+
+
+@pytest.fixture
+def spending_assistant(spending_user, default_llm):
+    """Factory ``(project_name) -> (assistant, assistant_utils)`` of ``spending_user``.
+
+    Chatting with the assistant is charged to the user's budget in that project. A project
+    delete removes its assistants, so a failed assistant delete only logs.
+    """
+    assistant_utils = AssistantUtils(spending_user.client)
+    created = []
+
+    def _create(project_name: str):
+        assistant = assistant_utils.create_assistant(
+            llm_model_type=default_llm.base_name, project_name=project_name
+        )
+        created.append(assistant)
+        return assistant, assistant_utils
+
+    yield _create
+
+    for assistant in created:
+        try:
+            assistant_utils.delete_assistant(assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")

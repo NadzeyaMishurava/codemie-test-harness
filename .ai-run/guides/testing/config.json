@@ -91,6 +91,16 @@
     },
     "runtime": {
       "status": "not configured"
+    },
+    "reporting": {
+      "name": "reportportal",
+      "status": "configured",
+      "plugin": "pytest-reportportal",
+      "enable": "--reportportal",
+      "settings": ["RP_ENDPOINT", "RP_PROJECT", "RP_API_KEY"],
+      "credentials": { "source": "secret_store", "location": "<parameter path>" },
+      "runs": "regression",
+      "regression_command": "pytest -n <N> --reportportal"
     }
   },
   "git_conventions": {

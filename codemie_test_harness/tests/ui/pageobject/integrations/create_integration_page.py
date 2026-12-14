@@ -583,7 +583,11 @@ class CreateIntegrationPage(BasePage):
         self.timezone_autocomplete_input.clear()
         self.timezone_autocomplete_input.fill(tz)
         display_name = tz.replace("_", " ")
-        option = self.page.get_by_role("option", name=display_name, exact=False)
+        # Labels read "<zone> (UTC+N)": match the zone at the start of the label, because a
+        # bare substring such as "UTC" is in every label's offset.
+        option = self.page.get_by_role("option").filter(
+            has_text=re.compile(rf"^{re.escape(display_name)} \(")
+        )
         option.click()
         return self
 

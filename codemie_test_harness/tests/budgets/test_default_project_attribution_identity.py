@@ -36,6 +36,9 @@ from types import SimpleNamespace
 import pytest
 from hamcrest import assert_that, equal_to, greater_than, not_none
 
+from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    INSIGHTS_TABLES_WAIT_TIMEOUT,
+)
 from codemie_test_harness.tests.test_data.budget_test_data import (
     CLI_CLIENT_HEADER,
     CLI_PROJECT_HEADER,
@@ -107,6 +110,46 @@ def assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
     )
 
 
+def assert_person_has_one_cli_insights_row_equal_to_the_cli_ledger(
+    analytics_utils, admin_project_utils, user_id
+):
+    """The person is listed once in All Users and in Top Users by Cost of CLI Insights, with the
+    money of the personal CLI ledger; the analytics are read for the user id only."""
+    cli_ledger = wait_for_settled_member_spend(
+        admin_project_utils, DEFAULT_CLI_BUDGET_ID, "cli", user_id
+    )
+    assert_that(cli_ledger, greater_than(0), "No personal CLI spend in the ledger")
+
+    def read_rows():
+        all_users = analytics_utils.get_cli_insights_rows(
+            "get_cli_insights_users", user_id
+        )
+        top_users = analytics_utils.get_cli_insights_rows(
+            "get_cli_insights_top_users_by_cost", user_id
+        )
+        return {
+            "all_users_rows": float(len(all_users)),
+            "top_users_by_cost_rows": float(len(top_users)),
+            "all_users": sum_costs(all_users, "total_cost"),
+            "top_users_by_cost": sum_costs(top_users, "total_cost"),
+        }
+
+    expected = {
+        "all_users_rows": 1.0,
+        "top_users_by_cost_rows": 1.0,
+        "all_users": cli_ledger,
+        "top_users_by_cost": cli_ledger,
+    }
+    assert_figures_close_to(
+        wait_for_values_close_to(
+            read_rows, expected, timeout=INSIGHTS_TABLES_WAIT_TIMEOUT
+        ),
+        expected,
+        "The person must be listed once in All Users and Top Users by Cost, with the money "
+        "of the personal CLI ledger",
+    )
+
+
 @pytest.fixture(scope="function")
 def user_with_own_username(keycloak_utils, lite_llm_budget_utils):
     """Platform admin whose username differs from the e-mail, logged in by the username.
@@ -141,6 +184,7 @@ def user_with_own_username(keycloak_utils, lite_llm_budget_utils):
 
 
 # @case automate-analytics-insights-page-tests_TC_014
+# @case analytics-cli-insights-page-tests_TC_006
 @pytest.mark.budget
 @pytest.mark.analytics
 @pytest.mark.api
@@ -184,8 +228,12 @@ def test_web_and_cli_personal_fallback_use_the_username_customers(
     )
 
     logger.info("The analytics list the person once, with the money of the ledger")
+    user_id = user.client.users.about_me().user_id
     assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
-        analytics_utils, admin_project_utils, user.client.users.about_me().user_id
+        analytics_utils, admin_project_utils, user_id
+    )
+    assert_person_has_one_cli_insights_row_equal_to_the_cli_ledger(
+        analytics_utils, admin_project_utils, user_id
     )
 
 

@@ -20,9 +20,9 @@ must open the Analytics page with the date range from the 1st of the current
 month to today: start_date at 00:00 UTC on the 1st, end_date "to date" (now).
 
 The button builds its dates from the project's budgets, which load after the
-Overview tab renders. Until they load it falls back to ``time_period=last_30_days``
-with no date params, so the test first waits for the Financial summary to show
-the "30d" reset period. An earlier backend fix removed the symptom where the start
+Overview tab renders. Until they load it falls back to the 1st of the current month
+at 00:00 browser-local time with a ``start_date`` only (no ``end_date``), so the test
+first waits for the Financial summary to show the "30d" reset period. An earlier backend fix removed the symptom where the start
 was the 2nd of the month (budget_reset_at - 30d).
 """
 

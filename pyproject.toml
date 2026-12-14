@@ -13,7 +13,7 @@ packages = [
 
 [tool.poetry.dependencies]
 python = "^3.12"
-codemie-sdk-python = "0.1.739"
+codemie-sdk-python = "0.1.742"
 pytest = "^8.4.1"
 python-dotenv = "^1.1.0"
 PyHamcrest = "^2.1.0"
@@ -112,6 +112,8 @@ addopts = "-v"
 timeout = 300
 timeout_method = "signal"
 timeout_func_only = true
+# ReportPortal: a skipped test is not a defect, so do not mark it "To Investigate"
+rp_is_skipped_an_issue = false
 filterwarnings = [
     "ignore::pytest.PytestUnknownMarkWarning",
     "ignore::urllib3.exceptions.InsecureRequestWarning",

@@ -15,6 +15,7 @@
 """Test data for Budget and spending tests."""
 
 import uuid
+from time import sleep
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
 
@@ -123,6 +124,19 @@ SCHEDULED_RUN_CHARGE_TIMEOUT = 420
 
 # State name of the single-state workflows the budget tests run.
 BUDGET_WORKFLOW_STATE = "budget_test_state"
+
+
+def wait_for_blocked_check_cache_expiry() -> None:
+    """Wait out the backend's per-user cache of budget lookups (``BUDGET_CACHE_DELAY``).
+
+    A sleep is the right tool here, not a poll. The service-account guard caches its
+    blocked-check result per user for ``BUDGET_RESOLUTION_CACHE_TTL`` (60 s) in every backend
+    pod (``service_account_budget_guard.py``, ``_personal_charge_blocked_cache``). A request
+    lands on one pod, so no single read can prove that every pod has seen the account's new
+    membership or default project; only the TTL running out does. Call it after each
+    membership, role or default-project change the next request depends on.
+    """
+    sleep(BUDGET_CACHE_DELAY)
 
 
 def project_key_alias(project_name: str, category: str = "platform") -> str:

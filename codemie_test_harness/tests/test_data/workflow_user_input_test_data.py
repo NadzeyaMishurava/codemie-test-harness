@@ -17,6 +17,10 @@
 # The limit on the user input handed to a script, in UTF-8 bytes.
 USER_INPUT_MAX_BYTES = 32768
 
+# Each code_executor step provisions a sandbox (20-30 s on a loaded stand), so a run of
+# several such steps outlasts the shared DEFAULT_TIMEOUT. Wait this long for those runs.
+CODE_EXECUTOR_RUN_TIMEOUT = 180
+
 # Prompts longer than this many characters are classified "long" by CLASSIFY_SCRIPT.
 LONG_PROMPT_THRESHOLD = 200
 

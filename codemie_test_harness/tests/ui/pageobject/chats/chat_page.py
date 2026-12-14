@@ -1421,6 +1421,36 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_assistant_open_in_new_chat(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that a new chat (``/chats`` without a conversation id) is open with the
+        assistant: the chat heading names it and the chat-header avatar is its icon.
+
+        The Recent Assistants row has no active marker, so the heading and the avatar in the
+        chat pane (outside the chat sidebar) are the observables."""
+        expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
+        # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        # 15s: the heading appears only once the new-chat request of the click has been answered
+        # and the pane re-rendered; it is the one assertion that follows the click's effect.
+        expect(
+            self.page.get_by_role(
+                "heading", level=1, name=assistant_name, exact=True
+            ).first
+        ).to_be_visible(timeout=15000)
+        # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
+        # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
+        expect(
+            self.page.locator(
+                '//img[contains(@class, "chat-header-assistant")]'
+                '[contains(@class, "w-[4.5rem]")]'
+                '[not(ancestor::*[@id="chat-sidebar-panel"])]'
+            ).first
+        ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
+        return self
+
+    @step
     def should_have_new_chat_button_visible(self):
         """Verify that the new chat button is visible."""
         expect(self.new_chat_button).to_be_visible()

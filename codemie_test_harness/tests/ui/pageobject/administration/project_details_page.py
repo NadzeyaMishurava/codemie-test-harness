@@ -30,7 +30,7 @@ the project's admin).
 """
 
 import re
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -317,6 +317,56 @@ class ProjectDetailsPage(BasePage):
         self.page.wait_for_load_state("networkidle", timeout=30000)
         return self
 
+    def _open_with_budgets_loaded(self, url: str, project_name: str):
+        """Open `url` and wait for the project's budgets request, requiring no budgets.
+
+        The FE has no DOM signal that budgets finished loading: 'Create Budget' renders
+        from the initial empty state, and 'View analytics' is not disabled meanwhile. So
+        the test waits for GET /v1/admin/project-budgets of this project, and fails when
+        that answer holds a budget, since the test is about a project without one.
+        """
+
+        def is_project_budgets_response(response) -> bool:
+            parsed = urlparse(response.url)
+            return (
+                response.request.method == "GET"
+                and parsed.path.endswith("/v1/admin/project-budgets")
+                and parse_qs(parsed.query).get("project_name") == [project_name]
+            )
+
+        with self.page.expect_response(
+            is_project_budgets_response, timeout=30000
+        ) as budgets_response:
+            self.page.goto(url)
+        response = budgets_response.value
+        assert response.ok, (
+            f"GET {response.url} should succeed, got HTTP {response.status}"
+        )
+        body = response.json()
+        budgets = body.get("items") if isinstance(body, dict) else None
+        assert isinstance(budgets, list), (
+            f"GET {response.url} should return an 'items' list, got {body!r}"
+        )
+        assert not budgets, (
+            f"Project '{project_name}' should have no budget, got {len(budgets)}"
+        )
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        return self
+
+    @step
+    def navigate_to_without_budget(self, project_name: str):
+        """Open a project's detail page once its budgets have loaded and are empty."""
+        return self._open_with_budgets_loaded(
+            f"{self.BASE_PATH}/{project_name}", project_name
+        )
+
+    @step
+    def navigate_to_members_without_budget(self, project_name: str):
+        """Open the Members tab once the project's budgets have loaded and are empty."""
+        return self._open_with_budgets_loaded(
+            f"{self.BASE_PATH}/{quote(project_name, safe='')}/members", project_name
+        )
+
     @step
     def navigate_to_members(self, project_name: str):
         """Navigate directly to the Members tab URL of a project."""
@@ -394,6 +444,17 @@ class ProjectDetailsPage(BasePage):
         return analytics_page
 
     @step
+    def click_view_analytics_of_member(self, email: str) -> "AnalyticsPage":
+        """Open the member row's options and click 'View analytics'; navigates to /analytics."""
+        row = self.member_row(email)
+        expect(row).to_be_visible(timeout=15000)
+        row.get_by_role("button", name=re.compile(r"^More options")).click()
+        self.page.get_by_role("menuitem", name="View analytics").click()
+        analytics_page = AnalyticsPage(self.page)
+        expect(analytics_page.page_heading).to_be_visible(timeout=15000)
+        return analytics_page
+
+    @step
     def open_budget_config_modal(self) -> "UnifiedProjectBudgetModalPage":
         """Click Manage Budget → Edit Budget to open the UnifiedProjectBudgetModal."""
         expect(self.manage_budget_button).to_be_visible(timeout=15000)
@@ -455,6 +516,22 @@ class ProjectDetailsPage(BasePage):
         )
         expect(self.project_heading).to_have_text(project_name, timeout=15000)
         expect(self.members_tab).to_have_attribute(
+            "aria-selected", "true", timeout=15000
+        )
+        return self
+
+    @step
+    def should_be_on_budgets_tab(self, project_name: str):
+        """Verify the page is the Budgets tab of this project: the URL ends in .../budgets,
+        the heading is the project's name and the Budgets tab is selected."""
+        expect(self.page).to_have_url(
+            re.compile(
+                rf"/projects/{re.escape(quote(project_name, safe=''))}/budgets/?$"
+            ),
+            timeout=15000,
+        )
+        expect(self.project_heading).to_have_text(project_name, timeout=15000)
+        expect(self.budgets_tab).to_have_attribute(
             "aria-selected", "true", timeout=15000
         )
         return self

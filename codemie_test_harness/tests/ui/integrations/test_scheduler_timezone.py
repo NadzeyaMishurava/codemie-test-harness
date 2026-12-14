@@ -50,7 +50,6 @@ AC-7 UI coverage — intentionally omitted (by-design):
 
 import pytest
 from playwright.sync_api import Page
-from tzlocal import get_localzone
 from urllib.parse import quote
 
 from codemie_sdk.models.integration import CredentialTypes
@@ -69,6 +68,7 @@ from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card impo
 )
 from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
     DMY_DOT,
+    local_zone_option,
     next_daily_run,
 )
 from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data import (
@@ -258,7 +258,7 @@ def test_scheduler_cron_next_run_preview_follows_chosen_format(page: Page):
     zone), so the preview shows the same moment whether the cron is read in the browser zone or
     in the picked zone, and the test does not depend on that interpretation.
     """
-    zone = str(get_localzone())
+    zone = local_zone_option()
     DateTimeFormatCard(page).choose_format(DMY_DOT)
     create_page = CreateIntegrationPage(page)
     create_page.navigate_to_project_integration_creation()

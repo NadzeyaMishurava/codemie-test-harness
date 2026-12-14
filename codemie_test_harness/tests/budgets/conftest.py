@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from time import sleep
 
 import pytest
-from hamcrest import assert_that, is_, is_not, none
+from hamcrest import assert_that, equal_to, has_item, is_, is_not, none
 from requests.exceptions import HTTPError
 
 from codemie_sdk.models.integration import CredentialTypes, CredentialValues
@@ -41,6 +41,9 @@ from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_PUBLIC_GIT_BRANCH,
     INSIGHTS_PUBLIC_GIT_REPO,
 )
+from codemie_test_harness.tests.test_data.service_account_personal_charge_test_data import (
+    personal_customers,
+)
 from codemie_test_harness.tests.test_data.budget_test_data import (
     ALL_BUDGET_CATEGORIES,
     budget_chat_prompt,
@@ -50,10 +53,12 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     CLI_CLIENT_HEADER,
     DEFAULT_CLI_BUDGET_ID,
     DEFAULT_PREMIUM_BUDGET_ID,
+    PLATFORM_BUDGET_CATEGORIES,
     PREMIUM_BUDGET_CATEGORIES,
     PREMIUM_MODEL,
     PROJECT_BUDGET_TRACKING_DELAY,
     project_key_alias,
+    wait_for_blocked_check_cache_expiry,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
@@ -76,7 +81,10 @@ from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.proxy_utils import ProxyUtils
 from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
+    delete_user_records,
     new_logged_in_user,
+    new_service_account,
     new_user,
     user_email,
 )
@@ -565,6 +573,11 @@ def user1_assistant_utils(user1_client):
 @pytest.fixture(scope="function")
 def user2_assistant_utils(user2_client):
     return AssistantUtils(user2_client)
+
+
+@pytest.fixture(scope="function")
+def user1_proxy_utils(user1_client):
+    return ProxyUtils(user1_client)
 
 
 @pytest.fixture(scope="function")
@@ -1739,3 +1752,185 @@ def user_model_assistant(user_assistant_utils):
             user_assistant_utils.delete_assistant(assistant)
         except HTTPError as e:
             logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Service accounts and external users that are members of budgeted projects
+# ---------------------------------------------------------------------------
+
+
+def _delete_personal_customers(lite_llm_budget_utils, email: str) -> None:
+    """Remove the LiteLLM customers the personal budgets created for the user.
+
+    Each deletion is attempted on its own: a failure is logged and the others still run.
+    """
+    for customer_id in personal_customers(email).values():
+        try:
+            lite_llm_budget_utils.delete_customer(customer_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete LiteLLM customer {customer_id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def budget_service_account(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A signed-in service account that has its personal project; no project budget yet.
+
+    The account is a plain user of type ``service_account`` (checked by ``new_service_account``).
+    It, its backend record and its LiteLLM customers are deleted after the test.
+    """
+    email = user_email("budgetsvc")
+    try:
+        with new_service_account(
+            keycloak_utils, email, user_utils, personal_project=True
+        ) as account:
+            assert_that(
+                user_utils.get_user_project_names(account.user_id),
+                has_item(email),
+                f"The service account {email} must have its personal project",
+            )
+            yield account
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
+
+
+@pytest.fixture(scope="function")
+def budget_external_user(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A signed-in external user that has its personal project, the contrast to a service account."""
+    email = user_email("budgetext")
+    try:
+        with new_user(keycloak_utils, email, admin=False, external=True) as password:
+            user_id = None
+            try:
+                user_client = get_client(username=email, password=password)
+                user_id = user_client.users.about_me().user_id
+                assert_that(
+                    user_utils.get_admin_user(user_id).user_type,
+                    equal_to("external"),
+                    f"{email} must be stored as an external user",
+                )
+                yield LoggedInUser(email, password, user_id, user_client)
+            finally:
+                delete_user_records(
+                    keycloak_utils,
+                    email,
+                    user_utils,
+                    user_id,
+                    identity=False,
+                    kind="external user",
+                )
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
+
+
+@pytest.fixture(scope="function")
+def service_account_assistant_utils(budget_service_account):
+    return AssistantUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_skills_utils(budget_service_account):
+    return SkillsUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_proxy_utils(budget_service_account):
+    return ProxyUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_personal_assistant(
+    default_llm, budget_service_account, service_account_assistant_utils
+):
+    """An assistant the service account created in its own personal project."""
+    assistant = service_account_assistant_utils.create_assistant(
+        llm_model_type=default_llm.base_name,
+        project_name=budget_service_account.email,
+    )
+    yield assistant
+    try:
+        service_account_assistant_utils.delete_assistant(assistant)
+    except HTTPError as e:
+        logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def user1_shared_assistant(default_llm, user1_assistant_utils):
+    """Factory ``(project_name, llm_model=None) -> assistant`` of user 1, shared with the project.
+
+    Every assistant it creates is deleted after the test (``user1_assistant`` keeps only the last).
+    """
+    created = []
+
+    def _create(project_name: str, llm_model: str | None = None):
+        assistant = user1_assistant_utils.create_assistant(
+            llm_model_type=llm_model or default_llm.base_name,
+            project_name=project_name,
+            shared=True,
+        )
+        created.append(assistant)
+        return assistant
+
+    yield _create
+
+    for assistant in created:
+        try:
+            user1_assistant_utils.delete_assistant(assistant)
+        except HTTPError as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def service_account_litellm_key(lite_llm_budget_utils):
+    key = lite_llm_budget_utils.create_key()
+    yield key
+    lite_llm_budget_utils.delete_key(key)
+
+
+@pytest.fixture(scope="function")
+def service_account_litellm_integration(
+    budget_service_account, service_account_litellm_key
+):
+    """A global user-level LiteLLM-key integration of the service account, in its personal project."""
+    integration_utils = IntegrationUtils(budget_service_account.client)
+    integration = integration_utils.create_user_integration(
+        CredentialTypes.LITE_LLM,
+        [CredentialValues(key="api_key", value=service_account_litellm_key)],
+        project_name=budget_service_account.email,
+        is_global=True,
+    )
+    yield integration
+    if integration:
+        integration_utils.delete_integration_if_exists(integration)
+
+
+@pytest.fixture(scope="function")
+def blocked_service_account_setup(
+    budget_service_account, user_utils, admin_project_utils, budget_project_factory
+):
+    """Factory ``(is_project_admin, enforce_member_spend_limits) -> (budgeted, no_budget)`` projects.
+
+    The service account is a member (or project admin) of a project with a platform-only budget
+    and of a project with no budget at all, and the no-budget project is its stored default, so
+    every request that is not tied to a project falls through to the personal charge. Returns
+    after the project budget caches have settled.
+    """
+
+    def _setup(
+        is_project_admin: bool = False, enforce_member_spend_limits: bool = True
+    ):
+        account_id = budget_service_account.user_id
+        budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
+        no_budget = budget_project_factory(None, (account_id,))
+        if is_project_admin:
+            user_utils.update_user_project_role(account_id, budgeted, True)
+        if not enforce_member_spend_limits:
+            # The factory switches the setting on; the rejection must not depend on it.
+            admin_project_utils.set_enforce_member_spend_limits(budgeted, False)
+            admin_project_utils.set_enforce_member_spend_limits(no_budget, False)
+        user_utils.set_default_project(account_id, no_budget)
+        wait_for_blocked_check_cache_expiry()
+        return budgeted, no_budget
+
+    return _setup

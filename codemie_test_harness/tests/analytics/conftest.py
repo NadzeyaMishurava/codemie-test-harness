@@ -16,6 +16,7 @@
 
 import time
 from contextlib import ExitStack
+from uuid import uuid4
 from dataclasses import dataclass
 
 import pytest
@@ -66,6 +67,13 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     delete_projects_strict,
     wait_until_accessible,
 )
+from codemie_test_harness.tests.test_data.budget_test_data import PREMIUM_MODEL
+from codemie_test_harness.tests.test_data.cli_insights_test_data import (
+    CLI_INSIGHTS_INGEST_TIMEOUT,
+    OVERVIEW_SESSIONS,
+)
+from codemie_test_harness.tests.utils.base_utils import poll_until
+from codemie_test_harness.tests.utils.cli_insights_utils import seed_cli_insights_world
 from codemie_test_harness.tests.utils.cli_gate_utils import (
     Batch,
     assert_sent_accepted,
@@ -1268,3 +1276,41 @@ def account_sessions(account_world):
     return AccountSessions(
         personal, corporate, private, service, member, work_project, sent_at
     )
+
+
+@pytest.fixture(scope="module")
+def cli_insights_world(keycloak_utils, analytics_utils, default_llm):
+    """Two fresh users that sent CLI sessions to a project of their own name, for the CLI
+    Insights tests; the fixture waits until the analytics count the sessions.
+
+    The metrics endpoint stores the project header as sent, so no project has to exist."""
+    with ExitStack() as cleanup:
+        users = {
+            role: cleanup.enter_context(
+                new_logged_in_user(
+                    keycloak_utils, user_email("cliins"), admin=False, strict=True
+                )
+            )
+            for role in ("first", "second")
+        }
+        world = seed_cli_insights_world(
+            users,
+            f"autotest-cli-insights-{uuid4().hex[:8]}",
+            (default_llm.base_name, PREMIUM_MODEL),
+        )
+        for role, sessions in world.sessions.items():
+            overview = poll_until(
+                lambda role=role: analytics_utils.get_cli_insights_overview(
+                    users[role].user_id
+                ),
+                lambda figures, count=len(sessions): figures[OVERVIEW_SESSIONS]
+                == count,
+                timeout=CLI_INSIGHTS_INGEST_TIMEOUT,
+                interval=15,
+            )
+            assert_that(
+                overview[OVERVIEW_SESSIONS],
+                equal_to(len(sessions)),
+                f"The analytics must count the sessions of the {role} user",
+            )
+        yield world

@@ -317,6 +317,21 @@ class WorkflowConfigPanel:
         """Option of the opened 'Save validation' list; the list renders at page level."""
         return self.page.get_by_role("option", name=label, exact=True)
 
+    # ------ Retry Policy Elements (in Advanced Tab) ------
+    # Evidence (frontend): AdvancedConfigTab.tsx "Retry Policy" accordion, collapsed by
+    # default; Max Attempts input id "retry_policy_max_attempts".
+    @property
+    def retry_policy_accordion(self) -> Locator:
+        """'Retry Policy' accordion header of the Advanced tab; collapsed by default."""
+        return self.config_panel.get_by_role(
+            "button", name=re.compile(r"^retry policy$", re.IGNORECASE)
+        )
+
+    @property
+    def retry_max_attempts_input(self) -> Locator:
+        """Workflow-level 'Max Attempts' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_max_attempts")
+
     # ------ Footer Buttons (in Config Panel) ------
     @property
     def save_button(self) -> Locator:
@@ -661,6 +676,28 @@ class WorkflowConfigPanel:
         if self.contracts_accordion.get_attribute("aria-expanded") != "true":
             self.contracts_accordion.click()
         expect(self.contracts_accordion).to_have_attribute("aria-expanded", "true")
+        return self
+
+    @step
+    def open_retry_policy_settings(self):
+        """Open the Advanced tab and expand its 'Retry Policy' accordion."""
+        self.switch_to_advanced_tab()
+        expect(self.retry_policy_accordion).to_be_visible()
+        if self.retry_policy_accordion.get_attribute("aria-expanded") != "true":
+            self.retry_policy_accordion.click()
+        expect(self.retry_max_attempts_input).to_be_visible()
+        return self
+
+    @step
+    def fill_retry_max_attempts(self, value: int):
+        """Type the workflow-level Max Attempts without saving the panel."""
+        self.retry_max_attempts_input.fill(str(value))
+        return self
+
+    @step
+    def should_have_retry_max_attempts(self, value: int):
+        """Verify the workflow-level Max Attempts input shows ``value``."""
+        expect(self.retry_max_attempts_input).to_have_value(str(value))
         return self
 
     @step
