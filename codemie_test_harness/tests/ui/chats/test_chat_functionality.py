@@ -53,6 +53,9 @@ from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.ui.pageobject.components.external_host_traffic import (
     ExternalHostTraffic,
 )
+from codemie_test_harness.tests.ui.test_data.links_names_test_data import (
+    AssistantNames,
+)
 from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     BUNDLED_AI_RUN_ICON_FILES,
     CHAT_ERROR_MESSAGE,
@@ -67,6 +70,7 @@ from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     FAQ_ASSISTANT_SLUG,
     FAQ_ICON_FILE,
     bundled_icon_stem,
+    sidebar_assistant_name,
     get_simple_test_message,
     get_coding_question_message,
     get_coding_help_message,
@@ -688,6 +692,59 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     )
     chats_sidebar.menu.should_have_no_broken_assistant_icons()
     traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
+
+
+# @case recent-assistants-loses-ai-run_TC_001
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "assistant_name, icon_file, assistant_required",
+    [
+        (AssistantNames.AI_RUN_FAQ, FAQ_ICON_FILE, False),
+        (AssistantNames.AI_RUN_CHATBOT, CHATBOT_ICON_FILE, True),
+    ],
+    ids=["faq", "chatbot"],
+)
+def test_recent_assistants_keeps_full_name_and_icon_of_prebuilt_assistants(
+    page, prebuilt_assistant_on_stand, assistant_name, icon_file, assistant_required
+):
+    """The Recent Assistants entry of AI/Run FAQ and AI/Run Chatbot keeps its full name and
+    its own icon when the assistant is opened from the left-navigation shortcut and from
+    Recent Assistants, and the same assistant stays open.
+
+    A defective build lists the entry as "FAQ" / "Chatbot" with a generated initials
+    avatar. The assistant is optional on a stand only for FAQ. The flow only adds the
+    assistant to the signed-in user's recent list (an id already listed is replaced in
+    place), so nothing is cleaned up and the position of the entry is not asserted.
+    """
+    icon_stem = bundled_icon_stem(icon_file)
+    shortcut_label = sidebar_assistant_name(assistant_name)
+    chats_sidebar = ChatsSidebar(page)
+    chat_page = ChatPage(page)
+    chats_sidebar.go_to_chats_page()
+    chats_sidebar.should_have_sidebar_visible()
+    # /chats opens the account's last conversation on load, which replaces a new chat started
+    # before it finishes. The editor and the Send button are in the chat pane of both states
+    # (last conversation open, empty account), so they show the initial load is done.
+    chat_page.should_have_chat_input_visible()
+    chat_page.should_have_send_button_visible()
+
+    chats_sidebar.menu.navigate_to_prebuilt_assistant(shortcut_label)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.should_show_recent_assistant_with_bundled_icon(
+        assistant_name, icon_stem
+    )
+
+    chats_sidebar.open_recent_assistant(assistant_name)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.menu.navigate_to_prebuilt_assistant(shortcut_label)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.should_show_recent_assistant_with_bundled_icon(
+        assistant_name, icon_stem
+    )
 
 
 # @case safari-chat-composer-remains-disabled_TC_001

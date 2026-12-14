@@ -150,6 +150,12 @@ class Menu:
             .first
         )
 
+    def prebuilt_assistant_shortcut(self, name: str):
+        """Left-navigation shortcut button of the prebuilt assistant labelled ``name``."""
+        return self.prebuilt_assistants_section.get_by_role(
+            "button", name=name, exact=True
+        )
+
     @property
     def faq_link(self):
         """FAQ navigation link."""
@@ -273,6 +279,12 @@ class Menu:
     def navigate_to_chatbot(self):
         """Navigate to the Chatbot page."""
         self.chatbot_link.click()
+        return self
+
+    @step
+    def navigate_to_prebuilt_assistant(self, name: str):
+        """Open the prebuilt assistant from its left-navigation shortcut (e.g. ``FAQ``)."""
+        self.prebuilt_assistant_shortcut(name).click()
         return self
 
     @step
