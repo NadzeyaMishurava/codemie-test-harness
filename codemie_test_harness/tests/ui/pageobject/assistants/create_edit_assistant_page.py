@@ -388,9 +388,9 @@ class CreateEditAssistantPage(BasePage):
 
     @property
     def system_instructions_label(self) -> Locator:
-        """System Instructions label - now a <p> with class 'text-sm font-mono text-text-quaternary'"""
+        """System Instructions label - now a <p> with class 'text-sm font-ui-mono text-text-quaternary'"""
         return self.page.locator(
-            'p.text-sm.font-mono.text-text-quaternary:has-text("System Instructions")'
+            'p.text-sm.font-ui-mono.text-text-quaternary:has-text("System Instructions")'
         )
 
     @property
@@ -402,7 +402,7 @@ class CreateEditAssistantPage(BasePage):
     def generate_with_ai_system_instructions_button(self) -> Locator:
         """Generate with AI button scoped to the System Instructions row (second magical button)"""
         return (
-            self.page.locator('p.text-sm.font-mono:has-text("System Instructions")')
+            self.page.locator('p.text-sm.font-ui-mono:has-text("System Instructions")')
             .locator("..")
             .locator('button.bg-magical-button:has-text("Generate with AI")')
         )
@@ -416,14 +416,14 @@ class CreateEditAssistantPage(BasePage):
     def current_user_prompt_var_button(self) -> Locator:
         """Current User prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Current User")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Current User")'
         )
 
     @property
     def date_prompt_var_button(self) -> Locator:
         """Date prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Date")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Date")'
         )
 
     @property
