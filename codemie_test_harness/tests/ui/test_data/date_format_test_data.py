@@ -139,6 +139,25 @@ def to_local(moment_utc: datetime) -> datetime:
     return moment_utc.astimezone(get_localzone())
 
 
+# Aliases of UTC a machine may report. The browser's timezone list (Intl.supportedValuesOf)
+# offers only the canonical "UTC", so the form has no option under these names.
+_UTC_ALIASES = {
+    "Etc/UTC",
+    "Etc/UCT",
+    "Etc/Universal",
+    "Etc/Zulu",
+    "UCT",
+    "Universal",
+    "Zulu",
+}
+
+
+def local_zone_option() -> str:
+    """The test machine's zone under the name the timezone dropdown offers it."""
+    zone = str(get_localzone())
+    return "UTC" if zone in _UTC_ALIASES else zone
+
+
 def next_daily_run(hour: int, zone: str) -> datetime:
     """The next time the daily cron '0 <hour> * * *' fires, as the scheduler form previews it.
 
