@@ -1089,6 +1089,28 @@ class CreateEditAssistantPage(BasePage):
         self.page.wait_for_timeout(300)
         return self
 
+    @property
+    def llm_model_options(self) -> Locator:
+        """Options of the open LLM model list (recon: [role=option] of the open multiselect)."""
+        return self.page.locator(".p-multiselect-panel").get_by_role("option")
+
+    @step
+    def open_llm_model_options(self):
+        """Expand 'Extra configuration', open the LLM model list and wait for its options."""
+        self.expand_extra_configuration()
+        combobox = self.llm_model_dropdown.locator('input[role="combobox"]')
+        if combobox.get_attribute("aria-expanded") != "true":
+            self.llm_model_dropdown.click()
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def should_not_offer_llm_model(self, label: str):
+        """Assert the open LLM model list has options but none for this model label."""
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        expect(self.llm_model_options.filter(has_text=label)).to_have_count(0)
+        return self
+
     @step
     def fill_temperature(self, temperature: str):
         """

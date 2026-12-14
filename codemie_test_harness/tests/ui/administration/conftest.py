@@ -37,6 +37,9 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     DEFAULT_PREMIUM_BUDGET_ID,
     project_key_alias,
 )
+from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
+    ModelsManagementPage,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data import (
     starting_budget_categories,
@@ -506,3 +509,10 @@ def spending_assistant(spending_user, default_llm):
             assistant_utils.delete_assistant(assistant)
         except Exception as e:
             logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture
+def discard_staged_model_changes(page):
+    """Discard the status edits a Model management test staged but never applied."""
+    yield
+    ModelsManagementPage(page).discard_staged_changes()

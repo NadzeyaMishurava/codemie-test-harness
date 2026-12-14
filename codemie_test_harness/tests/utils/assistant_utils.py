@@ -86,6 +86,7 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -121,6 +122,7 @@ class AssistantUtils(BaseUtils):
             if disabled_context_tools
             else None,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
         )
 
         response = self.client.assistants.create(request)
@@ -150,6 +152,7 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -182,6 +185,7 @@ class AssistantUtils(BaseUtils):
             effort=effort,
             disabled_context_tools=disabled_context_tools,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
         )
 
         return wait_for_entity(
