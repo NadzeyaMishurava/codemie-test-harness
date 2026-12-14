@@ -140,6 +140,18 @@ class CliInsightsTab(InsightsTab):
         return self
 
     @step
+    def open_for_period(self, time_period: str):
+        """Open the CLI Insights tab for a period, for all users."""
+        self.page.goto(
+            f"{self.PATH}?tab={CLI_INSIGHTS_QUERY_TAB}&time_period={time_period}"
+        )
+        expect(self.page_heading).to_be_visible(timeout=self.LOAD_TIMEOUT)
+        expect(self.cli_insights_tab).to_have_attribute(
+            "aria-selected", "true", timeout=self.LOAD_TIMEOUT
+        )
+        return self
+
+    @step
     def open_unfiltered(self):
         """Open the CLI Insights tab with no filter in the address."""
         self.page.goto(f"{self.PATH}?tab={CLI_INSIGHTS_QUERY_TAB}")

@@ -39,6 +39,7 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_activity_hi
     ProjectActivityHistoryModal,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.unified_project_budget_modal_page import (
+    CreateProjectBudgetModalPage,
     UnifiedProjectBudgetModalPage,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.project_models_section import (
@@ -252,6 +253,21 @@ class ProjectDetailsPage(BasePage):
         """The 'Create Budget' control of the Active budgets section (button or link)."""
         return self.page.get_by_text("Create Budget", exact=True)
 
+    @property
+    def create_budget_button(self):
+        """'Create Budget' button that opens the Create Budget dialog, on the Overview tab
+        (Active budgets header) and on the Budgets tab (Project budget section).
+
+        Shown while the project has no budget. A single click opens the dialog (no menu);
+        `filter(visible=True).first` keeps the lookup to the one visible button if both tabs'
+        markup is in the DOM, so a hidden copy first in DOM order is never picked.
+        """
+        return (
+            self.page.get_by_role("button", name="Create Budget", exact=True)
+            .filter(visible=True)
+            .first
+        )
+
     # ── CLI Analytics status / Edit Project ───────────────────
     # FE source of truth (codemie-ui, branch for this feature):
     #   src/pages/settings/administration/projectsManagement/ProjectOverviewSection.tsx:72-77
@@ -464,6 +480,26 @@ class ProjectDetailsPage(BasePage):
         modal = UnifiedProjectBudgetModalPage(self.page)
         modal.should_be_visible()
         return modal
+
+    @step
+    def open_create_budget_modal(self) -> "CreateProjectBudgetModalPage":
+        """Click 'Create Budget' (Overview or Budgets tab) and return the opened dialog."""
+        self.should_offer_create_budget()
+        self.create_budget_button.click()
+        modal = CreateProjectBudgetModalPage(self.page)
+        modal.should_be_visible()
+        return modal
+
+    @step
+    def go_back_to_projects_list(self):
+        """Press the browser's Back button, which returns the app (without a reload) to the
+        Projects management list, and return that page."""
+        from codemie_test_harness.tests.ui.pageobject.administration.project_management_page import (
+            ProjectManagementPage,
+        )
+
+        self.page.go_back()
+        return ProjectManagementPage(self.page).should_see_create_button()
 
     @step
     def open_member_details(self, email: str):
@@ -738,6 +774,12 @@ class ProjectDetailsPage(BasePage):
         """
         expect(self.owned_by_label).to_be_visible(timeout=15000)
         expect(self.create_budget_control).to_have_count(0)
+        return self
+
+    @step
+    def should_offer_create_budget(self):
+        """Verify the 'Create Budget' button is shown."""
+        expect(self.create_budget_button).to_be_visible(timeout=15000)
         return self
 
     @step

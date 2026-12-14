@@ -25,6 +25,13 @@ import pytest
 
 from codemie_sdk.models.llm import ModelStatus
 
+from codemie_test_harness.tests.ui.pageobject.assistants.create_edit_assistant_page import (
+    CreateEditAssistantPage,
+)
+from codemie_test_harness.tests.ui.pageobject.available_models_page import (
+    AvailableModelsPage,
+)
+
 
 # @case platform-model-management_TC_013
 @pytest.mark.xdist_group(name="model_status")
@@ -65,3 +72,50 @@ def test_chat_model_picker_hides_a_disabled_model(
     chat_page.open_model_picker()
 
     chat_page.should_not_list_model_in_picker(status_test_model.label)
+
+
+# @case model-retirement-with-asset-migration_TC_011
+# The catalog omits retired models (llm_service.py:1262), so the picker built from it
+# (ChatPromptLlmSelector.tsx:347) offers no option for the retired seed. Only read.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.chat
+@pytest.mark.llm
+@pytest.mark.ui
+def test_chat_model_picker_does_not_offer_a_retired_model(
+    page, navigate_to_new_chat_page, retired_seed_model
+):
+    chat_page = navigate_to_new_chat_page(page)
+
+    chat_page.open_model_picker()
+
+    chat_page.should_not_list_model_in_picker(retired_seed_model.label)
+
+
+# @case model-retirement-with-asset-migration_TC_011
+# Assistant form LLM selector (LLMSelector.tsx:207); recon: 'Extra configuration' →
+# [aria-label="LLM model"] options. Nothing is saved.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.assistant
+@pytest.mark.llm
+@pytest.mark.ui
+def test_assistant_form_llm_selector_does_not_offer_a_retired_model(
+    page, retired_seed_model
+):
+    create_page = CreateEditAssistantPage(page)
+    create_page.navigate_to()
+
+    create_page.open_llm_model_options()
+
+    create_page.should_not_offer_llm_model(retired_seed_model.label)
+
+
+# @case model-retirement-with-asset-migration_TC_011
+# Help models catalog (/help/models) omits retired models (llm_service.py:1262).
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.help
+@pytest.mark.llm
+@pytest.mark.ui
+def test_help_models_catalog_does_not_list_a_retired_model(page, retired_seed_model):
+    catalog_page = AvailableModelsPage(page).navigate_to()
+
+    catalog_page.should_not_list_model_once_catalog_is_loaded(retired_seed_model.label)
