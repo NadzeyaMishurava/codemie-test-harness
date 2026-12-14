@@ -284,7 +284,14 @@ class ModelsManagementPage(BasePage):
 
     @step
     def go_to_page(self, page_number: int):
-        """Open a page of the list with its 'Page <n>' button and wait until it is current."""
+        """Open a page of the list with its 'Page <n>' button and wait until it is current.
+
+        The pagination elides middle pages behind '...' (from page 1 it shows 1-7 and the
+        last page). From the last page every page button is shown, so a hidden target is
+        reached through the last page.
+        """
+        if not self.page_button(page_number).is_visible():
+            self.page_buttons.last.click()
         self.page_button(page_number).click()
         expect(self.page_button(page_number)).to_have_attribute(
             "aria-current", "page", timeout=_LOAD_TIMEOUT_MS
