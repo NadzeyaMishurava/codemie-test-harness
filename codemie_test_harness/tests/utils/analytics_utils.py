@@ -67,6 +67,11 @@ from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     MONEY_CARD_TOTAL,
 )
 
+from codemie_test_harness.tests.test_data.usage_attribution_test_data import (
+    CROSS_TAB_MONEY_FLOOR,
+    CROSS_TAB_RELATIVE_TOLERANCE,
+)
+
 from .base_utils import BaseUtils, poll_until
 from .cli_analytics_api_utils import (
     CT_JSON,
@@ -289,6 +294,66 @@ def assert_figures_close_to(
         f"{message}\n{mismatched} of {len(expected)} figures differ:\n"
         + "\n".join(lines),
         diagnostics,
+    )
+
+
+def allowed_cross_tab_difference(
+    expected: float, floor: float = CROSS_TAB_MONEY_FLOOR
+) -> float:
+    """How far a figure may be from the one of another tab: the larger of ``floor`` and the relative tolerance."""
+    return max(floor, CROSS_TAB_RELATIVE_TOLERANCE * abs(expected))
+
+
+def top_amounts(amounts: list[float], count: int) -> list[float]:
+    """The ``count`` biggest amounts, the biggest first."""
+    return sorted(amounts, reverse=True)[:count]
+
+
+def pair_with_nearest_amounts(
+    amounts: list[float], candidates: list[float]
+) -> list[float]:
+    """For each amount, the nearest candidate that no earlier amount took.
+
+    Two amounts never share a candidate, so a figure listed twice finds no second partner.
+    """
+    assert candidates, "There are no amounts to compare with"
+    free = list(candidates)
+    partners = []
+    for amount in amounts:
+        assert free, f"No amount is left to compare {amount} with"
+        nearest = min(free, key=lambda candidate: abs(candidate - amount))
+        free.remove(nearest)
+        partners.append(nearest)
+    return partners
+
+
+def assert_figures_agree(
+    shown: dict[str, float | None],
+    expected: dict[str, float],
+    message: str,
+    floor: float = CROSS_TAB_MONEY_FLOOR,
+) -> None:
+    """Assert every figure of ``shown`` is within the cross-tab tolerance of the one it is compared with.
+
+    The tolerance is ``allowed_cross_tab_difference``: two tabs read the same money at
+    different moments. Every figure is compared and all mismatches are reported in one
+    failure, like ``assert_figures_close_to``. Figures of one analysis, which differ only by
+    rounding, are compared with ``assert_figures_close_to`` instead.
+    """
+    lines = []
+    mismatched = 0
+    for name, wanted in expected.items():
+        got = shown.get(name)
+        allowed = allowed_cross_tab_difference(wanted, floor)
+        matches = got is not None and abs(got - wanted) <= allowed
+        mismatched += 0 if matches else 1
+        lines.append(
+            f"  {name}: expected {wanted:.2f} (±{allowed:.2f}), got {got}"
+            + ("  ok" if matches else "  MISMATCH")
+        )
+    assert mismatched == 0, (
+        f"{message}\n{mismatched} of {len(expected)} figures differ:\n"
+        + "\n".join(lines)
     )
 
 
@@ -1026,6 +1091,24 @@ class AnalyticsUtils(BaseUtils):
         return self.get_users_spending(
             time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
+
+    def get_biggest_user_costs(self, time_period: str) -> list[float]:
+        """Total Spent by User (all sources) of a period: the amounts of the first page of the table.
+
+        The table lists the biggest spenders first, so the page holds the biggest spenders of
+        the period, whatever order the rows come in.
+        """
+        rows = self.get_users_spending(
+            time_period=time_period, per_page=INSIGHTS_PAGE_SIZE
+        ).data.rows
+        return top_amounts(
+            [
+                row["total_cost_usd"]
+                for row in rows
+                if row["total_cost_usd"] is not None
+            ],
+            INSIGHTS_PAGE_SIZE,
+        )
 
     def get_platform_spending_rows(self, user_ids: str) -> list[dict]:
         """Rows of Platform Spent by User of the last hour for the users."""

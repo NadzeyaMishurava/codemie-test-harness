@@ -91,3 +91,11 @@ def wait_money_close(
 def _is_close(text: str, expected: float, tolerance: float) -> bool:
     amount = parse_money(spend_part(text))
     return amount is not None and abs(amount - expected) <= tolerance
+
+
+def require_money(text: str, what: str) -> float:
+    """The amount in ``text``; fails naming ``what`` when the text holds none."""
+    amount = parse_money(text)
+    if amount is None:
+        raise AssertionError(f"{what} should show an amount, it shows {text!r}")
+    return amount

@@ -339,6 +339,12 @@ def usage_attribution(analytics_page) -> UsageAttributionPage:
 
 
 @pytest.fixture
+def usage_attribution_tab(page) -> UsageAttributionPage:
+    """The Usage Attribution tab object; the test opens the tab for the period it compares."""
+    return UsageAttributionPage(page)
+
+
+@pytest.fixture
 def user_enrichment_enabled(client):
     """Require user enrichment: the country and job title breakdown widgets are hidden without it."""
     settings = client.usage_attribution.get_settings().data
