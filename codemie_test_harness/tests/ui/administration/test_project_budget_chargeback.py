@@ -24,6 +24,7 @@ Covered ACs:
     TC-06  AC1, AC3, AC4  — Existing settings load correctly when modal is reopened
     B1    — Chargeback/Routing impact inside Financial summary; Overview
                             Chargeback value follows the switch; Routing impact always shown
+    Name  — Edit Budget opens with the budget's own name, not the project name
 
 Navigation path:
     /settings/administration/projects → click project name
@@ -40,6 +41,7 @@ import logging
 import secrets
 
 import pytest
+from hamcrest import assert_that, equal_to, is_not
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
     project_key_alias,
@@ -299,3 +301,40 @@ def test_chargeback_and_routing_impact_are_inside_financial_summary(
     modal.save_budget_config()
     details_page.should_have_chargeback_value("Disabled")
     details_page.should_show_routing_impact()
+
+
+@pytest.mark.project
+@pytest.mark.budget
+@pytest.mark.ui
+def test_edit_budget_shows_existing_budget_name_not_project_name(
+    page,
+    project_with_budget,
+    budget_group_utils,
+):
+    # @case prepopulate-budget-name-when-creating_TC_007
+    """A project that already has a budget opens Edit Budget with the budget's own name;
+    the project name the Create Budget form is prefilled with is not used in edit mode.
+    """
+    # Steps:
+    # 1. Read the budget group's own name through the API (it differs from the project name)
+    # 2. Open the project's Overview, select Manage Budget, then Edit Budget
+    # 3. The Name input shows the budget group's name
+    test_project = project_with_budget()
+
+    # Step 1: the budget's own name
+    group_id = budget_group_utils.get_group_id_for_project(test_project.name)
+    budget_name = budget_group_utils.get_group(group_id)["name"]
+    assert_that(
+        budget_name,
+        is_not(equal_to(test_project.name)),
+        "the seeded budget group should be named differently from its project",
+    )
+
+    # Step 2: open Edit Budget
+    details_page = ProjectDetailsPage(page)
+    details_page.navigate_to(test_project.name)
+    modal = details_page.open_budget_config_modal()
+
+    # Step 3: Name is the budget's own
+    modal.should_have_budget_name(budget_name)
+    modal.cancel()
