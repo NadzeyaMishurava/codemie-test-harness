@@ -250,6 +250,29 @@ class CreateEditDatasourcePage(BasePage):
 
         return self
 
+    @step
+    def navigate_to_edit(self, datasource_id: str):
+        """Open /data-sources/<id>/edit directly.
+
+        Leaving a form with entered values raises a 'leave site?' prompt; it is accepted so the
+        navigation goes through. Any other dialog is dismissed, as Playwright does by default.
+        """
+
+        def _leave_page(dialog):
+            if dialog.type == "beforeunload":
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        self.page.on("dialog", _leave_page)
+        try:
+            self.page.goto(f"/data-sources/{datasource_id}/edit")
+            self.page.wait_for_load_state("domcontentloaded", timeout=30000)
+        finally:
+            self.page.remove_listener("dialog", _leave_page)
+        expect(self.file_drop_zone).to_be_visible(timeout=30000)
+        return self
+
     # -------------------------------
     # Help panel methods
     # -------------------------------
@@ -1634,6 +1657,29 @@ class CreateEditDatasourcePage(BasePage):
     @step
     def should_see_uploaded_file_by_name(self, file_name: str):
         expect(self.uploaded_file_name(file_name)).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def should_not_see_uploaded_file_by_name(self, file_name: str):
+        """No file chip with this name is listed in the form's file list."""
+        expect(self.uploaded_file_name(file_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_see_unsupported_file_rejected(self, file_name: str, toast_text: str):
+        """An error toast reports the selected file as unsupported, and no chip is added for it.
+
+        The toast comes first: it shows once the selection was filtered, so the chip check
+        after it cannot pass before the form had a chance to add the file.
+        """
+        self.toast.should_show(toast_text, ("error",), exact=True)
+        self.should_not_see_uploaded_file_by_name(file_name)
+        return self
+
+    @step
+    def should_stay_on_create_page(self):
+        """The form was not submitted: the page is still the create route."""
+        expect(self.page).to_have_url(re.compile(r"/data-sources/create(\?|$)"))
         return self
 
     @step
