@@ -1881,6 +1881,18 @@ def gitlab_integration(
 
 
 @pytest.fixture(scope="session")
+def gitlab_repo_link():
+    """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def gitlab_server_url():
+    """Scheme and host of the GitLab server the `gitlab_integration` points at, without a trailing slash."""
+    return CredentialsManager.get_parameter("GITLAB_URL").rstrip("/")
+
+
+@pytest.fixture(scope="session")
 def invalid_gitlab_integration(integration_utils):
     integration = integration_utils.create_integration(
         credential_type=CredentialTypes.GIT,

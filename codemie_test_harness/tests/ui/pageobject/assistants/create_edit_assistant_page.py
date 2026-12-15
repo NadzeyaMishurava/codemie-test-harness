@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from time import sleep
 from typing import Optional
 
@@ -928,6 +929,36 @@ class CreateEditAssistantPage(BasePage):
         """
         self.name_input.clear()
         self.name_input.fill(name)
+        return self
+
+    @step
+    def select_project(self, project_name: str):
+        """
+        Make `project_name` the project of the assistant form.
+
+        The form preselects a project of its own, and the toolkit integration picker lists
+        only integrations of the form's project, so a test that needs a given integration
+        selects its project here. Does nothing when that project is already selected: a
+        click on the selected option would clear it.
+
+        Args:
+            project_name: Project name; the option label may add the display name after it
+        """
+        label = self.project_selector.locator(".p-multiselect-label")
+        name_pattern = re.compile(rf"^\s*{re.escape(project_name)}(\s*\(.*\))?\s*$")
+        expect(label).not_to_be_empty()
+        if name_pattern.match(label.inner_text()):
+            return self
+
+        self.project_selector.click()
+        self.page.locator("input.p-multiselect-filter").fill(project_name)
+        option = (
+            self.page.locator("div.p-multiselect-items-wrapper li")
+            .filter(has_text=name_pattern)
+            .first
+        )
+        option.click()
+        expect(label).to_have_text(name_pattern)
         return self
 
     @step

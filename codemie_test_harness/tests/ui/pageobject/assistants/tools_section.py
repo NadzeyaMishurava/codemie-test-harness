@@ -62,6 +62,43 @@ class ToolsSection(BasePage):
         """External Tools accordion header - <a role=button> inside p-accordion-header"""
         return self.page.get_by_role("button", name="External Tools")
 
+    @property
+    def git_integration_hint(self) -> Locator:
+        """Hint 'Select a Git integration' shown in the Tools configuration header.
+
+        It appears only when the Git toolkit has neither a Code data source nor a
+        selected Git integration.
+        """
+        return self.page.get_by_role("status").filter(
+            has_text=re.compile(r"^\s*Select a Git integration\s*$")
+        )
+
+    @property
+    def git_repository_or_branch_fields(self) -> Locator:
+        """Input fields whose accessible name is a repository or a branch (none exist for the Git toolkit)."""
+        return self.page.get_by_role(
+            "textbox", name=re.compile(r"repositor|branch", re.IGNORECASE)
+        )
+
+    @property
+    def automatic_credentials_lookup_label(self) -> Locator:
+        """Label of the 'Automatic Credentials Lookup' switch.
+
+        The switch input is covered by a styled overlay that intercepts pointer
+        events, so the label text is the click target.
+        """
+        return self.page.get_by_text("Automatic Credentials Lookup", exact=True)
+
+    @property
+    def automatic_credentials_lookup_switch(self) -> Locator:
+        """'Automatic Credentials Lookup' switch of the expanded toolkit (state checks only)."""
+        return self.page.get_by_role("switch", name="Automatic Credentials Lookup")
+
+    @property
+    def integration_dropdown_trigger(self) -> Locator:
+        """Integration dropdown of the expanded toolkit; its name stays 'Select integration' once a value is chosen."""
+        return self.page.get_by_role("button", name="Select integration")
+
     # =============================================================================
     # LOCATOR METHODS - Dynamic Locators
     # =============================================================================
@@ -263,6 +300,53 @@ class ToolsSection(BasePage):
         return self
 
     @step
+    def select_tool_by_dom_click(self, section: str, toolkit: str, tool: str):
+        """
+        Expand a toolkit and tick one of its tools with DOM click events.
+
+        Used for the Git toolkit: the Available Tools accordion root sits over the
+        toolkit row and its checkboxes, so a pointer click lands on the accordion
+        instead of the row; a DOM click event reaches the element itself.
+
+        Args:
+            section: The section containing the toolkit
+            toolkit: The name of the toolkit
+            tool: The label of the tool to tick
+
+        Returns:
+            self: Returns the page object for method chaining
+        """
+        self.toolkit(section, toolkit).dispatch_event("click")
+        checkbox = self.page.get_by_role(
+            "checkbox", name=re.compile(rf"^{re.escape(tool)}")
+        )
+        checkbox.dispatch_event("click")
+        expect(checkbox).to_be_checked()
+        return self
+
+    @step
+    def select_toolkit_integration(self, integration_alias: str):
+        """
+        Select an integration on the expanded toolkit.
+
+        The dropdown renders only once 'Automatic Credentials Lookup' is off, so the
+        switch is turned off first when it is on.
+
+        Args:
+            integration_alias: Alias of the integration to select
+
+        Returns:
+            self: Returns the page object for method chaining
+        """
+        if self.automatic_credentials_lookup_switch.is_checked():
+            self.automatic_credentials_lookup_label.click()
+        expect(self.automatic_credentials_lookup_switch).not_to_be_checked()
+        self.integration_dropdown_trigger.click()
+        # The option list is rendered at the page root, not inside the toolkit row.
+        self.page.get_by_role("option", name=integration_alias).click()
+        return self
+
+    @step
     def select_tool_option(self, toolkit_name: str, label: str, checked: bool = True):
         """
         Select or deselect a tool option within a toolkit.
@@ -434,4 +518,36 @@ class ToolsSection(BasePage):
         """
         expect(self.tool_state_checkbox(tool)).to_be_visible()
         expect(self.tool_state_checkbox(tool)).not_to_be_checked()
+        return self
+
+    @step
+    def should_see_git_integration_hint(self):
+        """Verify the 'Select a Git integration' hint is shown."""
+        expect(self.git_integration_hint.first).to_be_visible()
+        return self
+
+    @step
+    def should_not_see_git_integration_hint(self):
+        """Verify the 'Select a Git integration' hint is absent."""
+        expect(self.git_integration_hint).to_have_count(0)
+        return self
+
+    @step
+    def should_not_have_git_repository_or_branch_field(self):
+        """Verify the form has no repository or branch input for the Git toolkit."""
+        expect(self.git_repository_or_branch_fields).to_have_count(0)
+        return self
+
+    @step
+    def should_have_toolkit_integration_selected(self, integration_alias: str):
+        """Verify the toolkit's integration dropdown shows the given integration.
+
+        Scoped to the dropdown's visible value label: the dropdown also mirrors the value
+        in a hidden native select, which a plain text search would match too.
+        """
+        expect(
+            self.page.locator("span.p-dropdown-label").filter(
+                has_text=integration_alias
+            )
+        ).to_be_visible()
         return self

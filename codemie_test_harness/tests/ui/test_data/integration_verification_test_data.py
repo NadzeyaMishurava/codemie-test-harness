@@ -43,3 +43,18 @@ def get_integration_verification_assistant_data() -> (
         toolkit_category="Quality Assurance",
         tool_name="Xray Get Tests",
     )
+
+
+def get_git_toolkit_assistant_data() -> IntegrationVerificationAssistantData:
+    """Get test data for the Git toolkit cases: no integration, no Code data source.
+
+    Returns:
+        IntegrationVerificationAssistantData with the Git toolkit and one of its tools
+    """
+    return IntegrationVerificationAssistantData(
+        name=f"Test Git Toolkit {get_random_name()}",
+        description="Assistant for testing the Git toolkit integration hint",
+        system_instructions="You are a test assistant for the Git toolkit",
+        toolkit_category="Git",
+        tool_name="Create Branch",
+    )
