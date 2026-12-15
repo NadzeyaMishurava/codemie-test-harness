@@ -335,6 +335,18 @@ class CreateIntegrationPage(BasePage):
         """GitHub Event Filter input — revealed after expanding GitHub Settings."""
         return self.page.locator("input#github_event_filter")
 
+    @property
+    def github_json_path_filter_input(self) -> Locator:
+        """GitHub JSON Path Filter input — revealed after expanding GitHub Settings."""
+        return self.page.get_by_role("textbox", name="GitHub JSON Path Filter")
+
+    @property
+    def gitlab_settings_accordion_header(self) -> Locator:
+        """Clickable header for the 'GitLab Settings (optional)' accordion."""
+        return self.page.locator("a.p-accordion-header-link").filter(
+            has_text="GitLab Settings"
+        )
+
     # ---- Resource dropdown ----
 
     @property
@@ -434,6 +446,31 @@ class CreateIntegrationPage(BasePage):
         expect(self.github_sha256_toggle).to_be_visible()
         expect(self.github_webhook_secret_input).to_be_visible()
         expect(self.github_event_filter_input).to_be_visible()
+        return self
+
+    @step
+    def should_have_github_json_path_filter_between_event_filter_and_gitlab(self):
+        """Assert the JSON Path Filter input sits below Event Filter and above the GitLab section."""
+        expect(self.github_json_path_filter_input).to_be_visible()
+        event_box = self.github_event_filter_input.bounding_box()
+        json_box = self.github_json_path_filter_input.bounding_box()
+        gitlab_box = self.gitlab_settings_accordion_header.bounding_box()
+        assert_that(
+            event_box["y"] < json_box["y"] < gitlab_box["y"],
+            "GitHub JSON Path Filter is not placed after GitHub Event Filter and before GitLab Settings",
+        )
+        return self
+
+    @step
+    def fill_github_json_path_filter(self, expression: str):
+        """Type an expression into the GitHub JSON Path Filter input."""
+        self.github_json_path_filter_input.fill(expression)
+        return self
+
+    @step
+    def should_have_github_json_path_filter_value(self, expression: str):
+        """Assert the GitHub JSON Path Filter input keeps the typed expression."""
+        expect(self.github_json_path_filter_input).to_have_value(expression)
         return self
 
     # ---- Resource dropdown step methods ----
