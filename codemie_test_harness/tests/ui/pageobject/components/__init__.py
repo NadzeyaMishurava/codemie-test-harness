@@ -24,6 +24,7 @@ from .unsaved_changes_dialog import UnsavedChangesDialog
 from .missing_integrations_validation_dialog import MissingIntegrationsValidationDialog
 from .expanded_yaml_dialog import ExpandedYamlDialog
 from .favorite_star import FavoriteStar
+from .marketplace_uses_label import MarketplaceUsesLabel
 
 __all__ = [
     "WorkflowCard",
@@ -38,4 +39,5 @@ __all__ = [
     "MissingIntegrationsValidationDialog",
     "ExpandedYamlDialog",
     "FavoriteStar",
+    "MarketplaceUsesLabel",
 ]

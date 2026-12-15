@@ -1191,6 +1191,31 @@ class WorkflowUtils(BaseUtils):
         )
         return response.json().get("tokens_usage") or {}
 
+    def get_workflow_unique_users_count(self, workflow_id: str) -> int:
+        """The workflow's ``unique_users_count`` as ``GET /v1/workflows/id/{id}`` returns it."""
+        count = self.client.workflows.get(workflow_id).unique_users_count
+        assert count is not None, (
+            f"Workflow {workflow_id} response carries no unique_users_count"
+        )
+        return count
+
+    def wait_for_unique_users_count(
+        self, workflow_id: str, expected: int, timeout: int = 60
+    ) -> None:
+        """Wait until a published workflow's ``unique_users_count`` equals ``expected``.
+
+        The backend recomputes the count in a background task after each execution of a
+        global workflow, so it can lag the execution by a moment.
+        """
+        deadline = time.monotonic() + timeout
+        actual = self.get_workflow_unique_users_count(workflow_id)
+        while actual != expected and time.monotonic() < deadline:
+            sleep(2)
+            actual = self.get_workflow_unique_users_count(workflow_id)
+        assert actual == expected, (
+            f"Workflow {workflow_id} unique_users_count is {actual}, expected {expected} within {timeout}s"
+        )
+
     def wait_for_execution_to_stop(
         self,
         workflow_id: str,
