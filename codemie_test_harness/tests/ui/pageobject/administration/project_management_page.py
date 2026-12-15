@@ -28,6 +28,14 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 
 
 COST_CENTER_PLACEHOLDER = "All cost centers"
+ALL_BUDGET_CATEGORIES = "All categories"
+# `budget_category` value the list request carries for each option of the Budget category
+# filter (src/types/entity/budget.ts); "All categories" sends none.
+BUDGET_CATEGORY_QUERY_VALUES = {
+    "Platform": "platform",
+    "CLI": "cli",
+    "Premium models": "premium_models",
+}
 NO_COST_CENTER_MATCH_TEXT = "No cost centers match your search"
 
 
@@ -567,6 +575,107 @@ class ProjectManagementPage(BasePage):
         expect(
             self._dropdown_label("budget-category-filter", "All categories")
         ).to_be_visible()
+        return self
+
+    # ── Budget category filter and Budgets column ─────────────────────────────
+    # FE: src/pages/settings/administration/projectsManagement/ProjectsManagementFull.tsx
+    #     src/pages/settings/administration/components/BudgetSpendCell.tsx
+    # A single-select dropdown (PrimeReact, options rendered in a body-level overlay). There
+    # is no clear button: choosing 'All categories' clears it. The Budgets cell has no test
+    # ids: a 'Total' row first, then one row per category, each `$<spend> / $<hard limit>`
+    # (en-US, 2 decimals, thousands separators; spend is '-' while absent).
+
+    @property
+    def budget_category_filter(self):
+        """The Budget category dropdown (a DIV with an id, not a test id)."""
+        return self.page.locator("#budget-category-filter")
+
+    def _budget_category_option(self, label: str):
+        """The option of the open Budget category overlay with this label."""
+        return self.page.get_by_role("option", name=label, exact=True)
+
+    def _is_list_request_for_budget_category(self, label: str):
+        """Predicate: a project list request carrying the `budget_category` of this option
+        label, or none at all for 'All categories'."""
+        expected = (
+            []
+            if label == ALL_BUDGET_CATEGORIES
+            else [BUDGET_CATEGORY_QUERY_VALUES[label]]
+        )
+        return lambda request: (
+            self._is_projects_list_request(request)
+            and parse_qs(urlparse(request.url).query).get("budget_category", [])
+            == expected
+        )
+
+    def _budgets_column_index(self) -> int:
+        """Zero-based position of the 'Budgets' column, read from the table header."""
+        index = self.project_table.locator("thead th").evaluate_all(
+            "els => els.findIndex(e => e.textContent.trim() === 'Budgets')"
+        )
+        assert index >= 0, "The projects table has no 'Budgets' column header"
+        return index
+
+    def _budgets_cell(self, project_name: str):
+        """The cell of the 'Budgets' column in a project row."""
+        return (
+            self._project_row_by_name(project_name)
+            .locator("td")
+            .nth(self._budgets_column_index())
+        )
+
+    def _budget_row(self, project_name: str, label: str):
+        """The row of a Budgets cell whose label is `label` ('Total', 'Platform', ...)."""
+        return (
+            self._budgets_cell(project_name)
+            .get_by_text(label, exact=True)
+            .locator("xpath=..")
+        )
+
+    @step
+    def select_budget_category(self, label: str):
+        """Open the Budget category dropdown, pick the option, and wait for the list request
+        that carries that category (none for 'All categories') and for the shown label."""
+        expect(self.budget_category_filter).to_be_visible(timeout=15000)
+        with self.page.expect_request(self._is_list_request_for_budget_category(label)):
+            self.budget_category_filter.click()
+            option = self._budget_category_option(label)
+            expect(option).to_be_visible(timeout=5000)
+            option.click()
+        expect(self._dropdown_label("budget-category-filter", label)).to_be_visible(
+            timeout=5000
+        )
+        return self
+
+    @step
+    def clear_budget_category_filter(self):
+        """Clear the Budget category filter by choosing 'All categories'."""
+        return self.select_budget_category(ALL_BUDGET_CATEGORIES)
+
+    @step
+    def should_show_budget_rows(self, project_name: str, hard_limits: dict):
+        """Verify the project's Budgets cell holds a row for each label of `hard_limits`
+        ('Total' and the categories) showing `$<spend> / $<hard limit>` with that hard limit
+        formatted as the page does. The spend is not asserted: it is `-` or `$0.00` for a
+        project that has made no request."""
+        for label, hard_limit in hard_limits.items():
+            limit_text = re.escape(f"${hard_limit:,.2f}")
+            expect(self._budget_row(project_name, label)).to_have_text(
+                re.compile(
+                    rf"^{re.escape(label)}\s*(\$[\d,]+\.\d{{2}}|-)\s*/\s*{limit_text}$"
+                ),
+                timeout=15000,
+            )
+        return self
+
+    @step
+    def should_find_no_project_named(self, project_name: str):
+        """Search for the name and verify the list shows its 'No data available' state and
+        no row of that project. Meaningful next to a positive control listed under the same
+        filter."""
+        self.search_for(project_name)
+        expect(self._no_data_cell).to_be_visible(timeout=15000)
+        expect(self._project_row_by_name(project_name)).to_have_count(0)
         return self
 
     @step
