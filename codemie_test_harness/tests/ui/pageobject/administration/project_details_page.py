@@ -515,6 +515,17 @@ class ProjectDetailsPage(BasePage):
         options_menu.choose_item("Details")
         return self
 
+    @step
+    def open_member_actions(self, email: str) -> OptionsMenu:
+        """On the Members tab, open the row action menu ('More options') of the member with this
+        e-mail and return the open 'Options' menu, without choosing an item."""
+        menu_button = self.member_row(email).get_by_role(
+            "button", name=re.compile(r"^More options")
+        )
+        expect(menu_button).to_be_visible(timeout=15000)
+        menu_button.click()
+        return OptionsMenu(self.page).should_be_open()
+
     # ── Assertions ────────────────────────────────────────────────────────────
 
     @step

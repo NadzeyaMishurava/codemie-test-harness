@@ -31,6 +31,7 @@ import pytest
 
 from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
     PROJECT_MEMBERS,
+    SIMILAR_NAMES,
 )
 from codemie_test_harness.tests.test_data.budget_test_data import (
     DEFAULT_CLI_BUDGET_ID,
@@ -196,6 +197,23 @@ def project_with_ordered_members(ordered_users, project, project_utils):
     `ordered_users` is requested first, so the project is deleted before its users are.
     """
     users = ordered_users(PROJECT_MEMBERS)
+    created = project()
+    for user in users.users:
+        project_utils.assign_user_to_project(
+            created.name, user.id, is_project_admin=False
+        )
+        project_utils.wait_for_project_member(created.name, user.id)
+    return created.name, users
+
+
+@pytest.fixture
+def project_with_similar_named_members(ordered_users, project, project_utils):
+    """(project name, OrderedUsers): a project the users of SIMILAR_NAMES (display names
+    `Similar`, `Similar 2`, `Similar12`) are assigned to as plain members.
+
+    `ordered_users` is requested first, so the project is deleted before its users are.
+    """
+    users = ordered_users(SIMILAR_NAMES)
     created = project()
     for user in users.users:
         project_utils.assign_user_to_project(
