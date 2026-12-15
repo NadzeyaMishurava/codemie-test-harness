@@ -127,8 +127,9 @@ class CallHistoryPopup:
 
     @step
     def read_clipboard(self) -> str:
-        """Text currently on the clipboard."""
-        return self.page.evaluate("() => navigator.clipboard.readText()")
+        """Text currently on the clipboard, with line endings normalised to LF."""
+        text = self.page.evaluate("() => navigator.clipboard.readText()")
+        return text.replace("\r\n", "\n")
 
     # ====================
     # VERIFICATIONS

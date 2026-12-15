@@ -22,6 +22,10 @@ Covers:
   AC-2  — A declared field absent from a stored override row keeps coming from
           YAML
   AC-6  — Writing an override for a runtime-computed component is rejected
+
+Tests that write ``features:webSearch`` share ``xdist_group(name="web_search")``
+and the ``chatDisclaimer`` test shares ``xdist_group(name="chat_disclaimer")``,
+so each key is written by one worker at a time (needs ``--dist=loadgroup``).
 """
 
 from __future__ import annotations
@@ -89,6 +93,7 @@ def reset_disclaimer_before_and_after(customer_config_utils):
         pass
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_override_field_wins_over_yaml_value(
@@ -144,6 +149,7 @@ def test_override_field_wins_over_yaml_value(
     )
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_no_override_resolves_to_yaml_value(
@@ -189,6 +195,7 @@ def test_no_override_resolves_to_yaml_value(
     )
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_reset_removes_override_and_returns_to_yaml(
@@ -235,6 +242,7 @@ def test_reset_removes_override_and_returns_to_yaml(
     )
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_field_absent_from_override_keeps_yaml_value(
@@ -293,6 +301,7 @@ def test_runtime_component_override_write_rejected(customer_config_utils):
     )
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.customer_configuration
 @pytest.mark.research
 @pytest.mark.api

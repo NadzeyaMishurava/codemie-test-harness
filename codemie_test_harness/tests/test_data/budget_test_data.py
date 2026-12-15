@@ -15,6 +15,7 @@
 """Test data for Budget and spending tests."""
 
 import uuid
+from time import sleep
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
 
@@ -30,8 +31,18 @@ BUDGET_CHAT_PROMPT_BIGGER = (
 )
 
 
+BUDGET_CHAT_PROMPT_BIGGEST = (
+    "Give me 10000 random words, no duplication, random theme. "
+    "Don't ask any questions, just generate words."
+)
+
+
 def budget_chat_prompt_bigger() -> str:
     return f"Debug uuid: {uuid.uuid4()} {BUDGET_CHAT_PROMPT_BIGGER}"
+
+
+def budget_chat_prompt_biggest() -> str:
+    return f"Debug uuid: {uuid.uuid4()} {BUDGET_CHAT_PROMPT_BIGGEST}"
 
 
 PREMIUM_MODEL = ModelTypes.CLAUDE_4_7_OPUS.value
@@ -53,7 +64,8 @@ EXHAUSTIBLE_CLI_BUDGET = {"cli": {"max_budget": 0.05, "soft_budget": 0.02}}
 SOFT_LIMIT_PLATFORM_BUDGET = {"platform": {"max_budget": 100.0, "soft_budget": 0.001}}
 SOFT_LIMIT_BUDGET = 0.001
 BUDGET_EXCEEDED_MESSAGE = "Your LLM usage budget has been exceeded"
-BUDGET_EXCEEDED_STATUS = 429
+# LiteLLM 1.112 answers an exhausted budget with 422; earlier versions answered 429.
+BUDGET_EXCEEDED_STATUS = 422
 MAX_EXHAUSTING_ATTEMPTS = 8
 
 PLATFORM_BUDGET_CATEGORIES = {"platform": {"max_budget": 100.0, "soft_budget": 50.0}}
@@ -112,6 +124,19 @@ SCHEDULED_RUN_CHARGE_TIMEOUT = 420
 
 # State name of the single-state workflows the budget tests run.
 BUDGET_WORKFLOW_STATE = "budget_test_state"
+
+
+def wait_for_blocked_check_cache_expiry() -> None:
+    """Wait out the backend's per-user cache of budget lookups (``BUDGET_CACHE_DELAY``).
+
+    A sleep is the right tool here, not a poll. The service-account guard caches its
+    blocked-check result per user for ``BUDGET_RESOLUTION_CACHE_TTL`` (60 s) in every backend
+    pod (``service_account_budget_guard.py``, ``_personal_charge_blocked_cache``). A request
+    lands on one pod, so no single read can prove that every pod has seen the account's new
+    membership or default project; only the TTL running out does. Call it after each
+    membership, role or default-project change the next request depends on.
+    """
+    sleep(BUDGET_CACHE_DELAY)
 
 
 def project_key_alias(project_name: str, category: str = "platform") -> str:

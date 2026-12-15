@@ -435,3 +435,11 @@ RESPONSE_FOR_TWO_FILES_UPLOADED = """
     rp_project = epm-cdme
     rp_launch = Pytest Regression
 """
+
+# A File datasource refuses a file whose extension is excluded from indexing, whatever its
+# content. The upload is sent as a (filename, content, mime_type) tuple, so no file is kept
+# on disk. Message: excluded_extensions_message in the backend's rest_api/models/index.py.
+MP4_FILE_UPLOAD = ("video.mp4", b"\x00\x00\x00", "video/mp4")
+MP4_NOT_SUPPORTED_ERROR = (
+    "Files with extension .mp4 are not supported and cannot be indexed: video.mp4."
+)

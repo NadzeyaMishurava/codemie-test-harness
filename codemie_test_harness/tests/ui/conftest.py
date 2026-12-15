@@ -83,11 +83,41 @@ def screenshot_on_failure(request, page):
             )
 
 
+# Role of the ui_login_as marker -> fixture of the user the browser signs in as. The
+# datasource and integrations conftests override ui_login_user and login with their own roles.
+UI_LOGIN_USERS = {
+    "isolated_user": "isolated_user",
+}
+
+
+@pytest.fixture
+def ui_login_user(request):
+    """The user the browser signs in as: the one of the `ui_login_as` marker, else None."""
+    marker = request.node.get_closest_marker("ui_login_as")
+    if marker is None:
+        return None
+    role = marker.args[0]
+    if role not in UI_LOGIN_USERS:
+        raise ValueError(
+            f"Unknown ui_login_as role {role!r}; expected one of {sorted(UI_LOGIN_USERS)}"
+        )
+    return request.getfixturevalue(UI_LOGIN_USERS[role])
+
+
 @pytest.fixture(autouse=True)
-def login(page):
+def login(page, ui_login_user):
+    """Sign in as `ui_login_user`, else as the harness account."""
     login_page = LoginPage(page)
-    user = get_client().users.about_me()
     frontend_url = os.getenv("FRONTEND_URL", "")
+    if ui_login_user is not None:
+        login_page.login_suppressing_popups(
+            ui_login_user.email,
+            ui_login_user.password,
+            ui_login_user.user_id,
+            frontend_url,
+        )
+        return
+    user = get_client().users.about_me()
     login_page.login_suppressing_popups(
         os.getenv("AUTH_USERNAME"),
         os.getenv("AUTH_PASSWORD"),
@@ -123,6 +153,22 @@ def create_new_conversation():
     yield conversation
     try:
         get_client().conversations.delete(conversation.get("id"))
+    except HTTPError:
+        pass
+
+
+@pytest.fixture(scope="function")
+def isolated_user_new_conversation(isolated_user):
+    """A new chat of isolated_user, for tests that sign in as it (`ui_login_as("isolated_user")`).
+
+    Deleted in teardown; the isolated_user session deletes any chat left behind.
+    """
+    conversation = isolated_user.client.conversations.create(
+        ConversationCreateRequest(folder="")
+    )
+    yield conversation
+    try:
+        isolated_user.client.conversations.delete(conversation.get("id"))
     except HTTPError:
         pass
 

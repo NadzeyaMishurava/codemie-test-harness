@@ -32,9 +32,14 @@ from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.administration.retire_model_dialog import (
+    RetireModelDialog,
+)
 from codemie_test_harness.tests.ui.test_data.model_management_test_data import (
+    ADMIN_MODEL_LIST_URL,
     MODELS_MANAGEMENT_HEADING,
     MODELS_MANAGEMENT_PATH,
+    RETIRE_MENU_ITEM,
     SETTINGS_UPDATED_TOAST,
 )
 from codemie_test_harness.tests.ui.test_data.model_management_pagination_test_data import (
@@ -64,6 +69,11 @@ class ModelsManagementPage(BasePage):
     def apply_changes_button(self) -> Locator:
         """'Apply changes' button; enabled only while a change is staged."""
         return self.page.get_by_role("button", name="Apply changes")
+
+    @property
+    def discard_changes_button(self) -> Locator:
+        """'Discard changes' button; enabled only while a change is staged."""
+        return self.page.get_by_role("button", name="Discard changes")
 
     @property
     def summary(self) -> Locator:
@@ -160,6 +170,31 @@ class ModelsManagementPage(BasePage):
         """Item of the open Bulk Actions menu."""
         return self.page.get_by_role("menuitem", name=label, exact=True)
 
+    def row_actions_trigger(self, base_name: str) -> Locator:
+        """'...' trigger of the row actions menu; rendered only for a Deprecated chat model.
+
+        A staged status edit counts: a row staged away from Deprecated renders no trigger.
+        """
+        return self.row_for_model(base_name).locator("button[aria-haspopup]")
+
+    @property
+    def retire_menu_item(self) -> Locator:
+        """'Retire model' item of the open row actions menu."""
+        return self.page.get_by_role("menuitem", name=RETIRE_MENU_ITEM, exact=True)
+
+    def row_status_text(self, base_name: str, label: str) -> Locator:
+        """Status shown as plain text (a badge) in the row, where no status select is rendered."""
+        return self.row_for_model(base_name).get_by_text(label, exact=True)
+
+    def row_checkbox(self, base_name: str) -> Locator:
+        """Selection checkbox of the row."""
+        return self.row_for_model(base_name).get_by_role("checkbox")
+
+    @property
+    def retire_dialog(self) -> RetireModelDialog:
+        """The Retire model popup."""
+        return RetireModelDialog(self.page)
+
     # ── Pagination ────────────────────────────────────────────────────────────
 
     def page_button(self, page_number: int) -> Locator:
@@ -212,6 +247,40 @@ class ModelsManagementPage(BasePage):
         return self
 
     @step
+    def serve_model_list_with(self, overrides: dict[str, dict]):
+        """Serve the page an admin model list with some fields of some rows rewritten.
+
+        `overrides` maps a base name to the fields to set on its entry. Nothing changes
+        on the platform: only this page sees the rewritten list. Call before navigating.
+        """
+
+        def _rewrite(route):
+            if route.request.method != "GET":
+                route.fallback()
+                return
+            response = route.fetch()
+            body = response.json()
+            entries = body["data"] if isinstance(body, dict) else body
+            for entry in entries:
+                entry.update(overrides.get(entry["base_name"], {}))
+            route.fulfill(response=response, json=body)
+
+        self.page.route(ADMIN_MODEL_LIST_URL, _rewrite)
+        return self
+
+    @step
+    def open_row_actions(self, base_name: str):
+        """Open the row actions menu ('...') of a model row."""
+        self.row_actions_trigger(base_name).click()
+        return self
+
+    @step
+    def choose_retire_model(self) -> RetireModelDialog:
+        """Click 'Retire model' in the open row actions menu; returns the popup."""
+        self.retire_menu_item.click()
+        return self.retire_dialog.should_be_open()
+
+    @step
     def open_status_select(self, base_name: str):
         """Open the status select of a model row."""
         self.status_select(base_name).click()
@@ -245,6 +314,13 @@ class ModelsManagementPage(BasePage):
     def apply_changes(self):
         """Store the staged changes."""
         self.apply_changes_button.click()
+        return self
+
+    @step
+    def discard_staged_changes(self):
+        """Drop the staged changes, when there are any; nothing is stored."""
+        if self.discard_changes_button.is_enabled():
+            self.discard_changes_button.click()
         return self
 
     @step
@@ -284,7 +360,14 @@ class ModelsManagementPage(BasePage):
 
     @step
     def go_to_page(self, page_number: int):
-        """Open a page of the list with its 'Page <n>' button and wait until it is current."""
+        """Open a page of the list with its 'Page <n>' button and wait until it is current.
+
+        The pagination elides middle pages behind '...' (from page 1 it shows 1-7 and the
+        last page). From the last page every page button is shown, so a hidden target is
+        reached through the last page.
+        """
+        if not self.page_button(page_number).is_visible():
+            self.page_buttons.last.click()
         self.page_button(page_number).click()
         expect(self.page_button(page_number)).to_have_attribute(
             "aria-current", "page", timeout=_LOAD_TIMEOUT_MS
@@ -494,4 +577,35 @@ class ModelsManagementPage(BasePage):
         """Assert the row of the model is shown without the 'Unsaved change' marker."""
         expect(self.row_for_model(base_name)).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
         expect(self.unsaved_change_marker(base_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_offer_retire_action(self):
+        """Assert the open row actions menu offers an enabled 'Retire model' item."""
+        expect(self.retire_menu_item).to_be_visible()
+        expect(self.retire_menu_item).to_be_enabled()
+        return self
+
+    @step
+    def should_not_render_row_actions(self, base_name: str):
+        """Assert the row is shown with no actions menu trigger and no 'Retire model' item anywhere."""
+        expect(self.row_for_model(base_name)).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
+        expect(self.row_actions_trigger(base_name)).to_have_count(0)
+        expect(self.retire_menu_item).to_have_count(0)
+        return self
+
+    @step
+    def should_show_status_badge_without_select(self, base_name: str, label: str):
+        """Assert the row shows the status as a badge and renders no status select."""
+        expect(self.row_status_text(base_name, label)).to_be_visible(
+            timeout=_LOAD_TIMEOUT_MS
+        )
+        expect(self.status_select(base_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_not_allow_selecting_row(self, base_name: str):
+        """Assert the row checkbox is disabled and stays unticked."""
+        expect(self.row_checkbox(base_name)).to_be_disabled()
+        expect(self.row_checkbox(base_name)).not_to_be_checked()
         return self

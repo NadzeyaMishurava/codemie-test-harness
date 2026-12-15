@@ -66,7 +66,6 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.cli_gate_utils import Batch, make_batch
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.logger_util import setup_logger
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 logger = setup_logger(__name__)
 
@@ -289,10 +288,18 @@ def wait_for_session_row(
         PRESENCE_TIMEOUT_S,
         _ROW_POLL_S,
     )
+    # On a miss, show where the session landed without the filters: an empty list means
+    # the rollup is behind, a row with other routing means the session went elsewhere.
+    unfiltered = (
+        [routing_of(row) for row in session_rows(api, session_id, repo)]
+        if filters and not rows
+        else None
+    )
     assert_that(
         rows,
         has_length(1),
-        f"session {session_id} was not listed for filters {filters} within {PRESENCE_TIMEOUT_S}s",
+        f"session {session_id} was not listed for filters {filters} within {PRESENCE_TIMEOUT_S}s"
+        f" (listed without filters as: {unfiltered})",
     )
     return rows[0]
 
@@ -515,15 +522,22 @@ class Provisioner:
         name = get_project_create_data()["name"]
         self._admin_utils.create_project(name)
         self._projects.append(name)
-        ProjectUtils(self._admin_client).update_project(
-            name, cli_analytics_enabled=enabled
-        )
+        # The platform admin that created the project sets the flag. The run's own admin was
+        # promoted seconds ago, and a replica whose user cache is stale still answers it 403.
+        self._project_utils.update_project(name, cli_analytics_enabled=enabled)
         for member in members:
             self._user_utils.assign_user_to_project(member.user_id, name)
         if members:
+            # Ingest checks the sender's project access against the cached profile, not the
+            # database that GET /v1/projects reads; until every replica's profile lists the
+            # project, a session is routed to the default project as linked_project_unavailable.
             in_parallel(
                 *(
-                    lambda member=member: wait_until_accessible(member.client, [name])
+                    lambda member=member: wait_until_profile(
+                        member.client,
+                        lambda profile: name in profile["applications"],
+                        f"membership of {name}",
+                    )
                     for member in members
                 )
             )

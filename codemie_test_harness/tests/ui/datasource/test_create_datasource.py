@@ -15,6 +15,7 @@
 import re
 
 import pytest
+from hamcrest import assert_that, equal_to
 from playwright.sync_api import expect
 
 from codemie_test_harness.tests import CredentialsManager, PROJECT, TEST_USER
@@ -34,8 +35,34 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     GIT_REPO_LINK_PLACEHOLDER,
     SUBTITLE_CREATE_DATASOURCE,
     TITLE_CREATE_DATASOURCE,
+    UNSUPPORTED_FILE_NAME,
+    UNSUPPORTED_FILE_TYPE_TOAST,
 )
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.constants import FILES_PATH
+
+TXT_FILE_NAME = "test.txt"
+
+
+@pytest.fixture
+def unsupported_file(tmp_path):
+    """A few-byte file with an extension the File datasource refuses; only the name is checked."""
+    path = tmp_path / UNSUPPORTED_FILE_NAME
+    path.write_bytes(b"\x00\x00\x00")
+    return str(path)
+
+
+@pytest.fixture
+def txt_file_datasource(datasource_utils, default_embedding_llm):
+    """File datasource holding one uploaded text file; deleted via the API in teardown."""
+    datasource = datasource_utils.create_file_datasource(
+        name=get_random_name(),
+        description="[Autotest] File datasource with one text file",
+        files=[str(FILES_PATH / TXT_FILE_NAME)],
+        embeddings_model=default_embedding_llm.base_name,
+    )
+    yield datasource
+    datasource_utils.safe_delete_datasource(datasource)
 
 
 @pytest.mark.smoke
@@ -355,3 +382,54 @@ def test_create_ado_wiki_datasource(page, ado_integration, cleanup_file_datasour
         type_=DataSourceFilterType.ADO_WIKI,
         created_by=TEST_USER,
     )
+
+
+# @case datasource-creation-allows-unsupported-mp4_TC_001
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_file_datasource_form_rejects_unsupported_file_type(
+    page,
+    datasource_utils,
+    unsupported_file,
+    txt_file_datasource,
+    cleanup_file_datasources,
+):
+    """Selecting an MP4 on the create and on the edit File datasource page is refused.
+
+    Create: an error toast names the file, no chip is added, and Save reports the missing
+    file and creates nothing. Edit: the same toast, and the previously uploaded file stays
+    the only one listed.
+    """
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_name()
+    cleanup_file_datasources.append(name)
+
+    create_page.navigate_to()
+    create_page.dismiss_guided_tour_if_shown()
+    create_page.select_project(PROJECT)
+    create_page.select_datasource_type(DataSourceFilterType.FILE)
+    create_page.should_see_file_fields()
+    create_page.select_file(unsupported_file)
+    create_page.should_see_unsupported_file_rejected(
+        UNSUPPORTED_FILE_NAME, UNSUPPORTED_FILE_TYPE_TOAST
+    )
+
+    create_page.fill_name(name)
+    create_page.fill_description("[Autotest] File datasource with an unsupported file")
+    create_page.click_create()
+    create_page.should_see_error_for_empty_file_fields()
+    create_page.should_stay_on_create_page()
+    assert_that(
+        datasource_utils.count_datasources_by_name(name, PROJECT),
+        equal_to(0),
+        "A File datasource is created although its only file was refused",
+    )
+
+    create_page.navigate_to_edit(txt_file_datasource.id)
+    create_page.dismiss_guided_tour_if_shown()
+    create_page.should_see_uploaded_file_by_name(TXT_FILE_NAME)
+    create_page.select_file(unsupported_file)
+    create_page.should_see_unsupported_file_rejected(
+        UNSUPPORTED_FILE_NAME, UNSUPPORTED_FILE_TYPE_TOAST
+    )
+    create_page.should_see_uploaded_file_by_name(TXT_FILE_NAME)

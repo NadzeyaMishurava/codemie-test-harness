@@ -33,6 +33,10 @@ TOP_K = 10
 LONG_PAGE_MIN_TOTAL_PARTS = 20
 FILLER_MIN_PARTS = 3 * TOP_K
 
+# The KB search routes only sources of at most this many parts to the LLM
+# (search_and_rerank/kb.py, MAX_CHUNKS_FOR_SINGLE_DOCUMENT).
+ROUTING_MAX_PARTS = 20
+
 # A Confluence page is split by its h2 sections, then joined in windows of 3 sections that
 # overlap by 1 (confluence_datasource_processor.py, join_markdown_chunks_by_window), so a page
 # of N short sections is indexed as about N / 2 parts.
@@ -109,16 +113,28 @@ def short_page_spec() -> SearchPageSpec:
     )
 
 
-def long_page_spec() -> SearchPageSpec:
-    """A page indexed as more than LONG_PAGE_MIN_TOTAL_PARTS parts, with a title and a label."""
+def sections_for_parts(parts: int) -> int:
+    """The number of h2 sections a page needs to be indexed as exactly ``parts`` parts.
+
+    With no text before the first header, N sections give N header chunks. Windows of 3
+    with overlap 1 step by 2 (join_markdown_chunks_by_window, window_size=3,
+    window_overlap=1): for an even N there are (N - 2) / 2 full windows plus one leftover
+    window over the last 3 sections, N / 2 parts in all. Each window is far below the
+    2000-token chunk_size of the text splitter that runs after it, so it stays one part.
+    """
+    return 2 * parts
+
+
+def long_page_spec(sections: int = LONG_PAGE_SECTIONS) -> SearchPageSpec:
+    """A page of ``sections`` short h2 sections (about sections / 2 parts), with a title and a label."""
     title_token = random_token()
-    sections = "".join(
+    body = "".join(
         f"<h2>Topic {number}</h2><p>Reference notes number {number} for the archive.</p>"
-        for number in range(1, LONG_PAGE_SECTIONS + 1)
+        for number in range(1, sections + 1)
     )
     return SearchPageSpec(
         title=f"{get_random_name()} {title_token}",
-        body=sections,
+        body=body,
         title_token=title_token,
         label_tokens=[random_token()],
     )

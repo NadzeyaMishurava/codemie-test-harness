@@ -40,6 +40,9 @@ RESERVED_PATH_ERROR = "file_path is reserved"
 # The reply of the chat is irrelevant: the files are placed before the assistant answers.
 SEED_PROMPT = "Reply with the single word OK. Do not call any tool."
 
+# details.reason of the 409 a chat request gets while another answer runs in the conversation.
+TURN_RUNNING_REASON = "turn_running"
+
 SHARED_BUNDLE_PATH = "shared/data.txt"
 
 SCRIPT_BUNDLE_PATH = "scripts/run.py"

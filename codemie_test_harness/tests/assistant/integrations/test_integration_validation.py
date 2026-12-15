@@ -21,17 +21,15 @@ from hamcrest import assert_that, not_none
 
 from codemie_test_harness.tests.enums.tools import Toolkit, GitTool
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.constants import test_project_name
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 
 @pytest.mark.assistant
 @pytest.mark.gitlab
 @pytest.mark.integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_assistant_creation_with_valid_integration_among_multiple_git_integrations(
-    integration_utils, assistant_utils
+    isolated_user, isolated_integration, isolated_assistant
 ):
     """
     Test that assistant can be created with a valid Git integration
@@ -42,60 +40,45 @@ def test_assistant_creation_with_valid_integration_among_multiple_git_integratio
     (some valid, some invalid). The fix ensures validation only checks the
     selected integration, not all user integrations.
 
+    Runs as isolated_user, whose project_a holds exactly these two Git integrations.
+
     Steps:
-    1. Delete all existing Git integrations for the test project
-    2. Create a valid Git integration
-    3. Create an invalid Git integration (empty token)
-    4. Create an Assistant with Git tool and valid integration attached
-    5. Verify assistant is created without errors
+    1. Create a valid Git integration
+    2. Create an invalid Git integration (empty token)
+    3. Create an Assistant with Git tool and valid integration attached
+    4. Verify assistant is created without errors
     """
-    # Step 1: Delete all existing Git integrations for the test project
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.GIT, test_project_name
-        )
-
-    # Step 2: Create a valid Git integration
-    valid_git_integration = integration_utils.create_integration(
-        setting_type=IntegrationType.USER,
-        credential_type=CredentialTypes.GIT,
-        credential_values=CredentialsManager.gitlab_credentials(),
-        project_name=test_project_name,
+    # Step 1: Create a valid Git integration
+    valid_git_integration = isolated_integration(
+        IntegrationType.USER,
+        CredentialTypes.GIT,
+        CredentialsManager.gitlab_credentials(),
     )
 
-    # Step 3: Create an invalid Git integration (wrong token)
-    _invalid_git_integration = integration_utils.create_integration(
-        setting_type=IntegrationType.USER,
-        credential_type=CredentialTypes.GIT,
-        credential_values=CredentialsManager.invalid_gitlab_credentials(),
-        project_name=test_project_name,
+    # Step 2: Create an invalid Git integration (wrong token)
+    isolated_integration(
+        IntegrationType.USER,
+        CredentialTypes.GIT,
+        CredentialsManager.invalid_gitlab_credentials(),
     )
 
-    _assistant = None
-    try:
-        # Step 4: Create an Assistant with Git tool and valid integration attached
-        assistant_name = get_random_name()
-        _assistant = assistant_utils.create_assistant(
-            assistant_name=assistant_name,
-            toolkits=[
-                ToolKitDetails(
-                    toolkit=Toolkit.GIT,
-                    tools=[
-                        ToolDetails(
-                            name=GitTool.LIST_BRANCHES_IN_REPO,
-                            settings=valid_git_integration,
-                        ),
-                    ],
-                )
-            ],
-            project_name=test_project_name,
-        )
+    # Step 3: Create an Assistant with Git tool and valid integration attached
+    assistant_name = get_random_name()
+    isolated_assistant(
+        assistant_name=assistant_name,
+        toolkits=[
+            ToolKitDetails(
+                toolkit=Toolkit.GIT,
+                tools=[
+                    ToolDetails(
+                        name=GitTool.LIST_BRANCHES_IN_REPO,
+                        settings=valid_git_integration,
+                    ),
+                ],
+            )
+        ],
+    )
 
-        # Step 5: Verify assistant is created without errors
-        git_assistant = assistant_utils.get_assistant_by_name(assistant_name)
-        assert_that(git_assistant, not_none())
-    finally:
-        if _assistant:
-            assistant_utils.delete_assistant(_assistant)
-        integration_utils.delete_integration(valid_git_integration)
-        integration_utils.delete_integration(_invalid_git_integration)
+    # Step 4: Verify assistant is created without errors
+    git_assistant = isolated_user.assistant_utils.get_assistant_by_name(assistant_name)
+    assert_that(git_assistant, not_none())

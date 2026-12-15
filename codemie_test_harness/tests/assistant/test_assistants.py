@@ -60,6 +60,8 @@ from codemie_test_harness.tests.test_data.output_schema_test_data import output_
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_tool_triggered,
+    is_image_file,
+    xfail_if_email_tool_ran_for_image,
 )
 from codemie_test_harness.tests.enums.tools import Default
 from codemie_test_harness.tests.utils.constants import FILES_PATH
@@ -369,21 +371,71 @@ def test_create_assistant_and_prompt_with_file(
 
     conversation_id = str(uuid.uuid4())
 
+    # Failed tool calls are kept only for images: the email-tool call there fails,
+    # and the expected tools of other file types must still have succeeded.
+    with_failed_tools = is_image_file(file_name)
+
     response, triggered_tools = assistant_utils.ask_assistant(
         assistant,
         prompt,
         file_urls=[file_url],
         conversation_id=conversation_id,
         minimal_response=False,
+        extract_failed_tools=with_failed_tools,
     )
     assert_tool_triggered(expected_tool, triggered_tools)
+    xfail_if_email_tool_ran_for_image(file_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
 
     response, triggered_tools = assistant_utils.ask_assistant(
-        assistant, prompt, conversation_id=conversation_id, minimal_response=False
+        assistant,
+        prompt,
+        conversation_id=conversation_id,
+        minimal_response=False,
+        extract_failed_tools=with_failed_tools,
     )
     assert_tool_triggered(expected_tool, triggered_tools)
+    xfail_if_email_tool_ran_for_image(file_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
+
+
+@pytest.mark.assistant
+@pytest.mark.file
+@pytest.mark.api
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="known bug: email-tool-offered-for-image-uploads",
+)
+@pytest.mark.parametrize("file_name", ["test.gif", "test.jpeg", "test.jpg", "test.png"])
+def test_email_tool_is_not_offered_for_image_upload(
+    assistant_utils, assistant, file_name
+):
+    """An image upload must not attach email_analysis_tool to the assistant.
+
+    The email tool reads only .eml/.msg sources; offered for an image, it is the
+    only tool, and the model may call it and answer with its error. The assistant
+    has no tools of its own, so the tools it reports come from the upload alone.
+    """
+    assistant = assistant(system_prompt="You are a helpful assistant.")
+    file_url = assistant_utils.upload_file_to_chat(FILES_PATH / file_name).get(
+        "file_url"
+    )
+
+    response = assistant_utils.ask_assistant(
+        assistant,
+        "Do NOT call any tool. Reply only with a comma-separated list of the exact "
+        "names of every tool/function you currently have available. "
+        "If you have none, reply NONE.",
+        file_urls=[file_url],
+        conversation_id=str(uuid.uuid4()),
+    )
+
+    assert_that(
+        response.lower(),
+        is_not(contains_string(Default.EMAIL_ANALYSIS_TOOL.value)),
+        f"email_analysis_tool is offered after uploading {file_name}",
+    )
 
 
 @pytest.mark.sanity

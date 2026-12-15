@@ -21,6 +21,8 @@ import tempfile
 import time
 import unicodedata
 
+import pytest
+
 from hamcrest import (
     assert_that,
     equal_to,
@@ -270,6 +272,35 @@ def assert_tool_triggered(tool_name, triggered_tools):
                 f"Found tools: {found_tools}\n"
                 f"Actually triggered: {triggered_tools}\n"
             )
+
+
+IMAGE_FILE_EXTENSIONS = (".gif", ".jpeg", ".jpg", ".png")
+
+
+def is_image_file(file_name) -> bool:
+    return str(file_name).lower().endswith(IMAGE_FILE_EXTENSIONS)
+
+
+def xfail_if_email_tool_ran_for_image(file_name, triggered_tools):
+    """Mark the test xfail when the email tool ran in a turn about an uploaded image.
+
+    Known product defect: every file upload auto-attaches ``email_analysis_tool``.
+    For an image it is the only tool offered, so the model sometimes calls it and
+    answers with its error, or with no answer. The decision rests on the tools
+    recorded for the turn, failed calls included, never on the answer text, so a
+    missing answer for any other reason still fails the test.
+    """
+    if not is_image_file(file_name):
+        return
+    email_tool = "email_analysis_tool"
+    if any(
+        email_tool in tool or email_tool.replace("_", " ") in tool
+        for tool in (str(t).lower() for t in triggered_tools)
+    ):
+        pytest.xfail(
+            "known bug: email-tool-offered-for-image-uploads "
+            f"(email_analysis_tool ran for {file_name})"
+        )
 
 
 def assert_tool_not_triggered(tool_name, triggered_tools):

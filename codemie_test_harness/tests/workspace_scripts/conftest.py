@@ -14,6 +14,7 @@
 
 """Fixtures for workspace-script tests."""
 
+import time
 import uuid
 
 import pytest
@@ -77,7 +78,12 @@ def jira_user_integration_runner(regular_client):
 
 @pytest.fixture
 def script_bridge_disabled(customer_config_utils):
-    """Switch the bridge off for one test and restore the environment's own value afterwards."""
+    """Switch the bridge off for one test and restore the environment's own value afterwards.
+
+    Each pod caches the setting, so after the switch-off and again after the reset the
+    fixture waits out the cache TTL: the test and the next test on the worker both see
+    the value every pod has.
+    """
     declaration = customer_config_utils.get_declaration(FEATURE_COMPONENT_ID)
     if declaration["overridden"]:
         pytest.skip(
@@ -87,8 +93,10 @@ def script_bridge_disabled(customer_config_utils):
     customer_config_utils.save_setting(
         FEATURE_COMPONENT_ID, {**original, "enabled": False}
     )
+    customer_config_utils.wait_until_applied_everywhere(time.monotonic())
     yield
     customer_config_utils.reset_setting(FEATURE_COMPONENT_ID)
+    customer_config_utils.wait_until_applied_everywhere(time.monotonic())
     restored = customer_config_utils.get_declaration(FEATURE_COMPONENT_ID)
     assert restored["value"]["enabled"] == original["enabled"]
 

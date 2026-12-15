@@ -24,6 +24,8 @@ from _pytest.mark.structures import ParameterSet
 from codemie_test_harness.tests.enums.tools import Default
 from codemie_test_harness.tests.test_data.file_test_data import (
     file_test_data,
+    MP4_FILE_UPLOAD,
+    MP4_NOT_SUPPORTED_ERROR,
     RESPONSE_FOR_TWO_FILES_INDEXED,
 )
 from codemie_test_harness.tests.utils.base_utils import (
@@ -210,3 +212,56 @@ def test_create_file_datasource_with_two_files(
     assert_tool_triggered(Default.SEARCH_KB, triggered_tools)
 
     similarity_check.check_similarity(response, RESPONSE_FOR_TWO_FILES_INDEXED)
+
+
+# @case datasource-creation-allows-unsupported-mp4_TC_002
+@pytest.mark.datasource
+@pytest.mark.file
+@pytest.mark.api
+def test_file_datasource_rejects_mp4_on_create_and_update(
+    datasource_utils, created_datasources
+):
+    name = get_random_name()
+    with pytest.raises(HTTPError) as create_error:
+        datasource_utils.send_create_file_datasource_request(
+            name=name,
+            description="[Autotest] File datasource with an MP4 file",
+            files=[MP4_FILE_UPLOAD],
+        )
+    assert_response(create_error.value.response, 422, MP4_NOT_SUPPORTED_ERROR)
+    assert_that(
+        datasource_utils.count_datasources_by_name(name),
+        equal_to(0),
+        "A rejected create request left a datasource behind",
+    )
+
+    datasource = datasource_utils.create_file_datasource(
+        name=get_random_name(),
+        description="[Autotest] File datasource updated with an MP4 file",
+        files=[str(FILES_PATH / "test.txt")],
+    )
+    created_datasources.append(datasource)
+    before = datasource_utils.get_datasource(datasource.id)
+
+    with pytest.raises(HTTPError) as update_error:
+        datasource_utils.update_file_datasource(
+            datasource.id, files=[MP4_FILE_UPLOAD], skip_reindex=False
+        )
+    assert_response(update_error.value.response, 422, MP4_NOT_SUPPORTED_ERROR)
+
+    after = datasource_utils.get_datasource(datasource.id)
+    assert_that(
+        after.processed_documents,
+        equal_to(before.processed_documents),
+        "A rejected update changed the datasource's files",
+    )
+    assert_that(
+        after.processing_info.processed_documents_count,
+        equal_to(before.processing_info.processed_documents_count),
+        "A rejected update changed the number of indexed documents",
+    )
+    assert_that(
+        after.update_date,
+        equal_to(before.update_date),
+        "A rejected update wrote to the datasource or started a reindex",
+    )

@@ -25,10 +25,12 @@ from hamcrest import (
     empty,
     equal_to,
     greater_than,
+    greater_than_or_equal_to,
     has_item,
     has_items,
     has_length,
     instance_of,
+    is_in,
     is_,
     is_not,
     none,
@@ -41,6 +43,7 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
     CORRELATION_COLUMNS,
     ERROR_DETAIL_COLUMN_FRAGMENT,
     FIRST_PROMPT,
+    LLMS_EXPENSES_COLUMNS,
     MAX_PER_PAGE,
     REQUEST_METRIC_COLUMNS,
     REQUESTS_TIME_PERIOD,
@@ -309,4 +312,117 @@ def test_assistants_requests_cost_sum_equals_assistants_chats_total_cost(
         chats_row["total_cost_usd"],
         close_to(sum(row["money_spent"] for row in rows), COST_TOLERANCE),
         "total_cost_usd is the sum of the requests' money_spent",
+    )
+
+
+@pytest.mark.analytics
+@pytest.mark.api
+def test_llms_expenses_plain_user_cost_per_model_matches_own_spend_and_is_null_by_client_source(
+    regular_user_assistant,
+):
+    """@case implement-analytics-visualization-for-expenses_TC_002"""
+    window_start = requests_window_start()
+    regular_assistants, test_assistant = regular_user_assistant
+    regular_client = regular_assistants.client
+    regular_analytics = AnalyticsUtils(regular_client)
+    own_user_id = regular_client.users.about_me().user_id
+    regular_assistants.ask_assistant(test_assistant, FIRST_PROMPT)
+
+    requests = regular_analytics.wait_for_assistant_requests(
+        1, settled=True, assistant_id=test_assistant.id, start_date=window_start
+    )
+    assert_that(requests.data.rows, has_length(1), "the plain user's request")
+    request_row = requests.data.rows[0]
+    assert_that(
+        request_row["spend_unavailable"],
+        equal_to(False),
+        "the request's cost is recorded by the ledger",
+    )
+
+    assistant_project = regular_assistants.get_assistant_by_id(
+        test_assistant.id
+    ).project
+    project_filters = {
+        "start_date": window_start,
+        "projects": assistant_project,
+        "per_page": MAX_PER_PAGE,
+    }
+    expenses = regular_analytics.get_llms_expenses(**project_filters)
+    rows = expenses.data.rows
+    assert_that(
+        [column.id for column in expenses.data.columns],
+        contains_exactly(*LLMS_EXPENSES_COLUMNS),
+        "llms-expenses has the model and cost columns",
+    )
+    assert_that(rows, is_not(empty()), "the model of the request is listed")
+    model_names = [row["model_name"] for row in rows]
+    assert_that(set(model_names), has_length(len(model_names)), "one row per model")
+    costs = [row["total_cost_usd"] for row in rows]
+    assert_that(costs, is_not(has_item(none())), "every listed model has a cost")
+    assert_that(
+        costs, equal_to(sorted(costs, reverse=True)), "rows are ordered by cost"
+    )
+    assert_that(
+        sum(costs),
+        greater_than_or_equal_to(request_row["money_spent"] - COST_TOLERANCE),
+        "the cost per model includes the request's cost",
+    )
+    own_project_spending = regular_analytics.get_users_spending(
+        users=own_user_id, **project_filters
+    )
+    assert_that(
+        own_project_spending.data.rows, has_length(1), "users-spending lists the user"
+    )
+    assert_that(
+        sum(costs),
+        close_to(own_project_spending.data.rows[0]["total_cost_usd"], COST_TOLERANCE),
+        "the cost per model adds up to the user's recorded spend",
+    )
+
+    visible = regular_analytics.get_llms_expenses(
+        start_date=window_start, per_page=MAX_PER_PAGE
+    )
+    visible_costs = [row["total_cost_usd"] for row in visible.data.rows]
+    assert_that(
+        visible_costs, is_not(has_item(none())), "every visible model has a cost"
+    )
+    own_spending = regular_analytics.get_users_spending(
+        start_date=window_start, users=own_user_id, per_page=MAX_PER_PAGE
+    )
+    assert_that(own_spending.data.rows, has_length(1), "users-spending lists the user")
+    assert_that(
+        sum(visible_costs),
+        close_to(own_spending.data.rows[0]["total_cost_usd"], COST_TOLERANCE),
+        "a plain user's cost per model covers only the user's own spend",
+    )
+
+    request_source = request_row["client_source"]
+    expenses_by_source = regular_analytics.get_llms_expenses(
+        client_source=request_source, **project_filters
+    )
+    assert_that(
+        expenses_by_source.data.rows,
+        is_not(empty()),
+        "models are still listed under a client source",
+    )
+    assert_that(
+        [row["total_cost_usd"] for row in expenses_by_source.data.rows],
+        only_contains(none()),
+        "no cost is shown under a client source",
+    )
+    usage_by_source = regular_analytics.get_llms_usage(
+        client_source=request_source, **project_filters
+    )
+    assert_that(
+        [row["model_name"] for row in usage_by_source.data.rows],
+        has_item(is_in(model_names)),
+        "usage under the request's client source lists the model",
+    )
+    usage_by_other_source = regular_analytics.get_llms_usage(
+        client_source=UNUSED_CLIENT_SOURCE, **project_filters
+    )
+    assert_that(
+        usage_by_other_source.data.rows,
+        empty(),
+        "usage keeps the client source filter",
     )

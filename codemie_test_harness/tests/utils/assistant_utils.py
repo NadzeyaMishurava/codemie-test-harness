@@ -86,6 +86,7 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -121,6 +122,7 @@ class AssistantUtils(BaseUtils):
             if disabled_context_tools
             else None,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
         )
 
         response = self.client.assistants.create(request)
@@ -150,6 +152,7 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -182,6 +185,7 @@ class AssistantUtils(BaseUtils):
             effort=effort,
             disabled_context_tools=disabled_context_tools,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
         )
 
         return wait_for_entity(
@@ -368,6 +372,10 @@ class AssistantUtils(BaseUtils):
             return generated_text, thoughts, chunk_count
         return generated_text, thoughts
 
+    def get_triggered_tools(self, response, extract_failed_tools=False):
+        """Names (lowercase) of the tools a non-streaming chat response shows as triggered."""
+        return self._extract_triggered_tools(response, extract_failed_tools)
+
     def _extract_triggered_tools(self, response, extract_failed_tools):
         """
         Extract triggered tools from response thoughts.
@@ -427,8 +435,10 @@ class AssistantUtils(BaseUtils):
     def get_prebuilt_assistant(self):
         return self.client.assistants.get_prebuilt()
 
-    def get_assistant_context(self, project_name: str):
-        return self.client.assistants.get_context(project_name)
+    def get_assistant_context(self, project_name: str, completed_only: bool = False):
+        return self.client.assistants.get_context(
+            project_name, completed_only=completed_only
+        )
 
     def get_assistant_tools(self):
         return self.client.assistants.get_tools()
@@ -541,6 +551,33 @@ class AssistantUtils(BaseUtils):
             "per_page": 10,
         }
         return self._raw_api().get("/v1/assistants", params=params)
+
+    def ask_assistant_with_disable_cache(
+        self,
+        assistant,
+        user_prompt: str,
+        conversation_id: str,
+        disable_cache: bool,
+    ) -> str:
+        """Send one non-streaming chat turn with the request's ``disable_cache`` flag.
+
+        The SDK's ``AssistantChatRequest`` has no ``disable_cache`` field, so this posts the
+        request itself. ``user_prompt`` is sent unchanged; returns the generated text.
+        """
+        response = self._raw_api().post(
+            f"/v1/assistants/{assistant.id}/model",
+            json_data={
+                "conversation_id": conversation_id,
+                "text": user_prompt,
+                "stream": False,
+                "disable_cache": disable_cache,
+            },
+            stream=True,
+        )
+        assert response.status_code == 200, (
+            f"Chat with assistant {assistant.id} returned HTTP {response.status_code}: {response.text}"
+        )
+        return response.json()["generated"]
 
     def _raw_api(self) -> RequestHandler:
         return RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL)

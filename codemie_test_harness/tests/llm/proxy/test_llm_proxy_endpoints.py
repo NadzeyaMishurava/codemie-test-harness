@@ -21,17 +21,26 @@ import uuid
 import pytest
 from hamcrest import (
     assert_that,
+    contains_string,
+    ends_with,
     equal_to,
     greater_than,
+    is_not,
+    matches_regexp,
     not_none,
     has_key,
     less_than_or_equal_to,
 )
 
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.test_data.llm_proxy_test_data import (
+    CLI_SELF_UPDATE_HINT,
+    CLI_VERSION_HEADER,
+    LEGACY_CLI_INSTALL_HINT,
     PROJECT_HEADER,
     REJECTED_INTEGRATION_ROWS,
+    UNSUPPORTED_CLI_VERSION_ROWS,
+    UNSUPPORTED_CLI_VERSION_STATUS,
+    unsupported_cli_version_detail_pattern,
 )
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 
@@ -178,7 +187,13 @@ def test_messages_endpoint_rejects_integration_not_owned_by_caller(
 ):
     # The default client is a platform admin: the proxy gives admins no exemption.
     integration = request.getfixturevalue(row.integration_fixture)
-    extra_headers = {PROJECT_HEADER: PROJECT} if row.send_project_header else None
+    # A non-member X-CodeMie-Project is dropped by the backend, so the row names a
+    # project the caller is a member of for the project check to really run.
+    extra_headers = (
+        {PROJECT_HEADER: request.getfixturevalue(row.project_header_fixture)}
+        if row.project_header_fixture
+        else None
+    )
     messages = [
         {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
     ]
@@ -192,6 +207,45 @@ def test_messages_endpoint_rejects_integration_not_owned_by_caller(
 
     assert_that(response.status_code, equal_to(403), response.text)
     assert_that(response.json()["error"]["message"], equal_to(row.expected_message))
+
+
+# @case update-unsupported-cli-version-guidance_TC_001
+@pytest.mark.parametrize("row", UNSUPPORTED_CLI_VERSION_ROWS)
+@pytest.mark.llm
+@pytest.mark.proxy
+@pytest.mark.api
+def test_messages_endpoint_rejects_unsupported_cli_version(
+    proxy_utils, default_llm, row
+):
+    # The proxy checks X-CodeMie-CLI before anything else (proxy_router.py
+    # _check_cli_version), so the request is rejected without an LLM call. A 200 here
+    # means CODEMIE_MIN_CLI_VERSION is unset on the stand: the check is off.
+    messages = [
+        {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
+    ]
+    response = proxy_utils.send_messages_request(
+        model=default_llm.base_name,
+        messages=messages,
+        max_tokens=100,
+        extra_headers={CLI_VERSION_HEADER: row.header},
+    )
+
+    assert_that(
+        response.status_code, equal_to(UNSUPPORTED_CLI_VERSION_STATUS), response.text
+    )
+    detail = response.json()["detail"]
+    assert_that(
+        detail,
+        contains_string(
+            f"Unsupported CodeMie CLI version '{row.installed_in_detail}'."
+        ),
+    )
+    assert_that(
+        detail,
+        matches_regexp(unsupported_cli_version_detail_pattern(row.installed_in_detail)),
+    )
+    assert_that(detail, ends_with(CLI_SELF_UPDATE_HINT))
+    assert_that(detail, is_not(contains_string(LEGACY_CLI_INSTALL_HINT)))
 
 
 @pytest.mark.prod_regression

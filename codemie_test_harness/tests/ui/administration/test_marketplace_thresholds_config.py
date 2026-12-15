@@ -42,7 +42,7 @@ def marketplace_settings_page(page, clean_marketplace_thresholds):
     return MarketplaceSettingsPage(page).navigate_to_config_tab()
 
 
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="marketplace_thresholds")
 @pytest.mark.customer_configuration
 @pytest.mark.marketplace
 @pytest.mark.ui

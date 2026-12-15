@@ -278,7 +278,6 @@ def test_update_chargeback_attribution_with_invalid_value_rejected(
 # ── TC-09 ──────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.not_for_parallel_run
 @pytest.mark.project
 @pytest.mark.api
 def test_clear_cost_center_on_cost_center_attributed_project_rejected(

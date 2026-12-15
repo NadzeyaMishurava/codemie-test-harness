@@ -58,6 +58,15 @@ STATE_PROCESSOR_OUTPUT_TEMPLATE = "Seeded output template"
 # Label of that required field as rendered in the Custom node configuration form.
 STATE_PROCESSOR_REQUIRED_FIELD_LABEL = "Output Template"
 
+# Retry Policy "Attempts" of the node panels: an empty node input shows the workflow-level
+# retry_policy.max_attempts as its placeholder, or the server default when the workflow
+# sets none (frontend CommonStateFields.tsx placeholder, DEFAULT_RETRY_MAX_ATTEMPTS = 10).
+WORKFLOW_RETRY_MAX_ATTEMPTS = 3
+NODE_RETRY_MAX_ATTEMPTS = 5
+# Workflow Max Attempts typed into Workflow Config > Advanced > Retry Policy.
+UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS = 7
+DEFAULT_RETRY_MAX_ATTEMPTS = 10
+
 
 class NodeKind(str, Enum):
     TOOL = "tool"
@@ -184,6 +193,77 @@ CONTRACT_CONTROLS_CASES = [
     for case in CUSTOM_NODE_VISIBILITY_CASES
 ]
 
+
+@dataclass(frozen=True)
+class RetryPolicyAttemptsCase:
+    """Node Attempts input for one node kind and one workflow/node retry_policy seed."""
+
+    case_id: str
+    node_kind: NodeKind
+    custom_node_type: Optional[CustomNodeType]
+    # Seeded workflow-level retry_policy.max_attempts; None leaves the workflow without it.
+    workflow_max_attempts: Optional[int]
+    # Seeded state retry_policy.max_attempts; None leaves the node without it.
+    node_max_attempts: Optional[int]
+    # Attempts input value shown ("" when the node sets none) and its placeholder.
+    expected_value: str
+    expected_placeholder: str
+    # state retry_policy.max_attempts stored after node Save + workflow Save.
+    expected_stored_node_max_attempts: Optional[int]
+
+
+_RETRY_NODE_KINDS = [
+    ("assistant", NodeKind.ASSISTANT, None),
+    ("custom", NodeKind.CUSTOM, CustomNodeType.STATE_PROCESSOR),
+    ("tool", NodeKind.TOOL, None),
+    ("sub-workflow", NodeKind.SUB_WORKFLOW, None),
+]
+
+_RETRY_VARIANTS = [
+    # Empty node input inherits the workflow value as its placeholder; nothing is saved.
+    (
+        "with-workflow",
+        WORKFLOW_RETRY_MAX_ATTEMPTS,
+        None,
+        "",
+        str(WORKFLOW_RETRY_MAX_ATTEMPTS),
+        None,
+    ),
+    # No workflow value: the placeholder falls back to the server default.
+    ("no-workflow", None, None, "", str(DEFAULT_RETRY_MAX_ATTEMPTS), None),
+    # An explicit node value is shown and kept; the placeholder still shows the workflow value.
+    (
+        "explicit-node",
+        WORKFLOW_RETRY_MAX_ATTEMPTS,
+        NODE_RETRY_MAX_ATTEMPTS,
+        str(NODE_RETRY_MAX_ATTEMPTS),
+        str(WORKFLOW_RETRY_MAX_ATTEMPTS),
+        NODE_RETRY_MAX_ATTEMPTS,
+    ),
+]
+
+RETRY_POLICY_ATTEMPTS_CASES = [
+    RetryPolicyAttemptsCase(
+        f"{kind_id}-{variant_id}",
+        node_kind,
+        custom_node_type,
+        workflow_max_attempts,
+        node_max_attempts,
+        expected_value,
+        expected_placeholder,
+        expected_stored,
+    )
+    for kind_id, node_kind, custom_node_type in _RETRY_NODE_KINDS
+    for (
+        variant_id,
+        workflow_max_attempts,
+        node_max_attempts,
+        expected_value,
+        expected_placeholder,
+        expected_stored,
+    ) in _RETRY_VARIANTS
+]
+
 HIDDEN_VALUE_CASES = [
     HiddenValueCase("tool", NodeKind.TOOL, None, False),
     HiddenValueCase("sub-workflow", NodeKind.SUB_WORKFLOW, None, False),
@@ -200,6 +280,8 @@ def build_node_workflow_yaml(
     sub_workflow_id: Optional[str] = None,
     with_hidden_values: bool = False,
     with_required_config: bool = True,
+    workflow_max_attempts: Optional[int] = None,
+    node_max_attempts: Optional[int] = None,
 ) -> str:
     """Build workflow YAML holding one node of ``node_kind`` in the state ``NODE_STATE_ID``.
 
@@ -212,13 +294,19 @@ def build_node_workflow_yaml(
             (the panel hides the Task of Tool and Sub-workflow nodes).
         with_required_config: For the state-processor custom node, seed its required
             Output Template config; ``False`` leaves the node unconfigured.
+        workflow_max_attempts: Set the workflow-level ``retry_policy.max_attempts``.
+        node_max_attempts: Set ``retry_policy.max_attempts`` on the state.
     """
     state = StateModel(id=NODE_STATE_ID)
     if with_hidden_values:
         state.task = SEEDED_TASK
         state.output_schema = SEEDED_OUTPUT_SCHEMA
+    if node_max_attempts is not None:
+        state.retry_policy = {"max_attempts": node_max_attempts}
 
     workflow = WorkflowYamlModel(enable_summarization_node=False, states=[state])
+    if workflow_max_attempts is not None:
+        workflow.retry_policy = {"max_attempts": workflow_max_attempts}
 
     if node_kind == NodeKind.TOOL:
         state.tool_id = _TOOL_ID

@@ -120,6 +120,18 @@ PROJECT_MEMBERS = OrderScenario(
     ],
 )
 
+# Users whose display names share one prefix (`<prefix>`, `<prefix> 2`, `<prefix>12`), so a
+# search by name cannot tell them apart; the User Management page must pick the selected one by
+# its id. The order is not asserted here: `rank` only fixes each user's index in OrderedUsers.
+SIMILAR_NAMES = OrderScenario(
+    id="similar names",
+    users=[
+        OrderedUserSpec("similar", "Similar", rank=0),
+        OrderedUserSpec("similar2", "Similar 2", rank=1),
+        OrderedUserSpec("similar12", "Similar12", rank=2),
+    ],
+)
+
 default_order_scenarios = [
     MIXED_CASE_NAMES,
     EMPTY_NAME_FALLS_BACK_TO_USERNAME,

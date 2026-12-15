@@ -41,11 +41,11 @@ from codemie_test_harness.tests.ui.pageobject.chats.response_ready_tab import (
     ResponseReadyTab,
 )
 from codemie_test_harness.tests.ui.test_data.response_ready_test_data import (
-    LONG_PROMPT,
     NOTIFICATION_BODY,
     NOTIFICATION_STATES_WITHOUT_GRANT,
     NOTIFICATION_TITLE,
     SHORT_PROMPT,
+    unique_long_prompt,
 )
 
 
@@ -86,7 +86,7 @@ def test_reply_finished_while_hidden_prefixes_title_and_is_cleared_on_return(
     response_ready_tab.remember_plain_title()
 
     response_ready_tab.mark_page_hidden()
-    chat_page.send_message(LONG_PROMPT)
+    chat_page.send_message(unique_long_prompt())
     chat_page.wait_for_generation_to_start()
     response_ready_tab.should_have_plain_title()
     response_ready_tab.should_have_empty_announcer()
@@ -195,7 +195,7 @@ def test_no_signal_when_generation_is_stopped_while_hidden(
     response_ready_tab.should_see_notification_permission("granted")
 
     response_ready_tab.mark_page_hidden()
-    chat_page.send_message(LONG_PROMPT)
+    chat_page.send_message(unique_long_prompt())
     chat_page.wait_for_generation_to_start()
     chat_page.click_stop_generation()
     # An assistant chat has no step to resume after Stop, so "Send" comes back
@@ -224,7 +224,7 @@ def test_no_signal_when_generation_request_is_aborted_while_hidden(
 
     response_ready_tab.mark_page_hidden()
     response_ready_tab.abort_model_request_during(
-        lambda: chat_page.send_message(LONG_PROMPT)
+        lambda: chat_page.send_message(unique_long_prompt())
     )
     chat_page.wait_for_idle_state()
 
@@ -246,7 +246,7 @@ def test_reply_finished_hidden_after_mid_generation_reload_still_signals_ready(
     chat_page.should_have_chat_input_visible()
     response_ready_tab.remember_plain_title()
 
-    chat_page.send_message(LONG_PROMPT)
+    chat_page.send_message(unique_long_prompt())
     chat_page.wait_for_generation_to_start()
     response_ready_tab.reload_page()
     response_ready_tab.should_have_plain_title()

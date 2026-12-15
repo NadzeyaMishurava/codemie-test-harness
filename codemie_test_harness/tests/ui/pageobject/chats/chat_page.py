@@ -27,6 +27,7 @@ Following the same architecture as other page objects in the framework:
 - Robust error handling and graceful degradation
 """
 
+import json
 import re
 from typing import List
 
@@ -37,6 +38,7 @@ from reportportal_client import step
 
 from codemie_test_harness.tests.ui import conversation_ids
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.chat_test_data import CHAT_SEND_REQUEST_URL
 from codemie_test_harness.tests.ui.pageobject.components.export_conversation_dialog import (
     ExportConversationDialog,
 )
@@ -45,6 +47,9 @@ from codemie_test_harness.tests.ui.pageobject.components.generated_files import 
 )
 from codemie_test_harness.tests.ui.pageobject.components.tool_output_preview import (
     ToolOutputPreview,
+)
+from codemie_test_harness.tests.ui.pageobject.chats.chat_datasource_selector import (
+    ChatDatasourceSelector,
 )
 from codemie_test_harness.tests.ui.pageobject.chats.configuration_panel import (
     ConfigurationPanel,
@@ -57,6 +62,80 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_HEADING,
     MCP_SERVER_UNAVAILABLE_SUBTITLE,
 )
+
+# Request the chat sends a message on: POST v1/conversations/{id}/messages, answered with
+# an application/x-ndjson stream (src/store/chatGeneration.ts, src/utils/api.ts stream()).
+_SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
+
+# Wraps window.fetch so that, while window.__messageFailure.mode is set, the send-message
+# request is answered in the page with a failure and is not forwarded to the server:
+# "first_read" = the NDJSON stream errors on its first read, "mid_stream" = one NDJSON line
+# whose generated_chunk is window.__messageFailure.partialReply, then the stream stays open
+# until window.__messageFailure.release() errors it, "http_500" = HTTP 500 with a JSON body
+# (the api client throws buildStreamError). With no mode set every request goes through
+# unchanged. A generated_chunk is pushed to the turn's Stream, which ChatAiMessage renders
+# while the turn streams (src/store/chatGeneration.ts _applyFrames, ChatAiMessage.tsx).
+# The api client calls the global fetch at request time (src/utils/api.ts), so wrapping it
+# in the loaded document is enough.
+_MESSAGE_FAILURE_SCRIPT = r"""
+(() => {
+  if (window.__messageFailure) return;
+  const encoder = new TextEncoder();
+  const nativeFetch = window.fetch.bind(window);
+  const state = { mode: null, partialReply: null, injected: [], release: null };
+  window.__messageFailure = state;
+  const isSendMessage = (input, init) => {
+    const url = String(typeof input === 'string' ? input : (input && input.url) || input);
+    const method = String((init && init.method) || (input && input.method) || 'GET');
+    return method.toUpperCase() === 'POST'
+      && /\/conversations\/[^/]+\/messages(?:\?.*)?$/.test(url);
+  };
+  window.fetch = (input, init) => {
+    const mode = state.mode;
+    if (!mode || !isSendMessage(input, init)) return nativeFetch(input, init);
+    state.injected.push(mode);
+    if (mode === 'http_500') {
+      return Promise.resolve(new Response(JSON.stringify({ detail: 'injected failure' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    let reads = 0;
+    const partialReply = state.partialReply;
+    let releaseHeld = null;
+    const held = new Promise((resolve) => { releaseHeld = resolve; });
+    const body = new ReadableStream({
+      start(controller) {
+        if (mode !== 'mid_stream') return;
+        state.release = () => {
+          state.release = null;
+          controller.error(new Error('injected stream failure'));
+          releaseHeld();
+        };
+      },
+      pull(controller) {
+        reads += 1;
+        if (mode === 'mid_stream') {
+          if (reads === 1) {
+            const line = { time_elapsed: null, generated_chunk: partialReply, generated: null,
+              thought: null, context: null, last: false };
+            controller.enqueue(encoder.encode(JSON.stringify(line) + '\n'));
+            return undefined;
+          }
+          // Held open: no further line and no error until release() is called.
+          return held;
+        }
+        controller.error(new Error('injected stream failure'));
+        return undefined;
+      },
+    });
+    return Promise.resolve(new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    }));
+  };
+})();
+"""
 
 
 # noinspection PyArgumentList
@@ -485,6 +564,11 @@ class ChatPage(BasePage):
     def chat_configuration_panel(self):
         """Chat configuration component."""
         return ConfigurationPanel(self.page)
+
+    @property
+    def datasources(self) -> ChatDatasourceSelector:
+        """Datasource selector of the chat: the Configuration panel field and the toolbar button."""
+        return ChatDatasourceSelector(self.page)
 
     # ==================== NAVIGATION METHODS ====================
 
@@ -938,8 +1022,8 @@ class ChatPage(BasePage):
     @step
     def send_message_and_capture_model_request(self, message: str, assistant_name=""):
         """
-        Send a message and capture the outgoing request to the model endpoint
-        (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model).
+        Send a message and capture the outgoing request that starts the reply
+        (POST .../conversations/{id}/messages).
 
         Returns the Playwright Request so callers can assert on
         ``request.post_data_json["skill_ids"]`` and ``request.response().status``
@@ -950,7 +1034,8 @@ class ChatPage(BasePage):
             assistant_name: assistant_name to @-mention, if any
         """
         with self.page.expect_request(
-            re.compile(r"/assistants/(?:virtual|[^/]+)/model(?:\?.*)?$"),
+            lambda request: request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
             timeout=30000,
         ) as request_info:
             self.send_message(message, assistant_name=assistant_name)
@@ -992,6 +1077,74 @@ class ChatPage(BasePage):
     def type_message_without_sending(self, message: str):
         """Type a message without sending it."""
         self.chat_input.fill(message)
+        return self
+
+    @step
+    def tag_assistant_without_sending(self, assistant_name: str):
+        """Type `@` and pick the assistant from the mention list; nothing is sent."""
+        self.chat_input.fill(f"@{assistant_name}")
+        self._dismiss_release_notification_if_present()
+        self.get_assistant_item_in_list(assistant_name).click()
+        return self
+
+    @step
+    def remove_assistant_tag(self):
+        """Delete the tag from the prompt: the prompt held only the tag, so emptying it removes it."""
+        self.chat_input.fill("")
+        return self
+
+    @step
+    def should_have_empty_prompt(self):
+        """The prompt holds no text, so no tag is left in it."""
+        expect(self.chat_input).to_have_text("")
+        return self
+
+    @step
+    def seed_local_storage(self, key: str, value):
+        """Write `value`, serialized as JSON, under `key` in the local storage of the current page."""
+        self.page.evaluate(
+            "([key, value]) => localStorage.setItem(key, value)",
+            [key, json.dumps(value)],
+        )
+        return self
+
+    @step
+    def should_show_shared_conversation_view(self):
+        """The read-only shared conversation page is open (so an absent control is not an empty page)."""
+        expect(
+            self.page.get_by_role("heading", name="Shared Conversation")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_show_workflow_details_button(self):
+        """The header shows the workflow variant (Workflow Details instead of Configuration)."""
+        expect(
+            self.page.get_by_role("button", name="View workflow details")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_carry_context_override(self, request: Request, datasource_ids: list):
+        """The captured model request carries `context_override` with exactly these ids."""
+        sent = request.post_data_json.get("context_override") or []
+        # The app sends a flat list of ids; an object entry is read by its id
+        sent_ids = [item["id"] if isinstance(item, dict) else item for item in sent]
+        assert_that(
+            sorted(sent_ids),
+            equal_to(sorted(datasource_ids)),
+            "context_override of the model request",
+        )
+        return self
+
+    @step
+    def should_not_carry_context_override(self, request: Request):
+        """The captured model request has no `context_override` field."""
+        assert_that(
+            "context_override" in request.post_data_json,
+            equal_to(False),
+            f"model request body has context_override: {request.post_data_json}",
+        )
         return self
 
     @step
@@ -1265,6 +1418,36 @@ class ChatPage(BasePage):
         """Verify that the chat title is visible."""
         expect(self.chat_title).to_be_visible()
         expect(self.chat_title).to_have_text(title)
+        return self
+
+    @step
+    def should_have_assistant_open_in_new_chat(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that a new chat (``/chats`` without a conversation id) is open with the
+        assistant: the chat heading names it and the chat-header avatar is its icon.
+
+        The Recent Assistants row has no active marker, so the heading and the avatar in the
+        chat pane (outside the chat sidebar) are the observables."""
+        expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
+        # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        # 15s: the heading appears only once the new-chat request of the click has been answered
+        # and the pane re-rendered; it is the one assertion that follows the click's effect.
+        expect(
+            self.page.get_by_role(
+                "heading", level=1, name=assistant_name, exact=True
+            ).first
+        ).to_be_visible(timeout=15000)
+        # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
+        # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
+        expect(
+            self.page.locator(
+                '//img[contains(@class, "chat-header-assistant")]'
+                '[contains(@class, "w-[4.5rem]")]'
+                '[not(ancestor::*[@id="chat-sidebar-panel"])]'
+            ).first
+        ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
         return self
 
     @step
@@ -1671,6 +1854,12 @@ class ChatPage(BasePage):
         counter_text = self.get_message_history_counter_text()
         # Counter format is "X / Y" where Y is the total count
         assert_that(counter_text, equal_to(f"{expected_count} / {expected_count}"))
+        return self
+
+    @step
+    def should_have_left_chat(self, chat_id: str):
+        """The browser is no longer on the page of the chat with this id."""
+        expect(self.page).not_to_have_url(f"{self.page_url}/{chat_id}")
         return self
 
     @step
@@ -2506,6 +2695,67 @@ class ChatPage(BasePage):
         expect(self.empty_description_placeholder).to_have_count(0)
         return self
 
+    # ==================== CHAT INTRO CONVERSATION STARTERS (assistant & workflow) ====================
+
+    @property
+    def conversation_starters_area(self) -> Locator:
+        """Starter buttons container of the new-chat intro area.
+
+        ChatPromptStarters.tsx renders it under the intro text, one button per starter in
+        list order, and only when the assistant or workflow has starters.
+        """
+        return self.page.locator("div.grid.justify-items-center").filter(
+            has=self.page.get_by_role("button")
+        )
+
+    @property
+    def conversation_starter_buttons(self) -> Locator:
+        """Every starter button of the new-chat intro area, in order."""
+        return self.conversation_starters_area.get_by_role("button")
+
+    def conversation_starter_button(self, starter: str) -> Locator:
+        """The starter button showing exactly ``starter``."""
+        return self.conversation_starters_area.get_by_role(
+            "button", name=starter, exact=True
+        )
+
+    @step
+    def click_conversation_starter(self, starter: str):
+        """Click the starter button showing ``starter``."""
+        self.conversation_starter_button(starter).click()
+        return self
+
+    @step
+    def should_show_conversation_starters(self, starters: list[str]):
+        """The new-chat intro shows exactly ``starters`` as buttons, in order.
+
+        15s: the intro renders the starters only once the new chat's data has loaded.
+        """
+        expect(self.conversation_starter_buttons).to_have_text(starters, timeout=15000)
+        return self
+
+    @step
+    def should_not_show_conversation_starters(self):
+        """The new-chat intro has no starter buttons and no starter area.
+
+        Assert something the same chat data renders first (the description), so the
+        absence is not checked before the intro has loaded.
+        """
+        expect(self.conversation_starters_area).to_have_count(0)
+        return self
+
+    @step
+    def should_have_prompt_text(self, text: str):
+        """The chat prompt input holds ``text``, not yet sent."""
+        expect(self.chat_input).to_have_text(text)
+        return self
+
+    @step
+    def should_have_no_user_messages(self):
+        """The chat has no user message."""
+        expect(self.user_message).to_have_count(0)
+        return self
+
     # ==================== WORKFLOW PROGRESS RESTORE AFTER RELOAD ====================
     # ChatAiMessage.tsx renders a per-thought StatusBadge as
     # <div role="status" aria-label="{label}">{label}</div> (ThoughtHeader.tsx via
@@ -2618,6 +2868,224 @@ class ChatPage(BasePage):
         self.page.route(
             f"**/v1/conversations/{conversation_id}", handle_get_conversation
         )
+        return self
+
+    # ==================== FAILED RESPONSE RECOVERY ====================
+
+    @property
+    def message_composer_container(self) -> Locator:
+        """Quill container of the message composer; carries ``ql-disabled`` while the editor is read-only."""
+        return self.page.locator('[data-onboarding="chat-input"] .ql-container:visible')
+
+    @property
+    def message_composer_editor(self) -> Locator:
+        """Quill editor of the message composer, whatever its contenteditable state.
+
+        In a new chat the element is replaced at Send, so it is always re-queried.
+        """
+        return self.page.locator('[data-onboarding="chat-input"] .ql-editor:visible')
+
+    @property
+    def new_chat_button_exact(self) -> Locator:
+        """'New Chat' button (exact name, so 'New Chat with Same Assistant' is not matched)."""
+        return self.page.get_by_role("button", name="New Chat", exact=True)
+
+    def sidebar_chat_name(self, chat_id: str) -> Locator:
+        """Name button of the chat in the sidebar list (id ``chat-name-<chat id>``, ChatListItem.tsx)."""
+        return self.page.locator(f"#chat-name-{chat_id}")
+
+    @property
+    def assistant_turn(self) -> Locator:
+        """Assistant turns of the chat in order, one per question (ChatAiMessage.tsx,
+        ``data-onboarding="chat-ai-message"``); a turn holds its reply and its "Processed in" line."""
+        return self.chat_history_container.locator(
+            '[data-onboarding="chat-ai-message"]'
+        )
+
+    @step
+    def wait_for_model_selector(self, timeout: int = 15000):
+        """Wait until the composer's model selector is shown, so a message can be sent."""
+        self.model_selector_button.wait_for(state="visible", timeout=timeout)
+        return self
+
+    @step
+    def install_message_failure_injector(self):
+        """Wrap window.fetch in the loaded page so a sent message's response can be made to fail.
+
+        Nothing fails until arm_message_failure is called.
+        """
+        self.page.evaluate(_MESSAGE_FAILURE_SCRIPT)
+        return self
+
+    @step
+    def arm_message_failure(self, mode: str, partial_reply: str | None = None):
+        """Answer the next sent messages in the page with the failure ``mode``.
+
+        Args:
+            mode: "first_read", "mid_stream" or "http_500" (see _MESSAGE_FAILURE_SCRIPT).
+            partial_reply: The text "mid_stream" streams before it holds the stream open
+                for release_message_failure; ignored by the other modes.
+        """
+        self.page.evaluate(
+            "([mode, partialReply]) => {"
+            " window.__messageFailure.mode = mode;"
+            " window.__messageFailure.partialReply = partialReply; }",
+            [mode, partial_reply],
+        )
+        return self
+
+    @step
+    def release_message_failure(self):
+        """Error the "mid_stream" response the page is holding open after its partial reply."""
+        released = self.page.evaluate(
+            "() => { const release = window.__messageFailure.release;"
+            " if (!release) return false; release(); return true; }"
+        )
+        assert_that(
+            released,
+            equal_to(True),
+            "No mid-stream response was held open to fail",
+        )
+        return self
+
+    @step
+    def should_show_partial_reply_then_release_failure(
+        self, partial_reply: str | None, timeout: int = 30000
+    ):
+        """For a "mid_stream" failure, verify the first assistant turn shows the streamed
+        ``partial_reply`` and only then make the held stream fail.
+
+        ``partial_reply`` is None for the failure modes that stream no text: nothing to
+        check, and their response has already failed.
+        """
+        if partial_reply is None:
+            return self
+        self.should_show_text_in_assistant_turn(1, partial_reply, timeout=timeout)
+        self.release_message_failure()
+        return self
+
+    @step
+    def disarm_message_failure(self):
+        """Let sent messages reach the server again."""
+        self.page.evaluate("() => { window.__messageFailure.mode = null; }")
+        return self
+
+    @step
+    def should_have_injected_message_failure(self, mode: str):
+        """Verify exactly one sent message was answered in the page with ``mode`` (test-rig check)."""
+        self.page.wait_for_function(
+            "() => window.__messageFailure.injected.length > 0", timeout=15000
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.injected"),
+            equal_to([mode]),
+            "The sent message was not answered with the armed failure",
+        )
+        return self
+
+    @step
+    def should_have_message_composer_enabled(self):
+        """Verify the composer is interactive: no ``ql-disabled`` on the Quill container and
+        the editor is ``contenteditable="true"`` (src/components/Editor/Editor.tsx)."""
+        expect(self.message_composer_container).not_to_have_class(
+            re.compile(r"\bql-disabled\b")
+        )
+        expect(self.message_composer_editor).to_have_attribute(
+            "contenteditable", "true"
+        )
+        return self
+
+    @step
+    def reopen_chat_from_sidebar(self, chat_id: str):
+        """Leave the chat for a new one and open it again from the sidebar, without a page reload.
+
+        Opening the chat re-reads it from the server (GET v1/conversations/{id},
+        ChatPage.tsx -> chatsStore.getChat), so the history shown afterwards is the one
+        setOpenChat keeps after that refetch.
+        """
+        self.new_chat_button_exact.click()
+        expect(self.page).not_to_have_url(re.compile(re.escape(chat_id)))
+        chat_url = re.compile(rf"/v1/conversations/{re.escape(chat_id)}(?:\?.*)?$")
+        with self.page.expect_response(
+            lambda response: response.request.method == "GET"
+            and bool(chat_url.search(response.url)),
+            timeout=30000,
+        ) as response_info:
+            self.sidebar_chat_name(chat_id).click()
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "Reopening the chat did not re-read it from the server",
+        )
+        return self
+
+    @step
+    def should_send_message_to_server(self, message: str):
+        """Send ``message`` and verify the server accepted it (send-message request answered 200)."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and bool(_SEND_MESSAGE_URL.search(response.url)),
+            timeout=30000,
+        ) as response_info:
+            self.send_message(message)
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "The send-message request was not accepted by the server",
+        )
+        return self
+
+    @step
+    def should_have_assistant_message_count(self, count: int, timeout: int = 60000):
+        """Verify the chat shows exactly ``count`` assistant messages."""
+        expect(self.assistant_message).to_have_count(count, timeout=timeout)
+        return self
+
+    @step
+    def should_send_message_to_server_and_get_reply(
+        self, message: str, reply_number: int, timeout: int = 120000
+    ):
+        """Send ``message``, verify the server accepted it, and wait until its reply has finished.
+
+        The completion check is the one of send_message_and_wait_for_reply, scoped to the
+        turn of this reply: its "Processed in" line is shown, its reply text is not blank,
+        and the composer is idle again.
+
+        Args:
+            message: The message text to send
+            reply_number: Ordinal of the assistant turn answering it (1 for the first turn)
+            timeout: Timeout in milliseconds
+        """
+        self.should_send_message_to_server(message)
+        turn = self.assistant_turn.nth(reply_number - 1)
+        expect(
+            turn.locator("div.text-text-quaternary").filter(has_text="Processed in")
+        ).to_be_visible(timeout=timeout)
+        expect(
+            turn.locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        ).to_be_visible(timeout=timeout)
+        self.wait_for_idle_state(timeout=timeout)
+        return self
+
+    @step
+    def should_show_text_in_assistant_turn(
+        self, turn_number: int, text: str, timeout: int = 30000
+    ):
+        """The assistant turn ``turn_number`` (1 for the first) shows ``text``."""
+        expect(self.assistant_turn.nth(turn_number - 1)).to_contain_text(
+            text, timeout=timeout
+        )
+        return self
+
+    @step
+    def should_not_show_text_in_assistant_turn(self, turn_number: int, text: str):
+        """The assistant turn ``turn_number`` (1 for the first) does not show ``text``.
+
+        Check it only once that turn has finished, or it passes on a reply still streaming.
+        """
+        expect(self.assistant_turn.nth(turn_number - 1)).not_to_contain_text(text)
         return self
 
     # ==================== MCP AUTH GATE (discovery/sign-in failure prompts) ====================

@@ -760,14 +760,6 @@ def test_item_field_read_by_the_second_node_is_unverified_with_the_item_as_its_s
 
 
 # @case workflow-node-contract-save-validation_TC_007
-@pytest.mark.xfail(
-    strict=True,
-    # Only the known symptom: the dry-run is accepted (``DID NOT RAISE``) because the finding is
-    # UNVERIFIED. Any assertion failure below is a separate regression and is reported as a failure.
-    raises=pytest.fail.Exception,
-    reason="Known defect: a transform that is the first node of an iteration reports an "
-    "unproduced required field as UNVERIFIED instead of ERROR",
-)
 @pytest.mark.workflow
 @pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
 @pytest.mark.api
@@ -1543,17 +1535,19 @@ def test_autonomous_template_pre_save_dry_run_is_refused(workflow_utils):
     if template is None:
         pytest.skip(f"The stand has no built-in template '{AUTONOMOUS_TEMPLATE}'")
 
-    # /v1/config has no component for autonomous workflows, so the dry-run itself is the probe:
-    # a stand that accepts it has autonomous workflows enabled and nothing here applies.
+    # Autonomous creation is refused unconditionally (no setting re-enables it),
+    # so an accepted dry-run is a product failure, not a stand difference.
     try:
         workflow_utils.dry_run_workflow(template.yaml_config, template.mode)
     except HTTPError as refusal:
         status = refusal.response.status_code
     else:
-        pytest.skip("Autonomous workflows are enabled on this stand")
+        pytest.fail(
+            "Pre-save dry-run accepted an autonomous workflow; expected 410 Gone"
+        )
 
     assert_that(
         status,
         equal_to(AUTONOMOUS_DISABLED_STATUS),
-        "An autonomous workflow is refused while autonomous workflows are disabled",
+        "An autonomous workflow is refused",
     )

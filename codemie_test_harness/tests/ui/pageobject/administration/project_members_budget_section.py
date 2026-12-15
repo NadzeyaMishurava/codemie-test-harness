@@ -173,14 +173,16 @@ class ProjectMembersBudgetSection(BasePage):
         modal.should_be_visible(user_count)
         return modal
 
-    def allocation_text(self, email: str) -> str:
-        """Text currently shown on the member's allocation button.
+    def allocated_limit_text(self, email: str) -> str:
+        """The allocated limit shown on the member's allocation button ('$33.33').
 
-        Read as ``text_content`` — the same source ``to_have_text`` compares against.
-        ``inner_text`` would add line breaks between the block-level spans
-        ('Platform\n$0.00\n/\n$33.33') that the DOM text ('Platform$0.00/$33.33') lacks.
+        The button reads '<Category><spent>/<limit>'. The spent part is '-' until the
+        member's spending loads and then a dollar amount, so it can change on its own;
+        the limit is the part that only an override changes.
+        Read from ``text_content``: ``inner_text`` would add line breaks between the
+        block-level spans ('Platform\n$0.00\n/\n$33.33').
         """
-        return self.allocation_button(email).text_content()
+        return self.allocation_button(email).text_content().rsplit("/", 1)[1]
 
     # ── Assertions ────────────────────────────────────────────────────────────
 
@@ -238,9 +240,11 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
-    def should_show_allocation_text(self, email: str, text: str):
-        """Verify the member's allocation button shows exactly the given text."""
-        expect(self.allocation_button(email)).to_have_text(text)
+    def should_show_allocated_limit(self, email: str, limit_text: str):
+        """Verify the member's allocation button shows the given allocated limit."""
+        expect(self.allocation_button(email)).to_have_text(
+            re.compile(rf"/{re.escape(limit_text)}$")
+        )
         return self
 
     @step

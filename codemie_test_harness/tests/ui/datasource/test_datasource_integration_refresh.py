@@ -28,7 +28,6 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
 @pytest.mark.sanity
 @pytest.mark.datasource
 @pytest.mark.ui
-@pytest.mark.not_for_parallel_run
 @pytest.mark.prod_regression
 def test_integration_appears_and_disappears_after_refresh(
     page, managed_integration, integration_utils
@@ -65,5 +64,5 @@ def test_integration_appears_and_disappears_after_refresh(
 
     integration_utils.delete_integration(integration)
 
-    create_page.click_refresh_integrations()
+    create_page.reload_integration_settings()
     create_page.should_not_see_integration_in_dropdown(alias)

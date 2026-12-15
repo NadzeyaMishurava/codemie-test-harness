@@ -23,8 +23,6 @@ Covers:
         offers 'View details' (Edit stays hidden)
 """
 
-import secrets
-
 import pytest
 
 from codemie_test_harness.tests.ui.pageobject.administration.budget_details_popup_page import (
@@ -33,7 +31,6 @@ from codemie_test_harness.tests.ui.pageobject.administration.budget_details_popu
 from codemie_test_harness.tests.ui.pageobject.administration.budgets_management_page import (
     BudgetsManagementPage,
 )
-from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 
 # ---------------------------------------------------------------------------
 # TC-001
@@ -43,7 +40,7 @@ from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 @pytest.mark.budget
 @pytest.mark.ui
 def test_budget_list_and_popup_show_creator_name_without_users_lookup(
-    page, maintainer_client
+    page, maintainer_client, manual_budgets
 ):
     """@case budget-created-by-column_TC_001
 
@@ -53,8 +50,7 @@ def test_budget_list_and_popup_show_creator_name_without_users_lookup(
     AC-14: the budgets store only calls v1/admin/budgets* (store/budgets.ts:75) — neither
     mount issues a GET to v1/admin/users.
     """
-    budget_id = f"autotest-cbn-{secrets.token_hex(4)}"
-    budget = AdminBudgetUtils(maintainer_client).create_budget(budget_id, "platform")
+    budget = manual_budgets.create()
     creator_name = maintainer_client.users.about_me().name
 
     budgets_page = BudgetsManagementPage(page)

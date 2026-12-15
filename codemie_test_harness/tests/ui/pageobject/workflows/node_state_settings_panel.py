@@ -28,6 +28,10 @@ Runtime validation (frontend): ContractFields.tsx select id
 ``node_runtime_validation_select``, shown only while runtime contract checks are on and a
 check runs on the node (CommonStateFields.tsx); its help is the "More information" button
 next to the label (Select.tsx, TooltipButton.tsx ``data-tooltip-content``).
+
+Retry Policy (frontend): CommonStateFields.tsx, the "Retry Policy" accordion (collapsed
+by default) with the Attempts input ``name="retry_policy.max_attempts"``; an empty input's
+placeholder is the workflow-level Max Attempts, or 10 when the workflow sets none.
 """
 
 import re
@@ -156,6 +160,17 @@ class NodeStateSettingsPanel(BasePage):
         return self.config_panel.get_by_text(REQUIRED_FIELD_ERROR, exact=True)
 
     @property
+    def retry_policy_header(self) -> Locator:
+        """Header of the 'Retry Policy' accordion (an accordion link on Assistant, a
+        button on Custom, Tool and Sub-workflow panels)."""
+        return self.config_panel.get_by_text("Retry Policy", exact=True)
+
+    @property
+    def retry_attempts_input(self) -> Locator:
+        """'Attempts' number input of the Retry Policy accordion."""
+        return self.config_panel.locator('input[name="retry_policy.max_attempts"]')
+
+    @property
     def save_button(self) -> Locator:
         """Save button in the footer of the node configuration panel."""
         return self.config_panel.get_by_role("button", name="Save")
@@ -197,6 +212,13 @@ class NodeStateSettingsPanel(BasePage):
     def fill_input_contract(self, schema: str):
         """Replace the Input contract text."""
         self.input_contract_textarea.fill(schema)
+        return self
+
+    @step
+    def expand_retry_policy(self):
+        """Expand the collapsed 'Retry Policy' accordion and wait for its Attempts input."""
+        self.retry_policy_header.click()
+        expect(self.retry_attempts_input).to_be_visible()
         return self
 
     @step
@@ -250,6 +272,14 @@ class NodeStateSettingsPanel(BasePage):
     def should_have_output_schema_value(self, value: str):
         """Verify the Output contract textarea is shown with ``value``."""
         expect(self.output_schema_textarea).to_have_value(value)
+        return self
+
+    @step
+    def should_have_retry_attempts(self, value: str, placeholder: str):
+        """Verify the Retry Policy Attempts input shows ``value`` ("" when empty) and
+        ``placeholder``."""
+        expect(self.retry_attempts_input).to_have_value(value)
+        expect(self.retry_attempts_input).to_have_attribute("placeholder", placeholder)
         return self
 
     @step

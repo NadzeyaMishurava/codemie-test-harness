@@ -21,6 +21,11 @@ from codemie_test_harness.tests.ui.pageobject.analytics.insights_table_widget im
 )
 from codemie_test_harness.tests.ui.test_data.analytics_test_data import (
     ASSISTANTS_CHATS_TABLE,
+    LLM_USAGE_CHARTS,
+    LLM_USAGE_SECTION,
+    LLMS_COST_CHART,
+    REQUESTS_BY_MODEL_CHART,
+    TOP_N_DEFAULT,
     TOP_ASSISTANTS_USAGE_TABLE,
     TOP_WORKFLOW_USAGE_TABLE,
     WORKFLOWS_TABLE,
@@ -91,3 +96,18 @@ def test_insights_table_footer_shows_labelled_aligned_totals(
     widget.should_label_footer_total()
     widget.should_align_footer_with_columns()
     widget.should_show_numeric_totals_on_one_line()
+
+
+@pytest.mark.analytics
+@pytest.mark.ui
+def test_insights_llm_usage_shows_cost_chart_beside_request_charts(
+    insights_llm_cost, recent_insights_page
+):
+    """LLM Usage shows Top LLMs by Cost on Top 10 beside the two Requests by Model charts."""
+    # @case implement-analytics-visualization-for-expenses_TC_003
+    recent_insights_page.should_show_charts_in_section(
+        LLM_USAGE_SECTION, LLM_USAGE_CHARTS
+    )
+    recent_insights_page.should_draw_chart_with_data(LLMS_COST_CHART)
+    recent_insights_page.should_show_top_n_option(LLMS_COST_CHART, TOP_N_DEFAULT)
+    recent_insights_page.should_draw_chart_with_data(REQUESTS_BY_MODEL_CHART)

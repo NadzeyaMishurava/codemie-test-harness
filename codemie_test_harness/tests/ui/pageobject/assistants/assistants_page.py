@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
+
 from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIANTS
 from codemie_test_harness.tests.ui.pageobject.assistants.assistant_view_page import (
     AssistantViewPage,
@@ -400,6 +402,26 @@ class AssistantsPage(BasePage):
     def should_not_see_assistant_with_name(self, name: str):
         """Verify that an assistant with specific name is not visible."""
         expect(self.get_assistant_card_by_name(name)).to_be_hidden()
+        return self
+
+    def assistant_card_status_labels(self, name: str):
+        """Status ``<output>`` elements (implicit role ``status``) of the named assistant card."""
+        return self.get_assistant_card_by_name(name).get_by_role("status")
+
+    @step
+    def should_show_sharing_status(self, name: str, status_text: str):
+        """The named non-global card shows one status label reading *status_text*, named the
+        same, and no marketplace uses label."""
+        labels = self.assistant_card_status_labels(name)
+        expect(labels).to_have_count(1)
+        expect(labels).to_have_text(status_text)
+        expect(labels).to_have_attribute("aria-label", status_text)
+        expect(labels).not_to_have_attribute("data-tooltip-id", "react-tooltip")
+        expect(
+            self.get_assistant_card_by_name(name).get_by_text(
+                re.compile(r"^\s*[\d.,]+[KM]? uses?\s*$")
+            )
+        ).to_have_count(0)
         return self
 
     def assistant_status_badge(self, name: str):

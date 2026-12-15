@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import re
+import time
 from time import sleep
 from typing import Union
 
@@ -23,6 +24,7 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components import (
     FavoriteStar,
+    MarketplaceUsesLabel,
     WorkflowCard,
     WorkflowSidebar,
 )
@@ -37,10 +39,15 @@ from codemie_test_harness.tests.ui.pageobject.workflows.edit_workflow_page impor
 )
 
 
+# The workflow list request of the Marketplace tab (codemie-ui store/workflows.ts indexWorkflows)
+MARKETPLACE_WORKFLOW_LIST_URL = re.compile(r"/v1/workflows\?.*scope=marketplace")
+
+
 class WorkflowsPage(BasePage):
     """Workflows page object with property-based element locators."""
 
     page_url = "/workflows/"
+    marketplace_url = "/workflows/marketplace"
 
     def __init__(self, page):
         super().__init__(page)
@@ -166,6 +173,25 @@ class WorkflowsPage(BasePage):
         )
         return self.page.locator(".bg-surface-specific-card").filter(has=title)
 
+    def workflow_card_title(self, workflow_name: str):
+        """Title of the workflow card whose title is exactly the given name."""
+        return self.page.locator(".whitespace-nowrap.truncate.font-semibold").filter(
+            has_text=re.compile(rf"^\s*{re.escape(workflow_name)}\s*$")
+        )
+
+    @step
+    def open_workflow_from_all_workflows(self, workflow_name: str):
+        """Open a workflow's details page from All Workflows, through search and its card title.
+
+        A project member without WRITE reaches a shared workflow of another user this way:
+        a direct details URL sends that user to the home page.
+        """
+        self.navigate_to()
+        self.sidebar.navigate_to_all_workflows()
+        self.search_workflows(workflow_name)
+        self.workflow_card_title(workflow_name).click()
+        return self
+
     def workflow_favorite_star(self, workflow_name: str) -> FavoriteStar:
         """Favorite star of the named workflow card."""
         return FavoriteStar(
@@ -242,7 +268,77 @@ class WorkflowsPage(BasePage):
         workflow_card.hover()
         return self
 
+    @step
+    def navigate_to_marketplace(self):
+        """Open the Workflows Marketplace tab."""
+        self.page.goto(self.marketplace_url)
+        self.wait_for_page_load()
+        return self
+
+    @step
+    def search_marketplace_until_listed(
+        self, workflow_name: str, timeout_s: float = 60
+    ):
+        """Search the Marketplace for a just-published workflow, reloading until its card shows.
+
+        A search sent right after a publish can be answered before the new workflow is
+        listed. Reloading and searching again is what a user does; the wait is bounded,
+        and the last attempt still fails if the card never appears.
+        """
+        deadline = time.monotonic() + timeout_s
+        while True:
+            self.search_workflows(workflow_name)
+            try:
+                expect(
+                    self.workflow_card_with_exact_title(workflow_name)
+                ).to_be_visible(timeout=5000)
+                return self
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
+                self.navigate_to_marketplace()
+
+    @step
+    def serve_marketplace_unique_users_count(self, workflow_id: str, count: int):
+        """Serve the Marketplace list with one workflow's ``unique_users_count`` rewritten.
+
+        Nothing changes on the platform: only this page sees the rewritten list. Call
+        before navigating.
+        """
+
+        def _rewrite(route):
+            if route.request.method != "GET":
+                route.fallback()
+                return
+            response = route.fetch()
+            body = response.json()
+            for entry in body["data"]:
+                if entry.get("id") == workflow_id:
+                    entry["unique_users_count"] = count
+            route.fulfill(response=response, json=body)
+
+        self.page.route(MARKETPLACE_WORKFLOW_LIST_URL, _rewrite)
+        return self
+
+    def workflow_uses_label(self, workflow_name: str) -> MarketplaceUsesLabel:
+        """Uses label of the named global workflow card."""
+        return MarketplaceUsesLabel(
+            self.page,
+            self.workflow_card_with_exact_title(workflow_name).get_by_role("status"),
+        )
+
     # Verification methods
+    @step
+    def should_show_uses_label(
+        self, workflow_name: str, caption: str, exact_label: str
+    ):
+        """The named card's uses label shows *caption* with its icon and *exact_label*
+        as its accessible name and tooltip, and the tooltip appears on hover."""
+        self.workflow_uses_label(workflow_name).should_show(
+            caption, exact_label
+        ).should_show_tooltip_on_hover(exact_label)
+        return self
+
     @step
     def should_be_on_workflows_page(self):
         """Verify that we are on the workflows page."""

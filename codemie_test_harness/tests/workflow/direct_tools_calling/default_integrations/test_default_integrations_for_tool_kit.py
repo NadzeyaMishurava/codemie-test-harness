@@ -20,18 +20,19 @@ from codemie_sdk.models.integration import (
     CredentialTypes,
     IntegrationType,
 )
-from hamcrest import equal_to, assert_that
 
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.integrations import integrations
-from codemie_test_harness.tests.enums.tools import AzureDevOpsWikiTool
 from codemie_test_harness.tests.test_data.direct_tools.ado_wiki_tools_test_data import (
     ado_wiki_get_test_data,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.constants import test_project_name
 
+
+# Each test sets up its own precedence on the module's isolated_user; one worker, one user.
+pytestmark = pytest.mark.xdist_group("default_integrations_direct_tool_kit")
+
+ado_wiki_tool = ado_wiki_get_test_data[0][1]
 ado_wiki_prompt = ado_wiki_get_test_data[0][2]
 ado_wiki_answer = ado_wiki_get_test_data[0][3]
 
@@ -40,7 +41,6 @@ ado_wiki_answer = ado_wiki_get_test_data[0][3]
 @pytest.mark.workflow
 @pytest.mark.integration
 @pytest.mark.default_integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 @pytest.mark.parametrize(
     "user_integration, is_global, project_integration",
@@ -51,56 +51,50 @@ ado_wiki_answer = ado_wiki_get_test_data[0][3]
     ],
 )
 def test_tool_in_workflow_should_use_user_integration_by_default(
-    integration_utils,
+    isolated_user,
+    isolated_integration,
+    isolated_workflow_with_tool,
     similarity_check,
     user_integration,
     is_global,
     project_integration,
-    workflow_with_tool,
-    workflow_utils,
     seeded,
 ):
     """
     Test to verify that an assistant should use USER integration by default
     if integration of all types [USER, GLOBAL, PROJECT] are available.
     """
-
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.AZURE_DEVOPS
-        )
-
-    integration_utils.create_user_integration(
+    isolated_integration(
+        IntegrationType.USER,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.azure_devops_credentials(),
-        test_project_name,
     )
 
     if is_global:
-        integration_utils.create_global_integration(
+        isolated_integration(
+            IntegrationType.USER,
             CredentialTypes.AZURE_DEVOPS,
             CredentialsManager.invalid_ado_credentials(),
-            test_project_name,
+            is_global=True,
         )
 
     if project_integration:
-        integration_utils.create_project_integration(
+        isolated_integration(
+            IntegrationType.PROJECT,
             CredentialTypes.AZURE_DEVOPS,
             CredentialsManager.invalid_ado_credentials(),
-            test_project_name,
         )
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = workflow_with_tool(
-        assistant_and_state_name,
-        AzureDevOpsWikiTool.GET_WIKI_PAGE_COMMENTS_BY_ID,
-        project_name=test_project_name,
-    )
-    response = workflow_utils.execute_workflow_without_prompt_modification(
-        test_workflow.id,
-        assistant_and_state_name,
-        user_input=json.dumps(seeded(ado_wiki_prompt)),
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
+
+    response = (
+        isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
+            test_workflow.id,
+            assistant_and_state_name,
+            user_input=json.dumps(seeded(ado_wiki_prompt)),
+        )
     )
     similarity_check.check_similarity(
         response, seeded(ado_wiki_answer), similarity_rank=95
@@ -111,13 +105,12 @@ def test_tool_in_workflow_should_use_user_integration_by_default(
 @pytest.mark.workflow
 @pytest.mark.integration
 @pytest.mark.default_integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_tool_in_workflow_with_global_and_project_integration(
-    integration_utils,
+    isolated_user,
+    isolated_integration,
+    isolated_workflow_with_tool,
     similarity_check,
-    workflow_with_tool,
-    workflow_utils,
     seeded,
 ):
     """
@@ -125,93 +118,85 @@ def test_tool_in_workflow_with_global_and_project_integration(
     and both GLOBAL and PROJECT integrations exist.
     GLOBAL integration has valid credentials, PROJECT has invalid.
     """
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.AZURE_DEVOPS
-        )
-
     # Create only global (valid) and project (invalid) integrations.
-    # Global integration is created in project which is different from the project of the assistant.
-    integration_utils.create_global_integration(
+    # The global integration is in the user's other project, not the workflow's.
+    isolated_integration(
+        IntegrationType.USER,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.azure_devops_credentials(),
-        PROJECT,
+        project_name=isolated_user.project_b,
+        is_global=True,
     )
-    integration_utils.create_project_integration(
+    isolated_integration(
+        IntegrationType.PROJECT,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.invalid_ado_credentials(),
-        test_project_name,
     )
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = workflow_with_tool(
-        assistant_and_state_name,
-        AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID,
-        project_name=test_project_name,
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
+
+    response = (
+        isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
+            test_workflow.id,
+            assistant_and_state_name,
+            user_input=json.dumps(seeded(ado_wiki_prompt)),
+        )
     )
-    response = workflow_utils.execute_workflow_without_prompt_modification(
-        test_workflow.id,
-        assistant_and_state_name,
-        user_input=json.dumps(seeded(ado_wiki_prompt)),
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
 
 
 @pytest.mark.ado
 @pytest.mark.workflow
 @pytest.mark.integration
 @pytest.mark.default_integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_tool_in_workflow_with_project_integration_only(
-    integration_utils,
+    isolated_user,
+    isolated_integration,
+    isolated_workflow_with_tool,
     similarity_check,
-    workflow_with_tool,
-    workflow_utils,
     seeded,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if it is the only one available.
     """
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.AZURE_DEVOPS
-        )
-
     # Create project integration only
-    integration_utils.create_project_integration(
+    isolated_integration(
+        IntegrationType.PROJECT,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.azure_devops_credentials(),
-        test_project_name,
     )
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = workflow_with_tool(
-        assistant_and_state_name,
-        AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID,
-        project_name=test_project_name,
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
+
+    response = (
+        isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
+            test_workflow.id,
+            assistant_and_state_name,
+            user_input=json.dumps(seeded(ado_wiki_prompt)),
+        )
     )
-    response = workflow_utils.execute_workflow_without_prompt_modification(
-        test_workflow.id,
-        assistant_and_state_name,
-        user_input=json.dumps(seeded(ado_wiki_prompt)),
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
 
 
 @pytest.mark.ado
 @pytest.mark.workflow
 @pytest.mark.integration
 @pytest.mark.default_integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_tool_in_workflow_with_global_valid_and_user_invalid_integration(
-    integration_utils,
+    isolated_user,
+    isolated_integration,
+    isolated_workflow_with_tool,
     similarity_check,
-    workflow_with_tool,
-    workflow_utils,
     seeded,
 ):
     """
@@ -219,51 +204,49 @@ def test_tool_in_workflow_with_global_valid_and_user_invalid_integration(
     and both GLOBAL and USER integrations exist.
     GLOBAL integration has valid credentials, USER has invalid.
     """
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.AZURE_DEVOPS
-        )
-
-    # Create global valid integration.
-    integration_utils.create_global_integration(
+    # Global valid integration, created in the user's other project.
+    isolated_integration(
+        IntegrationType.USER,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.azure_devops_credentials(),
-        PROJECT,
+        project_name=isolated_user.project_b,
+        is_global=True,
     )
 
-    # Create user invalid integration.
-    integration_utils.create_user_integration(
+    # User invalid integration, in the user's other project.
+    isolated_integration(
+        IntegrationType.USER,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.invalid_ado_credentials(),
-        PROJECT,
+        project_name=isolated_user.project_b,
     )
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = workflow_with_tool(
-        assistant_and_state_name,
-        AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID,
-        project_name=test_project_name,
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
+
+    response = (
+        isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
+            test_workflow.id,
+            assistant_and_state_name,
+            user_input=json.dumps(seeded(ado_wiki_prompt)),
+        )
     )
-    response = workflow_utils.execute_workflow_without_prompt_modification(
-        test_workflow.id,
-        assistant_and_state_name,
-        user_input=json.dumps(seeded(ado_wiki_prompt)),
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
 
 
 @pytest.mark.ado
 @pytest.mark.workflow
 @pytest.mark.integration
 @pytest.mark.default_integration
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_tool_in_workflow_with_project_valid_and_user_invalid_integration(
-    integration_utils,
+    isolated_user,
+    isolated_integration,
+    isolated_workflow_with_tool,
     similarity_check,
-    workflow_with_tool,
-    workflow_utils,
     seeded,
 ):
     """
@@ -271,35 +254,32 @@ def test_tool_in_workflow_with_project_valid_and_user_invalid_integration(
     and both PROJECT and USER integrations exist.
     PROJECT integration has valid credentials, USER has invalid.
     """
-    for integration_type in IntegrationType:
-        integration_utils.delete_integrations_by_type(
-            integration_type, CredentialTypes.AZURE_DEVOPS
-        )
-
-    # Create project valid integration.
-    integration_utils.create_project_integration(
+    # Project valid integration.
+    isolated_integration(
+        IntegrationType.PROJECT,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.azure_devops_credentials(),
-        test_project_name,
     )
 
-    # Create user invalid integration.
-    integration_utils.create_user_integration(
+    # User invalid integration, in the user's other project.
+    isolated_integration(
+        IntegrationType.USER,
         CredentialTypes.AZURE_DEVOPS,
         CredentialsManager.invalid_ado_credentials(),
-        PROJECT,
+        project_name=isolated_user.project_b,
     )
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = workflow_with_tool(
-        assistant_and_state_name,
-        AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID,
-        project_name=test_project_name,
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
+
+    response = (
+        isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
+            test_workflow.id,
+            assistant_and_state_name,
+            user_input=json.dumps(seeded(ado_wiki_prompt)),
+        )
     )
-    response = workflow_utils.execute_workflow_without_prompt_modification(
-        test_workflow.id,
-        assistant_and_state_name,
-        user_input=json.dumps(seeded(ado_wiki_prompt)),
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))

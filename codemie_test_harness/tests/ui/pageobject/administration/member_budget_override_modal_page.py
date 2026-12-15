@@ -23,6 +23,10 @@ from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    RESETS_ON_SAVE_NOTE,
+    RESETS_ON_SAVE_NOTE_PATTERN,
+)
 
 
 class MemberBudgetOverrideModalPage(BasePage):
@@ -67,13 +71,18 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @property
     def use_project_allocation_button(self):
-        """Per-category 'Use project allocation' action of a fixed override."""
+        """The footer 'Use project allocation' action that resets every overridden category."""
         return self.dialog.get_by_role("button", name="Use project allocation")
 
     @property
     def undo_button(self):
-        """Per-category 'Undo' action shown once 'Use project allocation' is pending."""
+        """The same footer action, labelled 'Undo' while the reset is pending."""
         return self.dialog.get_by_role("button", name="Undo")
+
+    @property
+    def resets_on_save_note(self):
+        """Note listing the categories that return to the project allocation on save."""
+        return self.dialog.get_by_text(RESETS_ON_SAVE_NOTE_PATTERN)
 
     def category_card(self, label: str):
         """One category's card (e.g. 'Platform', 'CLI'), resolved from its heading.
@@ -93,16 +102,16 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @step
     def use_project_allocation(self):
-        """Click 'Use project allocation' to drop the member's fixed override on save."""
+        """Click the footer 'Use project allocation': every overridden category is reset on save."""
         self.use_project_allocation_button.click()
         return self
 
     @step
-    def use_project_allocation_for(self, label: str):
-        """Click 'Use project allocation' on one category's card only."""
-        self.category_card(label).get_by_role(
-            "button", name="Use project allocation"
-        ).click()
+    def set_hard_limit_for(self, label: str, value: float):
+        """Type a hard limit into one category's card."""
+        self.category_card(label).get_by_role("textbox", name="Hard Limit").fill(
+            str(value)
+        )
         return self
 
     @step
@@ -159,28 +168,24 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
+    def should_offer_single_use_project_allocation(self):
+        """Verify the modal offers exactly one 'Use project allocation' action and no 'Undo'."""
+        expect(self.use_project_allocation_button).to_have_count(1)
+        expect(self.undo_button).to_have_count(0)
+        return self
+
+    @step
     def should_mark_category_as_using_project_allocation(self):
-        """Verify the category is pending 'use project allocation' (action toggled to 'Undo')."""
+        """Verify the reset is pending: the footer action reads 'Undo'."""
         expect(self.undo_button).to_be_visible()
         expect(self.use_project_allocation_button).to_have_count(0)
         return self
 
     @step
-    def should_show_undo_for(self, label: str):
-        """Verify one category's card is pending 'use project allocation' ('Undo' offered)."""
-        card = self.category_card(label)
-        expect(card.get_by_role("button", name="Undo")).to_be_visible()
-        expect(card.get_by_role("button", name="Use project allocation")).to_have_count(
-            0
+    def should_note_reset_on_save_of(self, categories: str):
+        """Verify the note is shown and names exactly ``categories`` (e.g. 'Platform and CLI')."""
+        expect(self.resets_on_save_note).to_be_visible()
+        expect(self.resets_on_save_note).to_have_text(
+            RESETS_ON_SAVE_NOTE.format(categories=categories)
         )
-        return self
-
-    @step
-    def should_still_offer_use_project_allocation_for(self, label: str):
-        """Verify one category's card still holds its override (no 'Undo' pending)."""
-        card = self.category_card(label)
-        expect(
-            card.get_by_role("button", name="Use project allocation")
-        ).to_be_visible()
-        expect(card.get_by_role("button", name="Undo")).to_have_count(0)
         return self

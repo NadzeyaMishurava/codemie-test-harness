@@ -60,6 +60,8 @@ class ToolModel(BaseModel):
     tool_access: Optional[List["ToolModel"]] = None
     # A workflow tool's own MCP server (as opposed to an assistant's): {name, config: {command/url/args/env/...}}.
     mcp_server: Optional[dict] = None
+    # A code_executor tool state only: hand the run's user input to the script as the USER_INPUT env var.
+    pass_user_input: Optional[bool] = None
 
 
 class AssistantModel(BaseModel):
@@ -103,6 +105,9 @@ class WorkflowYamlModel(BaseModel):
     # When true, a save is rejected for every reachable state with no input contract.
     require_input_contracts: Optional[bool] = None
     enable_summarization_node: Optional[bool] = None
+    # Workflow-level retry policy: {initial_interval, backoff_factor, max_interval, max_attempts};
+    # a state's own retry_policy overrides it.
+    retry_policy: Optional[dict] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)
     assistants: List[AssistantModel] = Field(default_factory=list)

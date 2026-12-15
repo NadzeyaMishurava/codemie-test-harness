@@ -90,10 +90,11 @@ def auditor_test_budget_id(client):
 
     Always creates a dedicated budget rather than reusing an existing one: these tests
     assert that an auditor's write attempt is denied, so if a denial ever regressed, the
-    write would land on this disposable budget instead of a real one (there is no
-    delete_budget to clean it up afterwards, so it is left on the stand).
+    write would land on this disposable budget instead of a real one. The budget is deleted
+    when the session ends.
     """
     admin_budget_utils = AdminBudgetUtils(client)
     budget_id = f"autotest-test-{uuid.uuid4().hex[:8]}"
     admin_budget_utils.create_budget(budget_id=budget_id, category="platform")
-    return budget_id
+    yield budget_id
+    admin_budget_utils.delete_budget_quietly(budget_id)

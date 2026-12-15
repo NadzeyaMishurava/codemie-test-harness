@@ -480,13 +480,17 @@ def build_sub_assistant_server() -> MCPServerDetails:
     )
 
 
+# Masked fields of build_sub_assistant_server as a read returns it.
+SUB_ASSISTANT_SECRET_FIELDS = ("headers.Authorization", "env.API_KEY")
+
 # (change applied to the sub-assistant's masked server, masked fields the 400 must name)
+# A new env key changes the destination, so every masked field of the server is named.
 SUB_ASSISTANT_PUBLISH_REJECTIONS = [
+    pytest.param(_changed_url, SUB_ASSISTANT_SECRET_FIELDS, id="changed_url"),
     pytest.param(
-        _changed_url, ("headers.Authorization", "env.API_KEY"), id="changed_url"
-    ),
-    pytest.param(
-        _masked_new_env_key, ("env.NEW_KEY",), id="masked_value_for_new_env_key"
+        _masked_new_env_key,
+        (*SUB_ASSISTANT_SECRET_FIELDS, "env.NEW_KEY"),
+        id="masked_value_for_new_env_key",
     ),
 ]
 
