@@ -173,6 +173,25 @@ class WorkflowsPage(BasePage):
         )
         return self.page.locator(".bg-surface-specific-card").filter(has=title)
 
+    def workflow_card_title(self, workflow_name: str):
+        """Title of the workflow card whose title is exactly the given name."""
+        return self.page.locator(".whitespace-nowrap.truncate.font-semibold").filter(
+            has_text=re.compile(rf"^\s*{re.escape(workflow_name)}\s*$")
+        )
+
+    @step
+    def open_workflow_from_all_workflows(self, workflow_name: str):
+        """Open a workflow's details page from All Workflows, through search and its card title.
+
+        A project member without WRITE reaches a shared workflow of another user this way:
+        a direct details URL sends that user to the home page.
+        """
+        self.navigate_to()
+        self.sidebar.navigate_to_all_workflows()
+        self.search_workflows(workflow_name)
+        self.workflow_card_title(workflow_name).click()
+        return self
+
     def workflow_favorite_star(self, workflow_name: str) -> FavoriteStar:
         """Favorite star of the named workflow card."""
         return FavoriteStar(

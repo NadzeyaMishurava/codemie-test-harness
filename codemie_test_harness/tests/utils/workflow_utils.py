@@ -124,7 +124,10 @@ class WorkflowUtils(BaseUtils):
         project=None,
         categories=None,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
+        """Create a workflow; ``conversation_starters=None`` sends no starters (stored as [])."""
         workflow_name = get_random_name() if not workflow_name else workflow_name
 
         request = WorkflowCreateRequest(
@@ -136,6 +139,8 @@ class WorkflowUtils(BaseUtils):
             shared=shared,
             categories=categories or [],
             icon_url=icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
 
         response = self.client.workflows.create_workflow(request)
@@ -152,6 +157,8 @@ class WorkflowUtils(BaseUtils):
         project_name=None,
         categories=None,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
         """
         Sends request to workflow creation endpoint and waits for workflow created.
@@ -165,6 +172,8 @@ class WorkflowUtils(BaseUtils):
             project_name,
             categories,
             icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
 
         return wait_for_entity(
@@ -531,11 +540,16 @@ class WorkflowUtils(BaseUtils):
         categories=None,
         wait=True,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
         """Update a workflow; ``categories=None`` leaves the stored categories untouched.
 
         ``icon_url=None`` omits the field from the request and ``icon_url=""`` clears the
         icon; a test that keeps an icon passes the stored ``icon_url`` again.
+
+        ``start_hint=None`` omits the start hint from the request. ``conversation_starters=None``
+        omits the starters, which keeps the stored ones; ``[]`` clears them.
 
         With ``wait=False`` it returns the update response at once, without waiting for
         the workflow list to show the change.
@@ -550,6 +564,8 @@ class WorkflowUtils(BaseUtils):
             shared=shared if shared else workflow.shared,
             categories=categories,
             icon_url=icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
         response = self.send_update_workflow_request(workflow.id, request=request)
         if not wait:
@@ -681,6 +697,14 @@ class WorkflowUtils(BaseUtils):
             template = file.read()
 
         return template.format(**values) if values else template
+
+    def delete_workflow_keeping_conversations(self, workflow_id: str):
+        """Delete only the workflow, leaving its conversations in place.
+
+        ``delete_workflow`` removes the caller's conversations of the workflow first; a test
+        that checks how an existing chat loads after its workflow is gone uses this instead.
+        """
+        return self.client.workflows.delete(workflow_id)
 
     def delete_workflow(self, workflow):
         try:

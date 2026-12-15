@@ -27,6 +27,7 @@ import pytest
 from hamcrest import assert_that, equal_to
 
 from codemie_test_harness.tests.ui.pageobject.workflows import (
+    EditWorkflowPage,
     WorkflowDetailsPage,
     WorkflowsPage,
 )
@@ -179,3 +180,25 @@ def test_configuration_copy_workflow_id(page, test_workflow):
         equal_to(test_workflow.id),
         "Workflow ID should be copied to clipboard",
     )
+
+
+# @case add-configurable-conversation-starters-to_TC_010
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_workflow_start_hint_shown_unchanged_with_conversation_starters(
+    page, create_starters_workflow
+):
+    """With starters added, the start hint still shows in the edit form's Start Hint box
+    and in the start-execution dialog."""
+    workflow, data = create_starters_workflow()
+
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+    edit_page.open_workflow_config_panel().should_have_start_hint_value(data.start_hint)
+
+    workflow_details_page = WorkflowDetailsPage(page)
+    workflow_details_page.navigate_to(workflow.id)
+    workflow_details_page.click_run_workflow()
+    workflow_details_page.should_have_new_execution_dialog_visible()
+    workflow_details_page.should_show_start_hint_in_execution_dialog(data.start_hint)
+    workflow_details_page.close_new_execution_dialog()

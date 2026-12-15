@@ -24,6 +24,9 @@ from codemie_test_harness.tests.ui.pageobject.components.uploaded_icon import (
 from codemie_test_harness.tests.ui.pageobject.workflows.assistant_node_panel_page import (
     AssistantNodePanelPage,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.conversation_starters_field import (
+    ConversationStartersField,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
     expect_no_findings_badge,
 )
@@ -103,6 +106,33 @@ class WorkflowDetailsPage(BasePage):
         return self.configuration_sidebar.get_by_role("button", name="Configure")
 
     @property
+    def header_edit_button(self) -> Locator:
+        """Header 'Edit' button, matched exactly; shown only to a user with WRITE."""
+        return self.page.get_by_role("button", name="Edit", exact=True)
+
+    @property
+    def configure_button_exact(self) -> Locator:
+        """Sidebar 'Configure' button, matched exactly; shown only to a user with WRITE."""
+        return self.configuration_sidebar.get_by_role(
+            "button", name="Configure", exact=True
+        )
+
+    @property
+    def configure_form_update_button(self) -> Locator:
+        """'Update' button of the Configure form opened from the sidebar."""
+        return self.page.get_by_role("button", name="Update", exact=True)
+
+    @property
+    def configure_form_starters(self) -> ConversationStartersField:
+        """Conversation starters field of the open Configure form (the only one on the page)."""
+        return ConversationStartersField(self.page, self.page)
+
+    @property
+    def execution_dialog_start_hint(self) -> Locator:
+        """Start hint note of the New Workflow Execution dialog (WorkflowStartExecutionPopup.tsx)."""
+        return self.new_execution_dialog.get_by_role("note", name="Start hint")
+
+    @property
     def description_field(self) -> Locator:
         """Description text element (data-testid='workflow-description') inside the configuration sidebar."""
         return self.configuration_sidebar.get_by_test_id("workflow-description")
@@ -150,6 +180,34 @@ class WorkflowDetailsPage(BasePage):
     def click_configuration(self):
         """Click the Configuration button to open/close the configuration sidebar."""
         self.configuration_button.click()
+
+    @step
+    def open_configure_form(self):
+        """Open the Configuration sidebar and its Configure form."""
+        self.click_configuration()
+        self.configure_button_exact.click()
+        expect(self.configure_form_update_button).to_be_visible()
+        return self
+
+    @step
+    def update_configuration(self, workflow_id: str):
+        """Click Update on the Configure form and wait for the workflow save to succeed."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "PUT"
+            and response.url.split("?")[0].endswith(f"/v1/workflows/{workflow_id}")
+        ) as response_info:
+            self.configure_form_update_button.click()
+        response = response_info.value
+        assert response.ok, (
+            f"Workflow update from the Configure form failed with {response.status}"
+        )
+        return self
+
+    @step
+    def click_update_configuration(self):
+        """Click Update on the Configure form without waiting for the save."""
+        self.configure_form_update_button.click()
+        return self
 
     @step
     def click_copy_workflow_id(self):
@@ -252,6 +310,24 @@ class WorkflowDetailsPage(BasePage):
         """Verify workflow info in configuration sidebar."""
         expect(self.workflow_name_in_sidebar).to_have_text(workflow_name)
         expect(self.workflow_id_in_sidebar).to_contain_text(workflow_id)
+
+    @step
+    def should_not_offer_edit(self):
+        """No header Edit button, and the open Configuration sidebar has no Configure button.
+
+        Call with the sidebar open, after the page shows the workflow, so the absence is
+        not checked before the page has loaded.
+        """
+        expect(self.configuration_sidebar).to_be_visible()
+        expect(self.header_edit_button).to_have_count(0)
+        expect(self.configure_button_exact).to_have_count(0)
+        return self
+
+    @step
+    def should_show_start_hint_in_execution_dialog(self, start_hint: str):
+        """The New Workflow Execution dialog shows the start hint text."""
+        expect(self.execution_dialog_start_hint).to_have_text(start_hint)
+        return self
 
     @step
     def should_have_configure_button_visible(self):
