@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -1408,7 +1409,9 @@ def _module_user_client(keycloak_utils, user_utils, label, **role):
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
             user_utils.update_admin_user(user.user_id, **role)
-            UserUtils(user.client).wait_until_user_management_effective()
+            UserUtils(user.client).wait_until_user_management_effective(
+                changed_at=time.monotonic()
+            )
         yield user.client
 
 

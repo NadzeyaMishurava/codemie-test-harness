@@ -65,9 +65,11 @@ from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     wait_for_entity,
 )
+from codemie_test_harness.tests.utils.cli_classification_utils import wait_until_profile
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.logger_util import expected_http_errors
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 
 def _integration_request(
@@ -454,20 +456,21 @@ def owner_project(project, user_utils, platform_user):
     return created
 
 
-def _wait_until_member_sees_project(
-    member_utils, project_name, create_integration_in_project
-):
-    """Wait until the member's role in the project is effective on the backend.
+def _wait_until_project_admin_effective(member_client, project_name, granted_at):
+    """Wait until every replica sees the member as admin of the project.
 
-    The role change reaches the backend through a cache, so a project integration created by
-    the platform admin must be listed for the member before the test acts as that member.
+    Each pod caches the authenticated user for the auth-cache TTL, and a role change clears that
+    cache only on the pod that handled it. A plain member can already list the project
+    integrations, so listing does not prove the admin grant; the profile's admin projects show
+    it, and waiting out the TTL since ``granted_at`` (``time.monotonic()`` right after the grant)
+    covers a pod the profile reads did not reach.
     """
-    anchor = create_integration_in_project(project_name)
-    wait_for_entity(
-        lambda: member_utils.list_integrations(IntegrationType.PROJECT, per_page=200),
-        entity_name=anchor.alias,
-        timeout=60,
+    wait_until_profile(
+        member_client,
+        lambda profile: project_name in profile["applications_admin"],
+        f"the project admin grant on {project_name}",
     )
+    wait_until_auth_cache_expired(granted_at)
 
 
 def _create_as_member_once_effective(create, timeout=60, interval=3):
@@ -527,18 +530,15 @@ def owner_personal_integration(
 
 
 @pytest.fixture
-def project_admin_non_owner_utils(
-    owner_project, second_platform_user, user_utils, create_integration_in_project
-):
+def project_admin_non_owner_utils(owner_project, second_platform_user, user_utils):
     """Client of a plain user who is admin of ``owner_project`` but not the integration owner."""
     user_utils.assign_user_to_project(
         second_platform_user.user_id, owner_project.name, is_project_admin=True
     )
-    member_utils = IntegrationUtils(second_platform_user.client)
-    _wait_until_member_sees_project(
-        member_utils, owner_project.name, create_integration_in_project
+    _wait_until_project_admin_effective(
+        second_platform_user.client, owner_project.name, time.monotonic()
     )
-    return member_utils
+    return IntegrationUtils(second_platform_user.client)
 
 
 @pytest.fixture
@@ -812,20 +812,18 @@ def owner_project_admin_utils(
     owner_personal_integration,
     platform_user,
     user_utils,
-    create_integration_in_project,
 ):
     """Client of the integration owner after being made admin of ``owner_project``.
 
     The project-level delete first checks the caller's access to the row's project, so the owner
-    must be its admin to reach the ownership check. The role is effective once the owner lists the
-    project integrations.
+    must be its admin to reach the ownership check, on every replica.
     """
     owner_utils, _ = owner_personal_integration
     user_utils.update_user_project_role(
         platform_user.user_id, owner_project.name, is_project_admin=True
     )
-    _wait_until_member_sees_project(
-        owner_utils, owner_project.name, create_integration_in_project
+    _wait_until_project_admin_effective(
+        platform_user.client, owner_project.name, time.monotonic()
     )
     return owner_utils
 

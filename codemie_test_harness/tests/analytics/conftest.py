@@ -104,7 +104,10 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
-from codemie_test_harness.tests.utils.user_utils import UserUtils
+from codemie_test_harness.tests.utils.user_utils import (
+    UserUtils,
+    wait_until_auth_cache_expired,
+)
 
 logger = setup_logger(__name__)
 
@@ -174,7 +177,11 @@ def gate_projects(
         member_id = gate_member_client.users.about_me().user_id
         for name in names:
             user_utils.assign_user_to_project(member_id, name)
+        assigned_at = time.monotonic()
         wait_until_accessible(gate_member_client, names)
+        # A streak of reads cannot prove that no pod still caches the member without the
+        # projects; such a pod answers project_context_required for an enabled project.
+        wait_until_auth_cache_expired(assigned_at)
         wait_until_ingest_ready(gate_member_client, {names[0]: "", names[1]: DISABLED})
         yield GateProjects(p_on=names[0], p_off=names[1])
     finally:

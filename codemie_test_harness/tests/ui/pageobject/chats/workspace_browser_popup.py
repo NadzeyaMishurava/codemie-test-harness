@@ -21,7 +21,6 @@ tests never touch raw Playwright or zip APIs.
 """
 
 import hashlib
-import re
 from pathlib import Path
 
 from hamcrest import assert_that, equal_to, has_item, is_, is_not
@@ -58,8 +57,12 @@ class WorkspaceBrowserPopup(BasePage):
 
     @property
     def file_rows(self) -> Locator:
-        """One row per workspace file; the row text is the file name."""
-        return self.file_list.locator("button:has(span.break-all)")
+        """One row per workspace file: a button titled with the file's full path, its name in a ``<code>``.
+
+        Other controls of the list (such as a send button) can carry a title too, so a row
+        is told apart by the file name element.
+        """
+        return self.file_list.locator("button[title]:has(code)")
 
     @property
     def empty_state(self) -> Locator:
@@ -76,12 +79,9 @@ class WorkspaceBrowserPopup(BasePage):
         """Close button of the popup."""
         return self.dialog.get_by_role("button", name="Close", exact=True).first
 
-    def file_row(self, file_name: str) -> Locator:
-        """Row of the file with exactly this name."""
-        name_cell = self.page.locator("span.break-all").filter(
-            has_text=re.compile(rf"^{re.escape(file_name)}$")
-        )
-        return self.file_rows.filter(has=name_cell)
+    def file_row(self, path: str) -> Locator:
+        """Row of the file with exactly this path; the shown name may be cut, the title holds it whole."""
+        return self.file_rows.and_(self.file_list.get_by_title(path, exact=True))
 
     # ====================
     # ACTIONS
@@ -133,9 +133,9 @@ class WorkspaceBrowserPopup(BasePage):
         return self
 
     @step
-    def should_list_file(self, file_name: str, timeout: int = 30000):
-        """Verify the workspace lists a file with this name."""
-        expect(self.file_row(file_name)).to_be_visible(timeout=timeout)
+    def should_list_file(self, path: str, timeout: int = 30000):
+        """Verify the workspace lists a file with this path (a root-level file's path is its name)."""
+        expect(self.file_row(path)).to_be_visible(timeout=timeout)
         return self
 
     @step

@@ -27,6 +27,9 @@ from codemie_test_harness.tests.ui.pageobject.components.category_picker import 
 from codemie_test_harness.tests.ui.pageobject.components.favorite_star import (
     FavoriteStar,
 )
+from codemie_test_harness.tests.ui.pageobject.components.marketplace_uses_label import (
+    MarketplaceUsesLabel,
+)
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
@@ -349,10 +352,12 @@ class HostedApplicationsPage(HostedPageBase):
 
     @step
     def should_show_uses_on_card(self, name: str, caption: str, exact_label: str):
-        """The card shows its unique-user count as ``caption`` (such as '2 uses'), named ``exact_label``."""
-        uses = self.card(name).get_by_role("status", name=exact_label, exact=True)
+        """The card shows its unique-user count as ``caption`` (such as '2 uses'), its accessible
+        name, and describes ``exact_label`` (such as '2 total uses') to screen readers."""
+        uses = self.card(name).get_by_role("status", name=caption, exact=True)
         expect(uses).to_be_visible(timeout=PAGE_READY_TIMEOUT_MS)
-        expect(uses).to_have_text(caption)
+        expect(uses).to_have_text(caption, use_inner_text=True)
+        MarketplaceUsesLabel(self.page, uses).should_have_exact_count(exact_label)
         return self
 
     # ------------------------------------------------------------------

@@ -21,8 +21,11 @@ class MarketplaceUsesLabel:
 
     The product renders one shared component for assistant, workflow and hosted
     application cards: an ``<output>`` (implicit role ``status``) holding a diagram
-    icon and a compact caption such as '1.2K uses', with the exact count ('1,200 total
-    uses') in its ``aria-label`` and in a ``react-tooltip`` shown on hover.
+    icon and a compact caption such as '1.2K uses'. The caption is also its accessible
+    name (``aria-label``). The exact count ('1,200 total uses') is its accessible
+    description, a hidden span linked by ``aria-describedby``, and the content of a
+    ``react-tooltip`` shown on hover. The hidden span is part of the element's
+    ``textContent``, so the visible caption is read through ``innerText``.
     """
 
     def __init__(self, page, label_locator: Locator):
@@ -50,13 +53,20 @@ class MarketplaceUsesLabel:
         return self.page.locator("#react-tooltip")
 
     @step
+    def should_have_exact_count(self, exact_label: str):
+        """The label describes ``exact_label`` (such as '1 total use') to screen readers."""
+        expect(self.label).to_have_accessible_description(exact_label)
+        return self
+
+    @step
     def should_show(self, caption: str, exact_label: str):
-        """The label shows ``caption`` with its icon, and names ``exact_label`` for screen readers and the tooltip."""
+        """The label shows ``caption`` with its icon as its accessible name, and describes ``exact_label`` for screen readers and the tooltip."""
         expect(self.label).to_be_visible()
-        expect(self.label).to_have_text(caption)
-        expect(self.label).not_to_contain_text("total use")
+        expect(self.label).to_have_text(caption, use_inner_text=True)
+        expect(self.label).not_to_contain_text("total use", use_inner_text=True)
         expect(self.icon).to_be_visible()
-        expect(self.label).to_have_attribute("aria-label", exact_label)
+        expect(self.label).to_have_accessible_name(caption)
+        self.should_have_exact_count(exact_label)
         expect(self.label).to_have_attribute("data-tooltip-id", "react-tooltip")
         expect(self.label).to_have_attribute("data-tooltip-content", exact_label)
         expect(self.legacy_tooltip_targets).to_have_count(0)

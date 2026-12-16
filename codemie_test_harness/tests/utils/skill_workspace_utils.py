@@ -15,6 +15,7 @@
 """Helpers for tests of skill bundle files in the conversation workspace."""
 
 import hashlib
+import mimetypes
 from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
 
@@ -50,10 +51,14 @@ def skill_blob_token(skill_id: str, path: str, content: str) -> str:
     """File reference of a skill's stored file, as the backend encodes it.
 
     The stored file lives under the owner ``skill-<skill id>`` with a content-addressed name
-    ``<first 32 hex chars of the content's sha-256>/<path>``.
+    ``<first 32 hex chars of the content's sha-256>/<path>``. The mime type is the one the
+    backend guesses from the path when it stores the skill file, and copies onto the workspace
+    row: a download matches the token's mime type against that row, so ``text/plain`` for
+    ``note.md`` (stored as ``text/markdown``) 404s.
     """
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    return build_file_token("text/plain", f"skill-{skill_id}", f"{digest[:32]}/{path}")
+    mime_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    return build_file_token(mime_type, f"skill-{skill_id}", f"{digest[:32]}/{path}")
 
 
 def send_message(assistant_utils, assistant, conversation_id: str) -> str:
