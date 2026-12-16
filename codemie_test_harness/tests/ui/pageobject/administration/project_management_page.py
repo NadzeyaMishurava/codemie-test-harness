@@ -44,6 +44,9 @@ class ProjectManagementPage(BasePage):
 
     PATH = "/settings/administration/projects"
 
+    # The text last typed into the search box by `search_for`; None after a page load.
+    _search_term: str | None = None
+
     # ── Locators ──────────────────────────────────────────────────────────────
 
     @property
@@ -113,6 +116,8 @@ class ProjectManagementPage(BasePage):
     def navigate_to(self):
         """Navigate directly to the Projects Management page and wait for content."""
         self.page.goto(self.PATH)
+        # A fresh page load starts with an empty search box.
+        self._search_term = None
         self.page.wait_for_load_state("networkidle", timeout=30000)
         # Wait for the page heading to confirm the page has fully rendered
         expect(self.page_heading).to_be_visible(timeout=15000)
@@ -125,6 +130,7 @@ class ProjectManagementPage(BasePage):
         expect(search).to_be_visible(timeout=5000)
         search.clear()
         search.fill(project_name)
+        self._search_term = project_name
         self.page.wait_for_timeout(800)
         return self
 
@@ -793,3 +799,184 @@ class ProjectManagementPage(BasePage):
         if project_names:
             return self.should_list_only_projects(project_names)
         return self.should_show_empty_project_list_without_error()
+
+    # ── AI Attribution column and filter ──────────────────────────────────────
+    # FE: src/pages/settings/administration/projectsManagement/ProjectsManagementFull.tsx
+    # The column shows 'Enabled' / 'Disabled', or an 'N/A' button with an access tooltip when the
+    # list row carries no status for the viewer. The single-select filter `#ai-attribution-filter`
+    # offers 'All projects' and 'AI Attribution enabled' (sent as `cli_analytics_enabled=true`
+    # from page 0) and is kept in the stored project filters.
+
+    AI_ATTRIBUTION_COLUMN = "AI Attribution"
+    AI_ATTRIBUTION_ENABLED_OPTION = "AI Attribution enabled"
+    ALL_PROJECTS_OPTION = "All projects"
+    AI_ATTRIBUTION_NO_ACCESS_TOOLTIP = "You don't have access to this setting"
+
+    @property
+    def ai_attribution_column_header(self):
+        """'AI Attribution' column header of the projects table."""
+        return self.page.get_by_role(
+            "columnheader", name=self.AI_ATTRIBUTION_COLUMN, exact=True
+        )
+
+    @property
+    def ai_attribution_filter(self):
+        """Root of the AI Attribution single-select (`#ai-attribution-filter`); click it to open."""
+        return self.page.locator("#ai-attribution-filter")
+
+    @property
+    def ai_attribution_filter_value(self):
+        """The label of the AI Attribution filter: the option currently selected."""
+        return self.ai_attribution_filter.locator("span.p-dropdown-label")
+
+    def _ai_attribution_option(self, label: str):
+        """The visible option of the open AI Attribution panel. `[role=option]` also matches
+        the hidden native <option> elements, so the visible <p> of the panel is used."""
+        return self.page.locator(f'p:text-is("{label}"):visible')
+
+    def _ai_attribution_column_index(self) -> int:
+        """Zero-based position of the 'AI Attribution' column, read from the table header.
+
+        The header is awaited first: right after a filter request the table can still be
+        loading or re-rendering without its `thead`, and the index read is not retried."""
+        expect(self.ai_attribution_column_header).to_be_visible(timeout=15000)
+        index = self.project_table.locator("thead th").evaluate_all(
+            "(els, title) => els.findIndex(e => e.textContent.trim() === title)",
+            self.AI_ATTRIBUTION_COLUMN,
+        )
+        assert index >= 0, "The projects table has no 'AI Attribution' column header"
+        return index
+
+    @property
+    def _ai_attribution_cells(self):
+        """The AI Attribution cell of every listed row (`td:nth-child` of the header's position)."""
+        return self.project_rows.locator(
+            f"td:nth-child({self._ai_attribution_column_index() + 1})"
+        )
+
+    def _ai_attribution_cell(self, project_name: str):
+        """The AI Attribution cell of a project row."""
+        return (
+            self._project_row_by_name(project_name)
+            .locator("td")
+            .nth(self._ai_attribution_column_index())
+        )
+
+    def _ai_attribution_no_access_button(self, project_name: str):
+        """The 'N/A' button of a row whose status the viewer may not see."""
+        return self._ai_attribution_cell(project_name).get_by_role(
+            "button",
+            name=f"N/A. {self.AI_ATTRIBUTION_NO_ACCESS_TOOLTIP}",
+            exact=True,
+        )
+
+    @staticmethod
+    def _requested_query(request) -> dict:
+        return parse_qs(urlparse(request.url).query)
+
+    def _is_list_request_with_ai_attribution(self, enabled: bool):
+        """Predicate: a project list request from the first page that carries
+        `cli_analytics_enabled=true` (enabled) or no `cli_analytics_enabled` at all (and, when
+        the page object typed a search term, that same term). A request of another list
+        load (a debounced earlier search, a project switcher) must not satisfy it."""
+
+        def matches(request) -> bool:
+            if not self._is_projects_list_request(request):
+                return False
+            query = self._requested_query(request)
+            if enabled:
+                return query.get("cli_analytics_enabled") == ["true"] and query.get(
+                    "page"
+                ) == ["0"]
+            return (
+                "cli_analytics_enabled" not in query
+                and query.get("page") == ["0"]
+                and (
+                    self._search_term is None
+                    or query.get("search") == [self._search_term]
+                )
+            )
+
+        return matches
+
+    @step
+    def choose_ai_attribution_filter(self, label: str, enabled: bool):
+        """Open the AI Attribution filter, choose the option and wait for the list request it
+        sends: `cli_analytics_enabled=true` from page 0 when `enabled`, none otherwise."""
+        with self.page.expect_request(
+            self._is_list_request_with_ai_attribution(enabled)
+        ):
+            expect(self.ai_attribution_filter).to_be_visible(timeout=15000)
+            self.ai_attribution_filter.click()
+            option = self._ai_attribution_option(label)
+            expect(option).to_be_visible(timeout=5000)
+            option.click()
+        return self
+
+    @step
+    def filter_by_ai_attribution_enabled(self):
+        """Choose 'AI Attribution enabled' in the filter."""
+        return self.choose_ai_attribution_filter(
+            self.AI_ATTRIBUTION_ENABLED_OPTION, enabled=True
+        )
+
+    @step
+    def show_all_projects_in_ai_attribution_filter(self):
+        """Choose 'All projects' in the AI Attribution filter."""
+        return self.choose_ai_attribution_filter(
+            self.ALL_PROJECTS_OPTION, enabled=False
+        )
+
+    @step
+    def return_to_list_with_ai_attribution_filter_applied(self):
+        """Open the list page again and wait for the list request that carries
+        `cli_analytics_enabled=true`, sent from the stored filter without any selection."""
+        with self.page.expect_request(self._is_list_request_with_ai_attribution(True)):
+            self.navigate_to()
+        return self
+
+    @step
+    def should_see_ai_attribution_column(self):
+        """Verify the table has the 'AI Attribution' column header."""
+        expect(self.ai_attribution_column_header).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def should_see_ai_attribution_filter(self, selected: str):
+        """Verify the AI Attribution filter is shown and has `selected` as its current option."""
+        expect(self.ai_attribution_filter).to_be_visible(timeout=15000)
+        expect(self.ai_attribution_filter_value).to_have_text(selected, timeout=15000)
+        return self
+
+    @step
+    def should_show_ai_attribution(self, project_name: str, status: str):
+        """Verify the project's AI Attribution cell reads `status` ('Enabled' or 'Disabled')."""
+        expect(self._ai_attribution_cell(project_name)).to_have_text(
+            status, timeout=15000
+        )
+        return self
+
+    @step
+    def should_show_ai_attribution_not_available(self, project_name: str):
+        """Verify the project's AI Attribution cell is the 'N/A' button with the access tooltip
+        and shows neither 'Enabled' nor 'Disabled'."""
+        cell = self._ai_attribution_cell(project_name)
+        button = self._ai_attribution_no_access_button(project_name)
+        expect(button).to_be_visible(timeout=15000)
+        expect(button).to_have_text("N/A")
+        expect(button).to_have_attribute(
+            "data-tooltip-content", self.AI_ATTRIBUTION_NO_ACCESS_TOOLTIP
+        )
+        expect(cell).not_to_contain_text("Enabled")
+        expect(cell).not_to_contain_text("Disabled")
+        return self
+
+    @step
+    def should_list_only_ai_attribution(self, status: str):
+        """Verify the table lists rows and every one of them reads `status` in the AI
+        Attribution column ('Enabled' or 'Disabled')."""
+        expect(self._ai_attribution_cells.first).to_be_visible(timeout=15000)
+        expect(self._ai_attribution_cells.filter(has_not_text=status)).to_have_count(
+            0, timeout=15000
+        )
+        return self
