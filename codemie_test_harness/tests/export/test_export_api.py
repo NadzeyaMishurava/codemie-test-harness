@@ -509,10 +509,6 @@ _BUILTIN_HEDGE_TOOL_NAME = "example_hedge_tool"
 
 @pytest.mark.export
 @pytest.mark.api
-@pytest.mark.xfail(
-    reason="Backend assistant export omits effort (product defect, see the run report)",
-    strict=True,
-)
 def test_export_assistant_spec_covers_every_update_field(client, assistant_utils):
     """@case public-export-rest-endpoint_TC_009"""
     from codemie_sdk.models.assistant import (
@@ -520,6 +516,7 @@ def test_export_assistant_spec_covers_every_update_field(client, assistant_utils
         HedgingToolDetails,
         ToolPermissionsConfig,
     )
+    from codemie_sdk.models.llm import EffortLevel
 
     hedging_config = HedgingConfig(
         tool=HedgingToolDetails(name=_BUILTIN_HEDGE_TOOL_NAME)
@@ -548,6 +545,7 @@ def test_export_assistant_spec_covers_every_update_field(client, assistant_utils
             shared=assistant.shared,
             temperature=0.3,
             top_p=0.8,
+            effort=EffortLevel.LOW,
             tools_tokens_size_limit=2000,
             enabled_builtin_subagents=[],
             tool_permissions=ToolPermissionsConfig(),
