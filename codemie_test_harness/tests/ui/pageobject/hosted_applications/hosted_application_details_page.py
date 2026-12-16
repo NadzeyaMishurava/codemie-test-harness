@@ -19,6 +19,9 @@ import re
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.components.favorite_star import (
+    FavoriteStar,
+)
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
@@ -236,4 +239,27 @@ class HostedApplicationDetailsPage(HostedPageBase):
         expect(
             self.page.get_by_text(re.compile(rf"\b{re.escape(text)}\b"))
         ).to_be_visible()
+        return self
+
+    @property
+    def favorite_star(self) -> FavoriteStar:
+        """The favorite star of the page header: the details page holds one application, so the whole page is its scope."""
+        return FavoriteStar(self.page, self.page.locator("body"))
+
+    @step
+    def favorite_application(self):
+        """Press the star of the page header and wait for the toast that says the favorite is saved."""
+        self.favorite_star.favorite()
+        return self
+
+    @step
+    def should_show_favorited(self):
+        """The star of the header reads 'Remove from favorites'."""
+        self.favorite_star.should_be_filled()
+        return self
+
+    @step
+    def should_show_not_favorited(self):
+        """The star of the header reads 'Add to favorites'."""
+        self.favorite_star.should_be_unfilled()
         return self

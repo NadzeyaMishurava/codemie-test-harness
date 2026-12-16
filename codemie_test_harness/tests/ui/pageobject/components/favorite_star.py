@@ -84,3 +84,32 @@ class FavoriteStar:
         """Verify the item is shown as not a favorite."""
         expect(self.unfilled_star).to_be_visible()
         return self
+
+    @step("Click the filled star")
+    def request_removal(self):
+        """Click the filled star of a favorite; the confirmation dialog follows."""
+        self.filled_star.click()
+        return self
+
+    @step("Verify the removal confirmation is asked")
+    def should_ask_to_confirm_removal(self, name: str):
+        """The dialog titled 'Remove from favorites' names the item and offers Remove and Cancel.
+
+        The texts come from the application source (RemoveFavoriteConfirmPopup.tsx); the dialog
+        itself was not opened on a stand while this was written.
+        """
+        dialog = self.removal_dialog
+        expect(dialog.get_by_text("Remove from favorites", exact=True)).to_be_visible()
+        expect(
+            dialog.get_by_text(f"{name} will be removed from your favorites")
+        ).to_be_visible()
+        expect(self.confirm_removal_button).to_be_visible()
+        expect(dialog.get_by_role("button", name="Cancel", exact=True)).to_be_visible()
+        return self
+
+    @step("Confirm the removal")
+    def confirm_removal(self):
+        """Press Remove in the confirmation dialog and wait for the dialog to close."""
+        self.confirm_removal_button.click()
+        expect(self.removal_dialog).to_be_hidden()
+        return self

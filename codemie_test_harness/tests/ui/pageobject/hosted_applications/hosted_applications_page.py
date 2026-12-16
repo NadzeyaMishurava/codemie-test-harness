@@ -24,6 +24,9 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.components.category_picker import (
     CategoryPicker,
 )
+from codemie_test_harness.tests.ui.pageobject.components.favorite_star import (
+    FavoriteStar,
+)
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
@@ -39,8 +42,10 @@ SHARED_WITH_ME = "Shared with me"
 # A collection page can render slowly on a loaded stand.
 PAGE_READY_TIMEOUT_MS = 30000
 NO_ACTIVE_VERSION = "No active version yet"
-# A card holds its own role=button element plus the More options button.
+# A card holds its own role=button element and the More options button. The favorite star is
+# one more button only when the favorites feature is on.
 CARD_BUTTONS_WITHOUT_NEXT_STEP = 2
+FAVORITE_STAR_NAME = re.compile(r"^(Add to|Remove from) favorites$")
 
 
 class HostedApplicationsPage(HostedPageBase):
@@ -266,9 +271,14 @@ class HostedApplicationsPage(HostedPageBase):
 
     @step
     def should_have_only_card_and_menu_buttons(self, name: str):
-        """The card has no button besides itself and More options."""
+        """The card has no button besides itself, More options and, when favorites are on, its star."""
+        expect(self.card(name)).to_be_visible()
+        star_count = (
+            self.card(name).get_by_role("button", name=FAVORITE_STAR_NAME).count()
+        )
+        assert star_count <= 1, f"Card {name} has {star_count} favorite stars"
         expect(self.card(name).get_by_role("button")).to_have_count(
-            CARD_BUTTONS_WITHOUT_NEXT_STEP
+            CARD_BUTTONS_WITHOUT_NEXT_STEP + star_count
         )
         expect(
             self.open_card_button(name).or_(self.unopenable_card_button(name))
@@ -343,4 +353,36 @@ class HostedApplicationsPage(HostedPageBase):
         uses = self.card(name).get_by_role("status", name=exact_label, exact=True)
         expect(uses).to_be_visible(timeout=PAGE_READY_TIMEOUT_MS)
         expect(uses).to_have_text(caption)
+        return self
+
+    # ------------------------------------------------------------------
+    # Favorites
+    # ------------------------------------------------------------------
+    def favorite_star(self, name: str) -> FavoriteStar:
+        """The favorite star of the card of the application with this name."""
+        return FavoriteStar(self.page, self.card(name))
+
+    @step
+    def favorite_application(self, name: str):
+        """Press the star of a card and wait for the toast that says the favorite is saved."""
+        self.favorite_star(name).favorite()
+        return self
+
+    @step
+    def reload_collection(self, name: str):
+        """Reload the open collection and wait until the card of the application shows again."""
+        self.refresh_page()
+        expect(self.card(name)).to_be_visible(timeout=PAGE_READY_TIMEOUT_MS)
+        return self
+
+    @step
+    def should_show_card_favorited(self, name: str):
+        """The star of the card reads 'Remove from favorites': the application is a favorite."""
+        self.favorite_star(name).should_be_filled()
+        return self
+
+    @step
+    def should_show_card_not_favorited(self, name: str):
+        """The star of the card reads 'Add to favorites': the application is not a favorite."""
+        self.favorite_star(name).should_be_unfilled()
         return self
