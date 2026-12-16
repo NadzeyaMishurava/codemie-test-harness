@@ -16,6 +16,10 @@ from dataclasses import dataclass
 
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
+# Warning badge the Tools configuration header showed for a Git toolkit without a data
+# source before it was replaced by the 'Select a Git integration' hint
+OLD_GIT_DATASOURCE_REQUIRED_TEXT = "Git datasource required"
+
 
 @dataclass
 class IntegrationVerificationAssistantData:

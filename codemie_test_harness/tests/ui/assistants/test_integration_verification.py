@@ -31,6 +31,7 @@ from codemie_test_harness.tests.ui.pageobject.components.missing_integrations_va
 )
 from codemie_test_harness.tests.ui.test_data.assistant_test_data import Section
 from codemie_test_harness.tests.ui.test_data.integration_verification_test_data import (
+    OLD_GIT_DATASOURCE_REQUIRED_TEXT,
     get_git_toolkit_assistant_data,
     get_integration_verification_assistant_data,
 )
@@ -100,7 +101,8 @@ def test_git_toolkit_without_integration_shows_hint_and_missing_integrations_dia
     Steps:
     1. Open assistant create page and fill mandatory fields
     2. Select the Git toolkit and one of its tools; select no integration, attach no data source
-    3. Verify the hint 'Select a Git integration' is shown and no repository or branch field exists
+    3. Verify the hint 'Select a Git integration' is shown, the former 'Git datasource required'
+       badge is not, and no repository or branch field exists
     4. Attempt to save the assistant
     5. Verify the Missing Integrations dialog lists the Git integration type and the tool
     """
@@ -123,6 +125,7 @@ def test_git_toolkit_without_integration_shows_hint_and_missing_integrations_dia
     )
 
     create_page.tools.should_see_git_integration_hint()
+    create_page.tools.should_not_see_text(OLD_GIT_DATASOURCE_REQUIRED_TEXT)
     create_page.tools.should_not_have_git_repository_or_branch_field()
 
     create_page.click_save()
@@ -149,8 +152,8 @@ def test_git_toolkit_with_integration_selected_shows_no_hint_and_no_repository_f
        integration, select the Git toolkit and one tool
     2. Verify the hint 'Select a Git integration' is shown while no integration is selected
     3. Select the Git integration on the toolkit
-    4. Verify the integration is shown as selected, the hint is gone and there is no
-       repository or branch field
+    4. Verify the integration is shown as selected, neither the hint nor the former
+       'Git datasource required' badge is shown, and there is no repository or branch field
     """
     # @case git-tools-without-data-source_TC_010
     test_data = get_git_toolkit_assistant_data()
@@ -178,4 +181,5 @@ def test_git_toolkit_with_integration_selected_shows_no_hint_and_no_repository_f
         git_integration_in_user_project.alias
     )
     create_page.tools.should_not_see_git_integration_hint()
+    create_page.tools.should_not_see_text(OLD_GIT_DATASOURCE_REQUIRED_TEXT)
     create_page.tools.should_not_have_git_repository_or_branch_field()

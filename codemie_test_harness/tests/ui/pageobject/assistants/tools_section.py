@@ -533,6 +533,12 @@ class ToolsSection(BasePage):
         return self
 
     @step
+    def should_not_see_text(self, text: str):
+        """Verify no element on the page shows exactly the given text."""
+        expect(self.page.get_by_text(text, exact=True)).to_have_count(0)
+        return self
+
+    @step
     def should_not_have_git_repository_or_branch_field(self):
         """Verify the form has no repository or branch input for the Git toolkit."""
         expect(self.git_repository_or_branch_fields).to_have_count(0)
