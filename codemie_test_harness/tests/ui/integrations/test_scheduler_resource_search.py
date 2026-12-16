@@ -95,7 +95,10 @@ def two_datasources(file_datasource, jira_datasource) -> ResourcePair:
 def token_resources(
     assistant_factory, workflow, datasource_utils, default_llm, default_embedding_llm
 ) -> TokenResources:
-    """One assistant, one workflow and one file datasource whose names share a unique token."""
+    """One assistant, one workflow and one file datasource whose names share a unique token.
+
+    Each name is the token plus its type, so the exact name matches only that one resource.
+    """
     token = get_random_name()
     assistant = assistant_factory.create(assistant_name=f"{token}-assistant")
     helper = AssistantModel(
@@ -120,6 +123,11 @@ def token_resources(
             "assistant": assistant.name,
             "workflow": created_workflow.name,
             "datasource": datasource.name,
+        },
+        ids={
+            "assistant": assistant.id,
+            "workflow": created_workflow.id,
+            "datasource": datasource.id,
         },
     )
     datasource_utils.delete_datasource(datasource)
@@ -260,7 +268,11 @@ def test_scheduler_resource_is_searched_by_name_and_saved_by_id(
 def test_scheduler_resource_search_lists_only_selected_type_on_every_keystroke(
     page: Page, resource_type, token_resources
 ):
-    """The type's options load before typing, every typed prefix re-queries, and only that type matches."""
+    """The type's options load before typing, every typed prefix re-queries, and only that type matches.
+
+    The exact name is filtered by the server: the seeded resource is the newest, so it is among
+    the first options even when the server ignores the filter, and the panel filters those locally.
+    """
     form = _open_new_user_scheduler(page)
     form.select_project(PROJECT)
 
@@ -276,6 +288,13 @@ def test_scheduler_resource_search_lists_only_selected_type_on_every_keystroke(
     form.search_resource(token_resources.token)
     form.should_list_only_resources([token_resources.name_of(resource_type)])
     form.should_not_list_resources(token_resources.names_other_than(resource_type))
+
+    form.should_filter_resource_options_on_server(
+        resource_type,
+        PROJECT,
+        token_resources.name_of(resource_type),
+        token_resources.id_of(resource_type),
+    )
 
 
 # @case add-resource-search-to-scheduler_TC_003
@@ -360,10 +379,6 @@ def test_scheduler_resource_cleared_on_project_change(
 @pytest.mark.scheduler
 @pytest.mark.skipif(EnvironmentResolver.is_sandbox(), reason=SANDBOX_SKIP_REASON)
 @pytest.mark.ui
-@pytest.mark.xfail(
-    strict=True,
-    reason="known bug: scheduler-edit-page-hides-stored-resource-name-outside-first-options-page",
-)
 def test_scheduler_edit_page_shows_stored_resource_outside_first_options(
     page: Page,
     assistant_utils,

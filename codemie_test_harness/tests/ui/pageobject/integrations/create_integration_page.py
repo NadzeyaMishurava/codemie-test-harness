@@ -22,7 +22,14 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from codemie_sdk.models.integration import CredentialTypes
-from hamcrest import assert_that, is_not, empty, greater_than, matches_regexp
+from hamcrest import (
+    assert_that,
+    empty,
+    equal_to,
+    greater_than,
+    is_not,
+    matches_regexp,
+)
 from playwright.sync_api import Locator, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
@@ -37,7 +44,7 @@ from codemie_test_harness.tests.ui.test_data.integration_test_data import (
 
 
 # Options endpoint each Resource Type queries, and the filters key that carries the search
-# (assistants.ts:599, workflows.ts:318, dataSources.ts:848).
+# (assistants.ts:599, workflows.ts:317, dataSources.ts:848).
 RESOURCE_OPTION_ENDPOINTS = {
     "assistant": "/v1/assistants",
     "workflow": "/v1/workflows",
@@ -45,7 +52,7 @@ RESOURCE_OPTION_ENDPOINTS = {
 }
 RESOURCE_SEARCH_KEYS = {
     "assistant": "search",
-    "workflow": "search",
+    "workflow": "name",
     "datasource": "name",
 }
 
@@ -694,6 +701,33 @@ class CreateIntegrationPage(BasePage):
             )
         ):
             self.resource_search_input.fill(text)
+        self.should_have_resource_dropdown_enabled()
+        return self
+
+    @step
+    def should_filter_resource_options_on_server(
+        self, resource_type: str, project: str, name: str, resource_id: str
+    ):
+        """Searching the exact name returns only that resource from the type's endpoint.
+
+        Every options endpoint keeps its list under ``data`` (assistants.ts:614,
+        workflows.ts:272, dataSources.ts:857); the option value is the item id
+        (useResourceOptions.ts:60-73).
+        """
+        self.open_resource_panel()
+        with self.page.expect_response(
+            lambda response: is_resource_options_url(
+                response.url, resource_type, project, search=name
+            )
+        ) as response_info:
+            self.resource_search_input.fill(name)
+        items = response_info.value.json().get("data") or []
+        assert_that(
+            [str(item.get("id")) for item in items],
+            equal_to([str(resource_id)]),
+            f"The {resource_type} options response for the exact name '{name}' "
+            "is not exactly the seeded resource: the server did not filter by the search",
+        )
         self.should_have_resource_dropdown_enabled()
         return self
 

@@ -21,7 +21,7 @@ src/pages/schedulers/NewUserSchedulerPage.tsx:38 (info toast "Scheduler created 
 src/store/assistants.ts:590 (12 assistant options per search).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from codemie_sdk.models.integration import Integration
@@ -65,13 +65,20 @@ class ResourcePair:
 
 @dataclass(frozen=True)
 class TokenResources:
-    """One assistant, one workflow and one datasource whose names all contain the token."""
+    """One assistant, one workflow and one datasource whose names all contain the token.
+
+    ``ids`` maps each type to the id of its seeded resource, when the fixture records it.
+    """
 
     token: str
     names: dict
+    ids: dict = field(default_factory=dict)
 
     def name_of(self, resource_type: str) -> str:
         return self.names[resource_type]
+
+    def id_of(self, resource_type: str) -> str:
+        return self.ids[resource_type]
 
     def names_other_than(self, resource_type: str) -> list:
         return [name for kind, name in self.names.items() if kind != resource_type]
