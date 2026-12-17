@@ -58,6 +58,21 @@ with open(os.path.join(HERE, "data.txt")) as handle:
 """
 
 
+# SKILL.md of a skill bundle zip; the import reads the skill's name and description from the frontmatter.
+# A skill's content (the body) must be at least 100 characters.
+BUNDLE_SKILL_MD_TEMPLATE = """\
+---
+name: __NAME__
+description: Skill imported from a bundle zip by an automated test
+---
+
+# Imported skill
+
+Runs scripts/run.py from this skill's folder in the conversation workspace. The script reads
+scripts/data.txt next to it and prints its content.
+"""
+
+
 @dataclass
 class BundleFile:
     """One file of a skill bundle: its path inside the bundle and its text content."""
