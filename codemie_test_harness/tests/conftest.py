@@ -1648,6 +1648,13 @@ def cost_center_utils(client):
     return CostCenterUtils(client)
 
 
+@pytest.fixture(scope="session")
+def cost_center_creator(client):
+    """The harness account's profile: it creates the cost centers and projects of a test, so
+    its `user_id` is their `created_by` and its display name is their `created_by_name`."""
+    return client.users.about_me()
+
+
 @pytest.fixture(scope="function")
 def cost_center(cost_center_utils):
     """Factory fixture that creates a cost center and yields its id, with auto-cleanup.

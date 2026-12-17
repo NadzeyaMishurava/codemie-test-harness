@@ -54,6 +54,13 @@ class CostCentersManagementPage(BasePage):
             "link", name="Projects", exact=True
         )
 
+    def creator_cell(self, name: str):
+        """The 'Created by' cell of a cost center row, found by the position of its column header."""
+        return self._cost_center_row(name).locator(
+            "xpath=td[count(ancestor::table[1]/thead//th"
+            "[normalize-space()='Created by']/preceding-sibling::th) + 1]"
+        )
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -87,4 +94,18 @@ class CostCentersManagementPage(BasePage):
             "href",
             re.compile(rf"[?&]cost_center_ids={re.escape(str(cost_center_id))}(&|$)"),
         )
+        return self
+
+    @step
+    def should_show_creator_name(self, name: str, creator_name: str, creator_id: str):
+        """Verify the row's 'Created by' cell shows the creator's name and the row holds
+        no trace of the creator's user id."""
+        expect(self.creator_cell(name)).to_have_text(creator_name, timeout=15000)
+        expect(self._cost_center_row(name)).not_to_contain_text(str(creator_id))
+        return self
+
+    @step
+    def should_not_show_error(self):
+        """Verify the page shows no error alert."""
+        expect(self.page.get_by_role("alert")).to_have_count(0)
         return self
