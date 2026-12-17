@@ -43,6 +43,10 @@ def project_with_non_admin_member(project_utils, platform_user):
     project_utils.assign_user_to_project(
         project_name, member_id, is_project_admin=False
     )
+    # The member logged in before the assignment, and each pod caches the user by token: a pod
+    # that cached the old token answers 403 "You do not have permission to access the project"
+    # to a workflow create. No pod has a new token cached, as in project_with_member_factory.
+    member_client.refresh_token()
     yield project_name, member_client
     project_utils.delete_project_cascade(project_name)
 

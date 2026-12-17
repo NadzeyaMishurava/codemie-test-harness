@@ -69,7 +69,6 @@ from codemie_test_harness.tests.utils.cli_classification_utils import wait_until
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.logger_util import expected_http_errors
-from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 
 def _integration_request(
@@ -469,8 +468,8 @@ def _wait_until_project_admin_effective(member_client, project_name, granted_at)
         member_client,
         lambda profile: project_name in profile["applications_admin"],
         f"the project admin grant on {project_name}",
+        changed_at=granted_at,
     )
-    wait_until_auth_cache_expired(granted_at)
 
 
 def _create_as_member_once_effective(create, timeout=60, interval=3):
