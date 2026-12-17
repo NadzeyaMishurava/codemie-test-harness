@@ -787,9 +787,12 @@ class ProjectManagementPage(BasePage):
 
     @step
     def should_show_empty_project_list_without_error(self):
-        """Verify the table shows its 'No data available' state and the page shows no alert."""
+        """Verify the table shows its 'No data available' state and the page content shows no alert.
+
+        An installation can show an app-level banner, also an alert, outside the page content.
+        """
         expect(self._no_data_cell).to_be_visible(timeout=15000)
-        expect(self.page.get_by_role("alert")).to_have_count(0)
+        expect(self.page.get_by_role("main").get_by_role("alert")).to_have_count(0)
         return self
 
     @step

@@ -730,6 +730,13 @@ class CreateEditAssistantPage(BasePage):
         return self
 
     @step
+    def open_without_ai_modal_handling(self):
+        """Open the Create Assistant page and leave the AI Generator modal, if it opens, to the test."""
+        self.page.goto(self.page_url)
+        self.wait_for_page_load()
+        return self
+
+    @step
     def expand_extra_configuration(self):
         """
         Expand the 'Extra configuration' accordion to reveal Slug, LLM model,
@@ -831,13 +838,13 @@ class CreateEditAssistantPage(BasePage):
     @step
     def close_ai_generator_modal(self):
         """
-        Close the AI Assistant Generator modal if it's visible.
+        Wait for the AI Assistant Generator modal and close it with its close button.
 
         Returns:
             self: Returns the page object for method chaining
         """
-        if self.is_ai_generator_modal_visible():
-            self.ai_generator_modal.close_modal()
+        self.verify_ai_generator_modal_visible()
+        self.ai_generator_modal.close_modal()
         return self
 
     @step
@@ -848,9 +855,12 @@ class CreateEditAssistantPage(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        assert self.is_ai_generator_modal_visible(), (
-            "AI Assistant Generator modal should be visible"
-        )
+        # The modal opens once the app has loaded and the page mounts, which can take
+        # several seconds on a busy installation, so this waits for it instead of probing.
+        expect(
+            self.ai_generator_modal.modal_container,
+            "AI Assistant Generator modal should be visible",
+        ).to_be_visible(timeout=15000)
 
         # Verify modal structure using updated methods
         self.ai_generator_modal.verify_modal_title()
@@ -868,9 +878,10 @@ class CreateEditAssistantPage(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        assert not self.is_ai_generator_modal_visible(), (
-            "AI Assistant Generator modal should not be visible"
-        )
+        expect(
+            self.ai_generator_modal.modal_container,
+            "AI Assistant Generator modal should not be visible",
+        ).to_be_hidden()
         return self
 
     @step

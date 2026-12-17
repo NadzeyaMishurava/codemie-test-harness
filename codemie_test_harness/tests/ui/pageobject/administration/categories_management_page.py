@@ -69,8 +69,12 @@ class CategoriesManagementPage(BasePage):
 
     @property
     def list_failed_alert(self):
-        """Alert shown when the category list could not be loaded."""
-        return self.page.get_by_role("alert")
+        """Alert shown when the category list could not be loaded.
+
+        Scoped to the page content: an installation can show an app-level banner, also an
+        alert, above it.
+        """
+        return self.page.get_by_role("main").get_by_role("alert")
 
     @property
     def options_menu(self) -> OptionsMenu:

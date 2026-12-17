@@ -115,6 +115,12 @@ CONVERSATION_STARTER_TOO_LONG_ERROR = (
     "Conversation starter must be at most 200 characters"
 )
 TOO_LONG_CONVERSATION_STARTER = "a" * 201
+# The Configure form of the workflow details page saves without running the form validation:
+# a starter over 200 characters shows the inline error and is still sent, and the backend's
+# 422 opens error toasts (WorkflowExecutionConfigForm.tsx; the Edit page validates first).
+CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG = (
+    "known bug: workflow-configure-form-sends-a-save-its-validation-refuses"
+)
 WORKFLOW_UPDATE_ACCESS_DENIED_ERROR = (
     "Access denied: You do not have the necessary permissions to update this entity."
 )
