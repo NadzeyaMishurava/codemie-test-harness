@@ -31,7 +31,8 @@ FILES_PATH = TESTS_PATH / "test_data" / "files"
 
 ID_PATTERN = r'\{\s*"?ID"?\s*:\s*"?(\d+)"?\s*\}'
 
-WORK_ITEM_ID_PATTERN = r"workItems/(\d+)"
+# Matches the API URL (workItems/123) and the web link (_workitems/edit/123).
+WORK_ITEM_ID_PATTERN = r"(?i)workitems/(?:edit/)?(\d+)"
 
 ADO_FIELD_REFERENCE_SKILL_NAME = "azure-devops-work-item-fields"
 

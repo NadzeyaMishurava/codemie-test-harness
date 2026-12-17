@@ -32,6 +32,7 @@ class ProxyUtils(BaseUtils):
         self.messages_url = f"{API_DOMAIN}/v1/messages"
         self.count_tokens_url = f"{API_DOMAIN}/v1/messages/count_tokens"
         self.embeddings_url = f"{API_DOMAIN}/v1/embeddings"
+        self.models_url = f"{API_DOMAIN}/v1/models"
         self._headers = {
             "Authorization": f"Bearer {client.token}",
             "Content-Type": "application/json",
@@ -98,6 +99,17 @@ class ProxyUtils(BaseUtils):
             self.count_tokens_url,
             headers=headers,
             json=payload,
+            verify=VERIFY_SSL,
+            timeout=timeout,
+        )
+
+    def send_models_request(self, timeout: int = 10) -> requests.Response:
+        """
+        Send request to the GET /v1/models endpoint (the proxy's model listing).
+        """
+        return requests.get(
+            self.models_url,
+            headers=self._headers,
             verify=VERIFY_SSL,
             timeout=timeout,
         )

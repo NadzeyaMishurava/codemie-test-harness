@@ -16,7 +16,7 @@
 
 The filter is a repeated `cost_center_ids` query parameter: a project is listed when it is
 assigned to any of the selected cost centers, and the filter is ANDed with the search and
-budget filters. Projects and cost centers are created through the API and removed by their
+budget filters. The `cli_analytics_enabled=true` filter is ANDed with them the same way. Projects and cost centers are created through the API and removed by their
 fixtures; the admin sees every project, so a result is exact because only the cost centers
 created by the test hold projects of the filtered set.
 """
@@ -33,10 +33,16 @@ from hamcrest import (
 from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
     SINGLE_PROJECT_PLATFORM,
 )
+from codemie_test_harness.tests.test_data.project_cli_analytics_test_data import (
+    COMBINED_FILTER_CASES,
+)
 from codemie_test_harness.tests.test_data.projects_test_data import (
     cost_center_filter_selection_test_data,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.project_utils import (
+    requires_ai_attribution_list_filter,
+)
 
 
 @pytest.mark.project
@@ -154,5 +160,106 @@ def test_list_projects_cost_center_filter_combines_with_assigned_budgets_filter(
         names,
         not_(has_item(other_cost_center)),
         "A budgeted project of another cost center is excluded",
+    )
+    assert_that(response.pagination.total, equal_to(1))
+
+
+@pytest.mark.project
+@pytest.mark.cli_analytics
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "search_by_term, filter_by_cost_center, listed_names", COMBINED_FILTER_CASES
+)
+@requires_ai_attribution_list_filter
+def test_list_projects_enabled_filter_combines_with_search_and_cost_center(
+    project_utils,
+    project_flag_admin,
+    cost_center,
+    project,
+    search_by_term,
+    filter_by_cost_center,
+    listed_names,
+):
+    """With cli_analytics_enabled=true a project is listed only when it is enabled AND matches
+    the search and the cost center that ride along: a disabled project that matches both, an
+    enabled project of another cost center and an enabled project without the term are each
+    excluded by the filter they miss."""
+    # @case show-ai-attribution-status-and_TC_005
+    term = get_random_name()
+    shared_cc, other_cc = cost_center(), cost_center()
+    names = {
+        "enabled": project(cost_center_id=shared_cc, description=term).name,
+        "disabled": project(cost_center_id=shared_cc, description=term).name,
+        "enabled_other_cost_center": project(
+            cost_center_id=other_cc, description=term
+        ).name,
+        "enabled_without_term": project(cost_center_id=shared_cc).name,
+    }
+    for key in ("enabled", "enabled_other_cost_center", "enabled_without_term"):
+        project_flag_admin.write_flag(names[key], True)
+
+    response = project_utils.list_projects(
+        search=term if search_by_term else None,
+        cost_center_ids=[shared_cc] if filter_by_cost_center else None,
+        cli_analytics_enabled=True,
+    )
+
+    assert_that(
+        [item.name for item in response.data],
+        contains_inanyorder(*[names[key] for key in listed_names]),
+        "Only the enabled projects that match the other filters must be listed",
+    )
+    assert_that(
+        response.pagination.total,
+        equal_to(len(listed_names)),
+        "The pagination total must count the projects matching every filter",
+    )
+
+
+@pytest.mark.project
+@pytest.mark.cli_analytics
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.api
+@requires_ai_attribution_list_filter
+def test_list_projects_enabled_filter_combines_with_cost_center_and_assigned_budgets(
+    project_utils, project_flag_admin, cost_center, project, cost_center_budget_projects
+):
+    """With cli_analytics_enabled=true, has_assigned_budgets and a cost center only the enabled
+    project of that cost center that has an assigned budget is listed: a budgeted project that
+    is disabled and an enabled project without a budget are both excluded."""
+    # @case show-ai-attribution-status-and_TC_005
+    selected_cc_id = cost_center()
+    enabled_budgeted = cost_center_budget_projects.create(
+        selected_cc_id, SINGLE_PROJECT_PLATFORM
+    ).project_name
+    disabled_budgeted = cost_center_budget_projects.create(
+        selected_cc_id, SINGLE_PROJECT_PLATFORM
+    ).project_name
+    enabled_unbudgeted = project(cost_center_id=selected_cc_id).name
+    project_flag_admin.write_flag(enabled_budgeted, True)
+    project_flag_admin.write_flag(enabled_unbudgeted, True)
+
+    response = project_utils.list_projects(
+        has_assigned_budgets=True,
+        cost_center_ids=[selected_cc_id],
+        cli_analytics_enabled=True,
+    )
+
+    names = [item.name for item in response.data]
+    assert_that(
+        names,
+        contains_inanyorder(enabled_budgeted),
+        "Only the enabled budgeted project of the selected cost center must be listed",
+    )
+    assert_that(
+        names,
+        not_(has_item(disabled_budgeted)),
+        "A disabled budgeted project is excluded by the enabled filter",
+    )
+    assert_that(
+        names,
+        not_(has_item(enabled_unbudgeted)),
+        "An enabled project without an assigned budget is excluded",
     )
     assert_that(response.pagination.total, equal_to(1))

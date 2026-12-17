@@ -23,12 +23,15 @@ one must restore it in a fixture teardown and carry
 ``xdist_group(name="model_status")`` so that such tests never overlap.
 """
 
+import time
+
 from hamcrest import assert_that, empty, greater_than_or_equal_to
 
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.admin import (
     AdminLLMModel,
     GlobalDefaultLLMModel,
+    LLMModelRetireResult,
     LLMModelStatusBulkItem,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
@@ -52,6 +55,16 @@ CATALOG_PROPAGATION_TIMEOUT = 30.0
 # up to date. The call under test may land on another instance, so the status
 # must be shown by this many reads in a row.
 CONSISTENT_CATALOG_READS = 4
+
+# Each instance keeps its own model list and a reload refreshes only the instance that
+# serves it, so a model added to or removed from the proxy is waited for by reloading
+# and reading again, up to this many times, this many seconds apart.
+MODEL_RELOAD_ATTEMPTS = 12
+MODEL_RELOAD_INTERVAL = 3.0
+
+# Model types the SDK can list as a user sees them (`typed_catalog_of`). Any other
+# type (audio_transcription) is only visible in the admin status list.
+USER_CATALOG_TYPES = ("chat", "embedding")
 
 
 def wait_for_consistent_reads(fetch, holds, wanted: str) -> None:
@@ -84,10 +97,20 @@ class LlmModelStatusUtils(BaseUtils):
         """Models the administrator can manage, with their persisted status."""
         return self.client.admin.list_llm_model_statuses()
 
-    def status_of(self, base_name: str) -> ModelStatus | None:
-        """Persisted status of one model in the admin list, None when it is not listed."""
+    def status_of(
+        self, base_name: str, model_type: str | None = None
+    ) -> ModelStatus | None:
+        """Persisted status of one model in the admin list, None when it is not listed.
+
+        With `model_type`, only an entry of that type counts.
+        """
         return next(
-            (m.status for m in self.list_statuses() if m.base_name == base_name),
+            (
+                m.status
+                for m in self.list_statuses()
+                if m.base_name == base_name
+                and (model_type is None or m.model_type == model_type)
+            ),
             None,
         )
 
@@ -104,6 +127,10 @@ class LlmModelStatusUtils(BaseUtils):
             ]
         )
 
+    def retire_model(self, base_name: str, target_model: str) -> LLMModelRetireResult:
+        """Retire a Deprecated model, moving its assets to `target_model`. Irreversible."""
+        return self.client.admin.retire_llm_model(base_name, target_model)
+
     def get_default(self) -> GlobalDefaultLLMModel:
         return self.client.admin.get_global_default_llm_model()
 
@@ -113,12 +140,93 @@ class LlmModelStatusUtils(BaseUtils):
     def reset_default(self) -> GlobalDefaultLLMModel:
         return self.client.admin.reset_global_default_llm_model()
 
+    def reload_models(self) -> str | None:
+        """Make the instance serving the call reload its models from the proxy (admin only)."""
+        return self.client.admin.reload_llm_models()
+
+    def _wait_after_reloads(self, is_done, wanted: str) -> None:
+        """Reload and read until `is_done()` holds on several reads in a row, or fail.
+
+        Raises an AssertionError naming `wanted` when the attempts run out.
+        """
+        streak = 0
+        for attempt in range(MODEL_RELOAD_ATTEMPTS):
+            if attempt:
+                time.sleep(MODEL_RELOAD_INTERVAL)
+            try:
+                self.reload_models()
+            except Exception as e:
+                logger.warning(f"Model reload failed on attempt {attempt + 1}: {e}")
+            streak = streak + 1 if is_done() else 0
+            if streak >= CONSISTENT_CATALOG_READS:
+                return
+        raise AssertionError(
+            f"after {MODEL_RELOAD_ATTEMPTS} reloads still waiting for {wanted}"
+        )
+
+    def _own_catalog_names(self, model_type: str) -> set[str] | None:
+        """Base names in the admin's own catalog of `model_type`.
+
+        Chat models come from GET /v1/llm_models, embedding models from
+        GET /v1/embeddings_models. None for a type the SDK has no listing for
+        (audio_transcription): then only the admin list is checked.
+        """
+        catalog = self.typed_catalog_of(self.client, model_type)
+        return None if catalog is None else set(catalog)
+
+    def _is_loaded(self, base_name: str, model_type: str) -> bool:
+        listed = any(
+            m.base_name == base_name and m.model_type == model_type
+            for m in self.list_statuses()
+        )
+        catalog = self._own_catalog_names(model_type)
+        return listed and (catalog is None or base_name in catalog)
+
+    def wait_until_model_loaded(self, base_name: str, model_type: str = "chat") -> None:
+        """Reload until the admin list (as `model_type`) and the admin's catalog of that type list a model new to the proxy."""
+        self._wait_after_reloads(
+            lambda: self._is_loaded(base_name, model_type),
+            f"the admin list and the {model_type} catalog to list {base_name}",
+        )
+
+    def wait_until_model_unloaded(
+        self, base_name: str, model_type: str = "chat"
+    ) -> None:
+        """Reload until neither the admin list nor the admin's catalog of `model_type` lists a model removed from the proxy."""
+
+        def gone() -> bool:
+            in_admin_list = any(m.base_name == base_name for m in self.list_statuses())
+            catalog = self._own_catalog_names(model_type) or set()
+            return not in_admin_list and base_name not in catalog
+
+        self._wait_after_reloads(
+            gone, f"the admin list and the {model_type} catalog to drop {base_name}"
+        )
+
     # ── Catalog as a user sees it ─────────────────────────────────────────────
 
     @staticmethod
     def catalog_of(client: CodeMieClient) -> dict[str, LLMModel]:
         """Models of GET /v1/llm_models for the user behind the client, by base name."""
         return {model.base_name: model for model in client.llms.list()}
+
+    @staticmethod
+    def typed_catalog_of(
+        client: CodeMieClient, model_type: str
+    ) -> dict[str, LLMModel] | None:
+        """Catalog of `model_type` for the user behind the client, by base name.
+
+        Chat models come from GET /v1/llm_models, embedding models from
+        GET /v1/embeddings_models; both carry the persisted status and drop Disabled
+        models (llm_service.py `_merge_persisted_status`, `_filter_models_by_visibility`).
+        None for a type the SDK has no user listing for (audio_transcription).
+        """
+        listings = {
+            "chat": client.llms.list,
+            "embedding": client.llms.list_embeddings,
+        }
+        listing = listings.get(model_type)
+        return None if listing is None else {m.base_name: m for m in listing()}
 
     @staticmethod
     def catalog_default_of(client: CodeMieClient) -> str | None:
@@ -143,16 +251,20 @@ class LlmModelStatusUtils(BaseUtils):
             )
         return self.catalog_default_of(self.client)
 
-    def wait_until_status_listed(self, base_name: str, status: ModelStatus) -> None:
+    def wait_until_status_listed(
+        self, base_name: str, status: ModelStatus, model_type: str | None = None
+    ) -> None:
         """Wait until the admin list shows the status of a model, then return.
 
-        The status must show on several reads in a row, because the reads may be
-        served by different instances. Raises when the time is up.
+        With `model_type`, only the admin list entry of that type counts. The status
+        must show on several reads in a row, because the reads may be served by
+        different instances. Raises when the time is up.
         """
+        kind = "" if model_type is None else f" ({model_type})"
         wait_for_consistent_reads(
-            lambda: self.status_of(base_name),
+            lambda: self.status_of(base_name, model_type),
             lambda listed: listed == status,
-            f"the admin list to show {base_name} as {status.value}",
+            f"the admin list to show {base_name}{kind} as {status.value}",
         )
 
     def wait_until_catalog_shows(
@@ -160,13 +272,20 @@ class LlmModelStatusUtils(BaseUtils):
         base_name: str,
         status: ModelStatus,
         *clients: CodeMieClient,
+        model_type: str = "chat",
     ) -> None:
-        """Wait until the catalog of each client reflects the status of a model.
+        """Wait until the catalog of `model_type` of each client reflects the status of a model.
 
         A Disabled model leaves the catalog; any other status keeps it listed with
         that status. The status must show on several reads in a row, because the
         reads may be served by different instances. Raises when the time is up.
+
+        A type with no user catalog in the SDK (audio_transcription) is waited for
+        on the admin list entry of that type instead, for the admin only.
         """
+        if model_type not in USER_CATALOG_TYPES:
+            self.wait_until_status_listed(base_name, status, model_type)
+            return
 
         def reflects(catalog: dict[str, LLMModel]) -> bool:
             model = catalog.get(base_name)
@@ -176,20 +295,26 @@ class LlmModelStatusUtils(BaseUtils):
 
         for client in (self.client, *clients):
             wait_for_consistent_reads(
-                lambda c=client: self.catalog_of(c),
+                lambda c=client: self.typed_catalog_of(c, model_type),
                 reflects,
-                f"the catalog to show {base_name} as {status.value}",
+                f"the {model_type} catalog to show {base_name} as {status.value}",
             )
 
     def apply_status(
-        self, base_name: str, status: ModelStatus, *clients: CodeMieClient
+        self,
+        base_name: str,
+        status: ModelStatus,
+        *clients: CodeMieClient,
+        model_type: str = "chat",
     ) -> LLMModelStatusUpdate:
-        """Set a status and wait until the catalog of the admin and of `clients` shows it.
+        """Set a status and wait until the `model_type` catalog of the admin and of `clients` shows it.
 
         Tests that assert on the admin list wait for it with `wait_until_status_listed`.
         """
         updated = self.set_status(base_name, status)
-        self.wait_until_catalog_shows(base_name, status, *clients)
+        self.wait_until_catalog_shows(
+            base_name, status, *clients, model_type=model_type
+        )
         return updated
 
     # ── Test model selection and restore ──────────────────────────────────────
@@ -242,6 +367,10 @@ class LlmModelStatusUtils(BaseUtils):
             )
         )
         return candidates[:count]
+
+    def models_of_type(self, model_type: str) -> list[AdminLLMModel]:
+        """Entries of the admin list of one model type (chat, embedding, audio_transcription)."""
+        return [m for m in self.list_statuses() if m.model_type == model_type]
 
     def restore_enabled(self, base_names: list[str]) -> None:
         """Set the models back to Enabled and wait until the admin catalog shows it.

@@ -28,6 +28,7 @@ from hamcrest import (
     empty,
     ends_with,
     equal_to,
+    greater_than_or_equal_to,
     has_item,
     is_,
     is_not,
@@ -229,14 +230,23 @@ def test_parallel_requests_place_skill_files_exactly_once(
     create_skill_assistant,
     new_conversation,
 ):
-    """Two requests at the same moment in one new conversation leave each bundle file once."""
+    """Two requests at the same moment in one new conversation leave each bundle file once,
+    whether both are answered or one is refused because the other answer is running."""
     bundle = two_file_bundle()
     skill = create_skill_with_bundle(bundle)
     assistant = create_skill_assistant(skills=[skill])
     conversation_id = new_conversation(assistant)
 
-    # A failed request raises while the results are collected, so reaching the listing means both succeeded.
-    send_messages_in_parallel(assistant_utils, assistant, conversation_id, 2)
+    # One conversation runs one answer at a time, so a request may be refused with 409 turn_running;
+    # any other error raises while the results are collected.
+    replies, refusals = send_messages_in_parallel(
+        assistant_utils, assistant, conversation_id, 2
+    )
+    assert_that(
+        len(replies),
+        greater_than_or_equal_to(1),
+        f"at least one request is answered; refused: {refusals}",
+    )
 
     workspace = client.workspaces.get_by_conversation(conversation_id)
     assert_that(

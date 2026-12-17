@@ -146,6 +146,7 @@ class SeededMarketplaceAssistant:
 
     name: str
     usage_label: str
+    usage_caption: str
     clone_label: str
 
 
@@ -177,10 +178,12 @@ def seeded_marketplace_assistant(
     return SeededMarketplaceAssistant(
         name=source.name,
         usage_label=expected_usage_label(scenario.expected_usage),
+        usage_caption=scenario.expected_caption,
         clone_label=expected_clone_label(source.name, scenario.expected_clones),
     )
 
 
+# @case use-one-shared-uses-label_TC_001
 # The app saves a favorite by PUTting the account's whole favorites list built from its
 # cached copy, so two cases favoriting as the shared UI account at the same time lose one
 # of the favorites. The group keeps the cases on one worker, one after the other.
@@ -205,6 +208,10 @@ def test_favorites_card_metrics_match_marketplace_card(
     4. Reload the page; the labels are unchanged.
     5. Switch Marketplace -> Favorites again; the labels are unchanged.
     6. The user's like, the dislike control and the favorite status are intact on the Favorites card.
+
+    The Marketplace card's uses label also shows the compact caption ('0 uses' /
+    '1 use') with the diagram icon, the exact count in its aria-label and
+    react-tooltip attributes, no legacy PrimeReact tooltip, and the tooltip on hover.
     """
     seeded = seeded_marketplace_assistant
     marketplace_page = AssistantsMarketplacePage(page)
@@ -214,6 +221,10 @@ def test_favorites_card_metrics_match_marketplace_card(
     marketplace_page.search_until_listed(seeded.name)
     marketplace_page.should_have_usage_label(seeded.name, seeded.usage_label)
     marketplace_page.should_have_clone_label(seeded.name, seeded.clone_label)
+    # @case use-one-shared-uses-label_TC_001
+    marketplace_page.should_show_uses_label(
+        seeded.name, seeded.usage_caption, seeded.usage_label
+    )
 
     # Favorite it and compare the Favorites card
     marketplace_page.add_assistant_to_favorites(seeded.name)

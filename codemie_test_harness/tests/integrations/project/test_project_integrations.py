@@ -15,7 +15,7 @@
 import uuid
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, has_item, contains_string
 from requests import HTTPError
 
 from codemie_sdk.models.assistant import AssistantChatRequest
@@ -32,6 +32,7 @@ from codemie_test_harness.tests.test_data.integrations_test_data import (
     testable_integrations,
     empty_credentials_integrations,
     EMPTY_ANSWER_MESSAGE,
+    EMPTY_CREDENTIALS_TOOL_ERRORS,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -295,6 +296,18 @@ def test_assistant_with_empty_credentials(
     # outcome, after an error of the expected tool, is an expected failure; any other
     # answer, including an empty one after a successful tool call, goes to the answer check.
     tool_errors = _tool_error_messages(response, tool_name)
+
+    # @case confluence-tool-with-empty-credentials_TC_001
+    # A row with an expected tool error checks the exact text whenever the tool failed,
+    # before the answer checks, so it holds even when the answer is empty.
+    expected_tool_error = EMPTY_CREDENTIALS_TOOL_ERRORS.get(tool_name)
+    if expected_tool_error and tool_errors:
+        assert_that(
+            _tool_error_messages(response, tool_name, limit=None),
+            has_item(contains_string(expected_tool_error)),
+            f"{tool_name.value} tool error text",
+        )
+
     generated = response.generated
     no_answer = generated is not None and generated.strip() in (
         "",
@@ -310,10 +323,11 @@ def test_assistant_with_empty_credentials(
     similarity_check.check_similarity(generated, expected_response)
 
 
-def _tool_error_messages(response, tool_name):
+def _tool_error_messages(response, tool_name, limit=200):
     """Messages of the response's thoughts in which ``tool_name`` ran and failed.
 
     A thought belongs to the tool by the same name rule as ``assert_tool_triggered``.
+    Each message is cut to ``limit`` characters; ``None`` keeps it whole.
     """
     value = tool_name.value.lower()
     with_spaces = tool_name.value.replace("_", " ").lower()
@@ -323,7 +337,7 @@ def _tool_error_messages(response, tool_name):
         return name in (value, with_spaces) or with_spaces in name
 
     return [
-        str(thought.get("message", ""))[:200]
+        str(thought.get("message", ""))[:limit]
         for thought in response.thoughts or []
         if thought.get("error", False) and is_tool(thought.get("author_name"))
     ]

@@ -42,6 +42,9 @@ USER_LIST_PATH = "/v1/admin/users"
 
 ALLOCATION_BUTTON_NAME = re.compile(r"^\w+ (-|\$\d[\d,.]*) [/] \$\d")
 
+SET_DEFAULT_ITEM_NAME = "Set project budget as default"
+BULK_UNASSIGN_ITEM_NAME = "Unassign from Project"
+
 
 class ProjectMembersBudgetSection(BasePage):
     """Project members table on the Project Details page, budget allocation aspect."""
@@ -101,6 +104,16 @@ class ProjectMembersBudgetSection(BasePage):
     def bulk_override_budgets_item(self):
         """'Override budgets' item of the bulk actions menu."""
         return self.page.get_by_role("menuitem", name="Override budgets")
+
+    @property
+    def bulk_set_default_item(self):
+        """'Set project budget as default' item of the bulk actions menu."""
+        return self.page.get_by_role("menuitem", name=SET_DEFAULT_ITEM_NAME)
+
+    @property
+    def bulk_unassign_item(self):
+        """'Unassign from Project' item of the bulk actions menu."""
+        return self.page.get_by_role("menuitem", name=BULK_UNASSIGN_ITEM_NAME)
 
     # ── Network capture ───────────────────────────────────────────────────────
 
@@ -165,6 +178,27 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
+    def set_default_for_selected_members(self):
+        """Choose 'Bulk Actions' > 'Set project budget as default' for the selected members."""
+        self.bulk_actions_menu_button.click()
+        self.bulk_set_default_item.click()
+        return self
+
+    @step
+    def should_not_offer_bulk_set_default(self):
+        """Verify the open bulk actions menu lists its other items but not 'Set project budget as default'."""
+        self.bulk_actions_menu_button.click()
+        expect(self.bulk_unassign_item).to_be_visible()
+        expect(self.bulk_set_default_item).to_have_count(0)
+        return self
+
+    @step
+    def should_have_no_members_selected(self):
+        """Verify the selection bar is gone, so no member is selected."""
+        expect(self.page.get_by_role("button", name="Clear selection")).to_have_count(0)
+        return self
+
+    @step
     def open_bulk_override_modal(self, user_count: int) -> BulkBudgetOverrideModalPage:
         """Open 'Bulk Actions' > 'Override budgets' for the selected members."""
         self.bulk_actions_menu_button.click()
@@ -173,14 +207,16 @@ class ProjectMembersBudgetSection(BasePage):
         modal.should_be_visible(user_count)
         return modal
 
-    def allocation_text(self, email: str) -> str:
-        """Text currently shown on the member's allocation button.
+    def allocated_limit_text(self, email: str) -> str:
+        """The allocated limit shown on the member's allocation button ('$33.33').
 
-        Read as ``text_content`` — the same source ``to_have_text`` compares against.
-        ``inner_text`` would add line breaks between the block-level spans
-        ('Platform\n$0.00\n/\n$33.33') that the DOM text ('Platform$0.00/$33.33') lacks.
+        The button reads '<Category><spent>/<limit>'. The spent part is '-' until the
+        member's spending loads and then a dollar amount, so it can change on its own;
+        the limit is the part that only an override changes.
+        Read from ``text_content``: ``inner_text`` would add line breaks between the
+        block-level spans ('Platform\n$0.00\n/\n$33.33').
         """
-        return self.allocation_button(email).text_content()
+        return self.allocation_button(email).text_content().rsplit("/", 1)[1]
 
     # ── Assertions ────────────────────────────────────────────────────────────
 
@@ -238,9 +274,11 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
-    def should_show_allocation_text(self, email: str, text: str):
-        """Verify the member's allocation button shows exactly the given text."""
-        expect(self.allocation_button(email)).to_have_text(text)
+    def should_show_allocated_limit(self, email: str, limit_text: str):
+        """Verify the member's allocation button shows the given allocated limit."""
+        expect(self.allocation_button(email)).to_have_text(
+            re.compile(rf"/{re.escape(limit_text)}$")
+        )
         return self
 
     @step

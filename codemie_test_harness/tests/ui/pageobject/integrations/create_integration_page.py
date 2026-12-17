@@ -17,10 +17,19 @@ Create Integration page object for the integration creation workflow.
 Contains methods for filling out integration forms, selecting types, and completing the creation process.
 """
 
+import json
 import re
+from urllib.parse import parse_qs, urlparse
 
 from codemie_sdk.models.integration import CredentialTypes
-from hamcrest import assert_that, is_not, empty, matches_regexp
+from hamcrest import (
+    assert_that,
+    empty,
+    equal_to,
+    greater_than,
+    is_not,
+    matches_regexp,
+)
 from playwright.sync_api import Locator, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
@@ -32,6 +41,43 @@ from codemie_test_harness.tests.ui.pageobject.integrations.integrations_list_pag
 from codemie_test_harness.tests.ui.test_data.integration_test_data import (
     IntegrationTestData,
 )
+
+
+# Options endpoint each Resource Type queries, and the filters key that carries the search
+# (assistants.ts:599, workflows.ts:317, dataSources.ts:848).
+RESOURCE_OPTION_ENDPOINTS = {
+    "assistant": "/v1/assistants",
+    "workflow": "/v1/workflows",
+    "datasource": "/v1/index",
+}
+RESOURCE_SEARCH_KEYS = {
+    "assistant": "search",
+    "workflow": "name",
+    "datasource": "name",
+}
+
+
+def is_resource_options_url(
+    url: str, resource_type: str = None, project: str = None, search: str = None
+) -> bool:
+    """True for a Resource picker options request of the type (any type when None).
+
+    An empty search is sent without the key (cleanObject) for assistants and workflows,
+    so a missing key reads as ''. ``project`` and ``search`` are checked only when given.
+    """
+    parsed = urlparse(url)
+    kinds = [resource_type] if resource_type else list(RESOURCE_OPTION_ENDPOINTS)
+    for kind in kinds:
+        if not parsed.path.endswith(RESOURCE_OPTION_ENDPOINTS[kind]):
+            continue
+        raw_filters = parse_qs(parsed.query).get("filters")
+        filters = json.loads(raw_filters[0]) if raw_filters else {}
+        if project is not None and filters.get("project") != project:
+            continue
+        if search is not None and filters.get(RESOURCE_SEARCH_KEYS[kind], "") != search:
+            continue
+        return True
+    return False
 
 
 # noinspection PyArgumentList
@@ -335,6 +381,18 @@ class CreateIntegrationPage(BasePage):
         """GitHub Event Filter input — revealed after expanding GitHub Settings."""
         return self.page.locator("input#github_event_filter")
 
+    @property
+    def github_json_path_filter_input(self) -> Locator:
+        """GitHub JSON Path Filter input — revealed after expanding GitHub Settings."""
+        return self.page.get_by_role("textbox", name="GitHub JSON Path Filter")
+
+    @property
+    def gitlab_settings_accordion_header(self) -> Locator:
+        """Clickable header for the 'GitLab Settings (optional)' accordion."""
+        return self.page.locator("a.p-accordion-header-link").filter(
+            has_text="GitLab Settings"
+        )
+
     # ---- Resource dropdown ----
 
     @property
@@ -436,6 +494,31 @@ class CreateIntegrationPage(BasePage):
         expect(self.github_event_filter_input).to_be_visible()
         return self
 
+    @step
+    def should_have_github_json_path_filter_between_event_filter_and_gitlab(self):
+        """Assert the JSON Path Filter input sits below Event Filter and above the GitLab section."""
+        expect(self.github_json_path_filter_input).to_be_visible()
+        event_box = self.github_event_filter_input.bounding_box()
+        json_box = self.github_json_path_filter_input.bounding_box()
+        gitlab_box = self.gitlab_settings_accordion_header.bounding_box()
+        assert_that(
+            event_box["y"] < json_box["y"] < gitlab_box["y"],
+            "GitHub JSON Path Filter is not placed after GitHub Event Filter and before GitLab Settings",
+        )
+        return self
+
+    @step
+    def fill_github_json_path_filter(self, expression: str):
+        """Type an expression into the GitHub JSON Path Filter input."""
+        self.github_json_path_filter_input.fill(expression)
+        return self
+
+    @step
+    def should_have_github_json_path_filter_value(self, expression: str):
+        """Assert the GitHub JSON Path Filter input keeps the typed expression."""
+        expect(self.github_json_path_filter_input).to_have_value(expression)
+        return self
+
     # ---- Resource dropdown step methods ----
 
     @step
@@ -490,38 +573,230 @@ class CreateIntegrationPage(BasePage):
         self.page.get_by_role("option", name=resource_name).click()
         return self
 
-    # resource_id plain-text input (Scheduler credential type)
+    # ---- Resource picker: searchable single-select (CredentialFields.tsx:346-356) ----
+
     @property
-    def resource_id_input(self) -> Locator:
-        """Resource ID plain-text input field (Scheduler credential type)."""
-        return self.page.locator("input#resource_id")
+    def resource_search_input(self) -> Locator:
+        """'Search…' filter of the open Resource panel (CredentialFields.tsx filterPlaceholder)."""
+        return self.page.get_by_placeholder("Search…", exact=True)
+
+    @property
+    def resource_panel(self) -> Locator:
+        """The open Resource panel: the dropdown overlay that holds the 'Search…' filter."""
+        return self.page.locator(".p-multiselect-panel").filter(
+            has=self.resource_search_input
+        )
+
+    @property
+    def resource_options(self) -> Locator:
+        """Option rows of the open Resource panel."""
+        return self.resource_panel.get_by_role("option")
+
+    def resource_option(self, name: str) -> Locator:
+        """The option row of the open Resource panel labelled with the resource name."""
+        return self.resource_panel.get_by_role("option", name=name, exact=True)
+
+    @property
+    def resource_list_wrapper(self) -> Locator:
+        """Scrolling container of the Resource options (200px, MultiSelect.tsx:197)."""
+        return self.resource_panel.locator('[data-pc-section="wrapper"]')
+
+    @property
+    def resource_paginator(self) -> Locator:
+        """A paginator inside the Resource panel; the picker has none (AC-8)."""
+        return self.resource_panel.locator(".p-paginator")
+
+    @property
+    def resource_value_label(self) -> Locator:
+        """Visible label of the Resource dropdown: the name of the selected resource."""
+        return self.resource_dropdown.locator(".p-multiselect-label")
+
+    @property
+    def resource_value_input(self) -> Locator:
+        """Accessible value of the Resource dropdown (MultiSelect inputId '<id>-input').
+
+        Holds the selected option's label (MultiSelect.tsx hiddenInputValue), empty when
+        nothing is selected.
+        """
+        return self.page.locator("#resource_id-input")
+
+    @property
+    def resource_id_text_input(self) -> Locator:
+        """The former free-text 'Resource ID' input, which the picker replaced."""
+        return self.page.get_by_placeholder("Resource ID", exact=True)
 
     @step
-    def fill_resource_id(self, resource_id: str):
-        """Fill the Resource ID field for Scheduler integrations.
-
-        Args:
-            resource_id: The resource identifier string to enter.
-        """
-        self.resource_id_input.fill(resource_id)
+    def open_resource_panel(self):
+        """Open the Resource panel unless it is already open."""
+        if not self.resource_search_input.is_visible():
+            self.resource_dropdown.click()
+        expect(self.resource_search_input).to_be_visible()
         return self
 
     @step
-    def select_assistant_resource_id(self, assistant_name: str):
-        """Select an assistant from the resource_id autocomplete for SCHEDULER integrations.
+    def close_resource_panel(self):
+        """Close the Resource panel if it is open."""
+        if self.resource_search_input.is_visible():
+            self.page.keyboard.press("Escape")
+        expect(self.resource_search_input).to_be_hidden()
+        return self
 
-        After selecting 'Assistant' resource type, the resource_id field renders as
-        an autocomplete that searches assistant names. This method types the name to
-        filter suggestions, then clicks the matching option to properly populate the
-        React form state with the selected assistant's id.
+    @step
+    def search_resource(self, text: str):
+        """Type the text into the 'Search…' filter and wait for the options it fetched.
 
-        Args:
-            assistant_name: The display name of the assistant to select.
+        The filter is debounced 300 ms and re-queries the type's endpoint with the text
+        (CredentialFields.tsx:142, useResourceOptions.ts:83); the dropdown is disabled
+        while that request loads (CredentialFields.tsx:348).
         """
-        self.resource_id_input.click()
-        self.resource_id_input.fill(assistant_name)
-        option = self.page.get_by_role("option", name=assistant_name)
-        option.click()
+        self.open_resource_panel()
+        with self.page.expect_response(
+            lambda response: is_resource_options_url(response.url, search=text)
+        ):
+            self.resource_search_input.fill(text)
+        self.should_have_resource_dropdown_enabled()
+        return self
+
+    @step
+    def search_and_select_resource(self, name: str):
+        """Search the resource by its name and select its option; the panel then closes."""
+        self.search_resource(name)
+        self.resource_option(name).click()
+        expect(self.resource_search_input).to_be_hidden()
+        return self
+
+    @step
+    def should_have_resource_picker_without_id_input(self):
+        """The form shows the 'Resource' dropdown and no free-text 'Resource ID' input."""
+        expect(self.resource_dropdown).to_be_visible()
+        expect(self.page.locator('label[for="resource_id-input"]')).to_have_text(
+            "Resource"
+        )
+        expect(self.resource_id_text_input).to_have_count(0)
+        expect(self.page.locator("input#resource_id")).to_have_count(0)
+        return self
+
+    @step
+    def should_request_resource_options_on_type_select(
+        self, type_label: str, resource_type: str, project: str
+    ):
+        """Choosing the Resource Type sends the type's options request with an empty search."""
+        with self.page.expect_request(
+            lambda request: is_resource_options_url(
+                request.url, resource_type, project, search=""
+            )
+        ):
+            self.select_resource_type(type_label)
+        return self
+
+    @step
+    def should_request_resource_options_for_search(
+        self, resource_type: str, project: str, text: str
+    ):
+        """Typing the text into 'Search…' sends the type's options request carrying it."""
+        self.open_resource_panel()
+        with self.page.expect_request(
+            lambda request: is_resource_options_url(
+                request.url, resource_type, project, search=text
+            )
+        ):
+            self.resource_search_input.fill(text)
+        self.should_have_resource_dropdown_enabled()
+        return self
+
+    @step
+    def should_filter_resource_options_on_server(
+        self, resource_type: str, project: str, name: str, resource_id: str
+    ):
+        """Searching the exact name returns only that resource from the type's endpoint.
+
+        Every options endpoint keeps its list under ``data`` (assistants.ts:614,
+        workflows.ts:272, dataSources.ts:857); the option value is the item id
+        (useResourceOptions.ts:60-73).
+        """
+        self.open_resource_panel()
+        with self.page.expect_response(
+            lambda response: is_resource_options_url(
+                response.url, resource_type, project, search=name
+            )
+        ) as response_info:
+            self.resource_search_input.fill(name)
+        items = response_info.value.json().get("data") or []
+        assert_that(
+            [str(item.get("id")) for item in items],
+            equal_to([str(resource_id)]),
+            f"The {resource_type} options response for the exact name '{name}' "
+            "is not exactly the seeded resource: the server did not filter by the search",
+        )
+        self.should_have_resource_dropdown_enabled()
+        return self
+
+    @step
+    def should_list_resource_options(self):
+        """The open panel lists at least one resource option."""
+        expect(self.resource_options.first).to_be_visible()
+        return self
+
+    @step
+    def should_list_only_resources(self, names: list):
+        """The open panel lists exactly these resource names, in this order."""
+        expect(self.resource_options).to_have_text(names)
+        return self
+
+    @step
+    def should_not_list_resources(self, names: list):
+        """None of these resource names is an option of the open panel."""
+        for name in names:
+            expect(self.resource_option(name)).to_have_count(0)
+        return self
+
+    @step
+    def should_list_no_resource_options(self):
+        """The open panel lists no resource option."""
+        expect(self.resource_options).to_have_count(0)
+        return self
+
+    @step
+    def should_have_resource_search_value(self, text: str):
+        """The 'Search…' filter holds the whole text."""
+        expect(self.resource_search_input).to_have_value(text)
+        return self
+
+    @step
+    def should_reach_every_resource_by_scrolling(self, names: list):
+        """The panel lists these names in one scrollable list with no paginator (AC-8).
+
+        The list is taller than its visible area, and each option comes into view when it
+        is scrolled to.
+        """
+        expect(self.resource_options).to_have_count(len(names))
+        scroll_height, client_height = self.resource_list_wrapper.evaluate(
+            "el => [el.scrollHeight, el.clientHeight]"
+        )
+        assert_that(
+            scroll_height,
+            greater_than(client_height),
+            "The Resource list is not taller than its visible area, so it does not scroll",
+        )
+        for name in names:
+            option = self.resource_option(name)
+            option.scroll_into_view_if_needed()
+            expect(option).to_be_in_viewport()
+        expect(self.resource_paginator).to_have_count(0)
+        return self
+
+    @step
+    def should_show_selected_resource(self, name: str, timeout: int = 15000):
+        """The Resource dropdown shows the resource name as its only value."""
+        expect(self.resource_value_label).to_have_text(name, timeout=timeout)
+        expect(self.resource_value_input).to_have_value(name, timeout=timeout)
+        return self
+
+    @step
+    def should_have_no_selected_resource(self, previous_name: str):
+        """The Resource dropdown has no value and no longer shows the previous resource."""
+        expect(self.resource_value_input).to_have_value("")
+        expect(self.resource_value_label).not_to_have_text(previous_name)
         return self
 
     # Schedule field (Scheduler credential type)
@@ -583,7 +858,11 @@ class CreateIntegrationPage(BasePage):
         self.timezone_autocomplete_input.clear()
         self.timezone_autocomplete_input.fill(tz)
         display_name = tz.replace("_", " ")
-        option = self.page.get_by_role("option", name=display_name, exact=False)
+        # Labels read "<zone> (UTC+N)": match the zone at the start of the label, because a
+        # bare substring such as "UTC" is in every label's offset.
+        option = self.page.get_by_role("option").filter(
+            has_text=re.compile(rf"^{re.escape(display_name)} \(")
+        )
         option.click()
         return self
 

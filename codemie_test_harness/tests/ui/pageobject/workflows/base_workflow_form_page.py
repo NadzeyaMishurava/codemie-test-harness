@@ -22,6 +22,9 @@ from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components import Menu, WorkflowSidebar
+from codemie_test_harness.tests.ui.pageobject.components.unsaved_changes_dialog import (
+    UnsavedPanelChangesDialog,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.node_state_settings_panel import (
     NodeStateSettingsPanel,
 )
@@ -468,6 +471,18 @@ class BaseWorkflowFormPage(BasePage):
         The node is located by its React Flow ``data-testid="rf__node-<state_id>"``.
         """
         self.canvas.get_by_test_id(f"rf__node-{state_id}").click()
+        panel = NodeStateSettingsPanel(self.page)
+        expect(panel.config_panel).to_be_visible()
+        return panel
+
+    @step
+    def open_node_config_panel_discarding_unsaved_changes(
+        self, state_id: str
+    ) -> NodeStateSettingsPanel:
+        """Click the canvas node of ``state_id`` while the open panel holds unsaved input:
+        verify the 'Unsaved Changes' prompt, choose Discard and return the node panel."""
+        self.canvas.get_by_test_id(f"rf__node-{state_id}").click()
+        UnsavedPanelChangesDialog(self.page).should_be_visible().click_discard()
         panel = NodeStateSettingsPanel(self.page)
         expect(panel.config_panel).to_be_visible()
         return panel

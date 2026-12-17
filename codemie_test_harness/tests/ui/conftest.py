@@ -21,11 +21,13 @@ from time import sleep
 
 import pytest
 from codemie_sdk.models.conversation import ConversationCreateRequest
+from codemie_sdk.models.integration import CredentialTypes, CredentialValues
 from codemie_sdk.models.skill import SkillVisibility
 from requests import HTTPError
 
 from codemie_test_harness.rp_guard import get_rp_logger, log_with_attachment
 from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool, Toolkit
+from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.ui import conversation_ids
 from codemie_test_harness.tests.ui.pageobject.chats.chat_page import ChatPage
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
@@ -36,10 +38,22 @@ from codemie_test_harness.tests.ui.test_data.mcp_catalog_test_data import (
 from codemie_test_harness.tests.ui.test_data.workspace_download_test_data import (
     WORKSPACE_ASSISTANT_SYSTEM_PROMPT,
 )
+from codemie_test_harness.tests.test_data.hosted_application_test_data import (
+    html_artifact,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
+from codemie_test_harness.tests.utils.hosted_application_utils import (
+    HostedApplicationUtils,
+)
+from codemie_test_harness.tests.utils.hosted_workspace_send_utils import (
+    ChatWorkspaceSeeder,
+)
 from codemie_test_harness.tests.utils.logger_util import setup_logger
+from codemie_test_harness.tests.utils.marketplace_management_utils import (
+    personal_project_of,
+)
 
 logger = setup_logger(__name__)
 
@@ -83,11 +97,41 @@ def screenshot_on_failure(request, page):
             )
 
 
+# Role of the ui_login_as marker -> fixture of the user the browser signs in as. The
+# datasource and integrations conftests override ui_login_user and login with their own roles.
+UI_LOGIN_USERS = {
+    "isolated_user": "isolated_user",
+}
+
+
+@pytest.fixture
+def ui_login_user(request):
+    """The user the browser signs in as: the one of the `ui_login_as` marker, else None."""
+    marker = request.node.get_closest_marker("ui_login_as")
+    if marker is None:
+        return None
+    role = marker.args[0]
+    if role not in UI_LOGIN_USERS:
+        raise ValueError(
+            f"Unknown ui_login_as role {role!r}; expected one of {sorted(UI_LOGIN_USERS)}"
+        )
+    return request.getfixturevalue(UI_LOGIN_USERS[role])
+
+
 @pytest.fixture(autouse=True)
-def login(page):
+def login(page, ui_login_user):
+    """Sign in as `ui_login_user`, else as the harness account."""
     login_page = LoginPage(page)
-    user = get_client().users.about_me()
     frontend_url = os.getenv("FRONTEND_URL", "")
+    if ui_login_user is not None:
+        login_page.login_suppressing_popups(
+            ui_login_user.email,
+            ui_login_user.password,
+            ui_login_user.user_id,
+            frontend_url,
+        )
+        return
+    user = get_client().users.about_me()
     login_page.login_suppressing_popups(
         os.getenv("AUTH_USERNAME"),
         os.getenv("AUTH_PASSWORD"),
@@ -123,6 +167,22 @@ def create_new_conversation():
     yield conversation
     try:
         get_client().conversations.delete(conversation.get("id"))
+    except HTTPError:
+        pass
+
+
+@pytest.fixture(scope="function")
+def isolated_user_new_conversation(isolated_user):
+    """A new chat of isolated_user, for tests that sign in as it (`ui_login_as("isolated_user")`).
+
+    Deleted in teardown; the isolated_user session deletes any chat left behind.
+    """
+    conversation = isolated_user.client.conversations.create(
+        ConversationCreateRequest(folder="")
+    )
+    yield conversation
+    try:
+        isolated_user.client.conversations.delete(conversation.get("id"))
     except HTTPError:
         pass
 
@@ -328,6 +388,146 @@ def open_workspace_chat(page, workspace_assistant):
             logger.warning(f"Failed to delete conversation {chat_id}: {e}")
 
 
+@pytest.fixture
+def ui_owner_apps(client):
+    """Hosted-application helper of the signed-in UI user; deletes what the test created."""
+    apps = HostedApplicationUtils(client)
+    yield apps
+    apps.cleanup()
+
+
+@pytest.fixture
+def ui_project(client):
+    """Project the UI user creates applications in: the test project when the user has it."""
+    applications = client.users.about_me().applications
+    return PROJECT if PROJECT in applications else applications[0]
+
+
+@pytest.fixture
+def ui_live_app(ui_owner_apps, ui_project):
+    """An application of the UI user with a live HTML version. Yields ``(application, artifact)``."""
+    artifact = html_artifact()
+    app = ui_owner_apps.create_app(ui_project)
+    ui_owner_apps.go_live(app.id, artifact)
+    return ui_owner_apps.get_app(app.id), artifact
+
+
+@pytest.fixture
+def ui_new_app_name(ui_owner_apps):
+    """A name for an application the test creates through the browser.
+
+    After the test, an application of that name is found and deleted through the API.
+    """
+    name = get_random_name()
+    yield name
+    ui_owner_apps.adopt(name)
+
+
+@pytest.fixture
+def workspace_chat_seeder(client):
+    """Seeder of chat workspaces of the signed-in UI user; deletes the conversations it created."""
+    seeder = ChatWorkspaceSeeder(client)
+    yield seeder
+    seeder.cleanup()
+
+
+@pytest.fixture
+def open_seeded_workspace_chat(page, workspace_assistant, workspace_chat_seeder):
+    """Factory ``(files, uploads) -> ChatPage``: a chat of the workspace assistant, opened in the UI.
+
+    The chat is seeded through the API with one user message (no model turn), so its workspace
+    holds exactly ``files`` (workspace path -> text) and ``uploads`` (file name -> text, the
+    chat's own uploads). The Guided Tour that can cover a fresh chat page is closed.
+    """
+
+    def _open(files=None, uploads=None) -> ChatPage:
+        chat = workspace_chat_seeder.seed(files, uploads, workspace_assistant.id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    return _open
+
+
+@pytest.fixture
+def open_seeded_chat_of(page, workspace_chat_seeder):
+    """Factory ``(assistant_id, files) -> ChatPage``: a seeded chat with any assistant, opened in the UI."""
+
+    def _open(assistant_id: str, files=None) -> ChatPage:
+        chat = workspace_chat_seeder.seed(files, assistant_id=assistant_id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    return _open
+
+
+@pytest.fixture
+def ai_run_chatbot(client):
+    """The seeded system assistant "AI/Run Chatbot", found in the marketplace scope.
+
+    Tests only chat with it; it is never changed or deleted.
+    """
+    assistants = client.assistants.list(
+        filters={"search": AssistantNames.AI_RUN_CHATBOT},
+        per_page=200,
+        scope="marketplace",
+    )
+    chatbot = next(
+        (a for a in assistants if a.name == AssistantNames.AI_RUN_CHATBOT), None
+    )
+    if chatbot is None:
+        pytest.skip(
+            f"The stand has no seeded assistant {AssistantNames.AI_RUN_CHATBOT}"
+        )
+    return chatbot
+
+
+@pytest.fixture
+def isolated_owner_apps(isolated_user):
+    """Hosted-application helper of ``isolated_user``; deletes what the test created."""
+    apps = HostedApplicationUtils(isolated_user.client)
+    yield apps
+    apps.cleanup()
+
+
+@pytest.fixture
+def isolated_new_app_name(isolated_owner_apps):
+    """A name for an application ``isolated_user`` sends through the browser.
+
+    After the test, an application of that name is found and deleted through the API.
+    """
+    name = get_random_name()
+    yield name
+    isolated_owner_apps.adopt(name)
+
+
+@pytest.fixture
+def open_isolated_seeded_chat(page, isolated_user, isolated_assistant):
+    """Factory ``(files) -> ChatPage``: a seeded chat of ``isolated_user``, for a test signed in as it.
+
+    Use it with ``@pytest.mark.ui_login_as("isolated_user")``. The assistant is one of
+    ``isolated_user``, and the conversations are deleted before it.
+    """
+    seeder = ChatWorkspaceSeeder(isolated_user.client)
+    assistant = isolated_assistant()
+
+    def _open(files=None) -> ChatPage:
+        chat = seeder.seed(files, assistant_id=assistant.id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    yield _open
+    seeder.cleanup()
+
+
 def pytest_sessionfinish(session):
     """Run cleanup code after all tests have finished."""
     clean_up_timeout = 1 if EnvironmentResolver.is_production() else 0
@@ -335,3 +535,25 @@ def pytest_sessionfinish(session):
     for conversation_id in conversation_ids:
         client.conversations.delete(conversation_id)
         sleep(clean_up_timeout)
+
+
+@pytest.fixture
+def git_integration_in_user_project(client, integration_utils):
+    """A Git integration with placeholder values in the signed-in user's personal project.
+
+    Creating an integration makes no live call to the Git server, so the placeholder
+    values are enough for the form to list it; deleted after the test, also when it fails.
+    """
+    project = personal_project_of(client.users.about_me()) or PROJECT
+    integration = integration_utils.create_integration(
+        credential_type=CredentialTypes.GIT,
+        credential_values=[
+            CredentialValues(key="url", value="https://gitlab.example.com"),
+            CredentialValues(key="name", value=""),
+            CredentialValues(key="token", value="placeholder-token"),
+        ],
+        project_name=project,
+    )
+    yield integration
+    if integration:
+        integration_utils.delete_integration_if_exists(integration)

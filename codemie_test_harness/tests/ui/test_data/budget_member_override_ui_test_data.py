@@ -14,6 +14,7 @@
 
 """Test data for the project details member budget override UI tests."""
 
+import re
 from dataclasses import dataclass
 
 
@@ -28,3 +29,17 @@ class MemberOverrideData:
 def make_member_override_data() -> MemberOverrideData:
     """Return the override values used by the UI scenarios."""
     return MemberOverrideData(hard_limit=40.0, soft_limit=20.0)
+
+
+# Note the modal shows while 'Use project allocation' is pending; {categories} lists
+# the categories to reset in table order ("Platform", "Platform and CLI").
+RESETS_ON_SAVE_NOTE = (
+    "{categories} will return to the project allocation when you save. "
+    "Final limits are confirmed after saving."
+)
+RESETS_ON_SAVE_NOTE_PATTERN = re.compile(
+    r"will return to the project allocation when you save\."
+)
+
+# Hard limit typed into a reset category to keep it overridden.
+MEMBER_OVERRIDE_EDITED_MAX = 35.0

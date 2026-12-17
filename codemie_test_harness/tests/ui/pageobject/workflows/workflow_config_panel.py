@@ -27,6 +27,9 @@ from codemie_test_harness.tests.ui.pageobject.components.headroom_settings impor
     HeadroomSettings,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
+from codemie_test_harness.tests.ui.pageobject.workflows.conversation_starters_field import (
+    ConversationStartersField,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
     expect_runtime_validation_hint,
 )
@@ -175,6 +178,17 @@ class WorkflowConfigPanel:
             has_text="You can select maximum 3 categories"
         )
 
+    # ------ Start Hint and Conversation Starters (in Basic Tab) ------
+    @property
+    def start_hint_textarea(self) -> Locator:
+        """Start Hint textarea (GeneralConfigTab.tsx, id=start_hint)."""
+        return self.config_panel.locator("#start_hint")
+
+    @property
+    def conversation_starters(self) -> ConversationStartersField:
+        """Conversation starters field of the Basic tab."""
+        return ConversationStartersField(self.page, self.config_panel)
+
     # ------ YAML Configuration Elements (in YAML Tab) ------
     @property
     def yaml_config_header(self) -> Locator:
@@ -292,6 +306,21 @@ class WorkflowConfigPanel:
     def save_validation_option(self, label: str) -> Locator:
         """Option of the opened 'Save validation' list; the list renders at page level."""
         return self.page.get_by_role("option", name=label, exact=True)
+
+    # ------ Retry Policy Elements (in Advanced Tab) ------
+    # Evidence (frontend): AdvancedConfigTab.tsx "Retry Policy" accordion, collapsed by
+    # default; Max Attempts input id "retry_policy_max_attempts".
+    @property
+    def retry_policy_accordion(self) -> Locator:
+        """'Retry Policy' accordion header of the Advanced tab; collapsed by default."""
+        return self.config_panel.get_by_role(
+            "button", name=re.compile(r"^retry policy$", re.IGNORECASE)
+        )
+
+    @property
+    def retry_max_attempts_input(self) -> Locator:
+        """Workflow-level 'Max Attempts' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_max_attempts")
 
     # ------ Footer Buttons (in Config Panel) ------
     @property
@@ -601,6 +630,28 @@ class WorkflowConfigPanel:
         return self
 
     @step
+    def open_retry_policy_settings(self):
+        """Open the Advanced tab and expand its 'Retry Policy' accordion."""
+        self.switch_to_advanced_tab()
+        expect(self.retry_policy_accordion).to_be_visible()
+        if self.retry_policy_accordion.get_attribute("aria-expanded") != "true":
+            self.retry_policy_accordion.click()
+        expect(self.retry_max_attempts_input).to_be_visible()
+        return self
+
+    @step
+    def fill_retry_max_attempts(self, value: int):
+        """Type the workflow-level Max Attempts without saving the panel."""
+        self.retry_max_attempts_input.fill(str(value))
+        return self
+
+    @step
+    def should_have_retry_max_attempts(self, value: int):
+        """Verify the workflow-level Max Attempts input shows ``value``."""
+        expect(self.retry_max_attempts_input).to_have_value(str(value))
+        return self
+
+    @step
     def select_workflow_save_validation(self, label: str):
         """Choose a workflow-level 'Save validation' option."""
         self.workflow_save_validation_select.click()
@@ -612,6 +663,15 @@ class WorkflowConfigPanel:
         """Save the panel and wait for its confirmation; the panel closes."""
         self.save_button.click()
         Toast(self.page).should_show("Workflow configuration has been saved", ("info",))
+        self.wait_for_closed()
+
+    @step
+    def save_basic_configuration(self):
+        """Save the Basic tab; it shows no toast and only closes the panel.
+
+        The change is stored by the edit page's own Save afterwards.
+        """
+        self.save_button.click()
         self.wait_for_closed()
 
     # ------ Footer Button Actions ------
@@ -673,6 +733,11 @@ class WorkflowConfigPanel:
     def should_have_description_field_value(self, expected_value: str):
         """Verify that the description field has the expected value."""
         expect(self.description_textarea).to_have_value(expected_value)
+
+    @step
+    def should_have_start_hint_value(self, expected_value: str):
+        """Verify that the Start Hint box holds the expected text."""
+        expect(self.start_hint_textarea).to_have_value(expected_value)
 
     @step
     def should_have_empty_description_field(self):

@@ -141,6 +141,14 @@ EMPTY_BRANCH_ERROR = "Branch is required"
 EMPTY_CQL_ERROR = "CQL is required"
 EMPTY_JQL_ERROR = "JQL is required"
 EMPTY_FILE_ERROR = "At least one file is required"
+
+# A selected file with an extension excluded from indexing is dropped from the File
+# datasource form with an error toast (FilesDropzone constants.ts in the UI repo).
+UNSUPPORTED_FILE_NAME = "video.mp4"
+UNSUPPORTED_FILE_TYPE_TOAST = (
+    f"Unsupported file type: {UNSUPPORTED_FILE_NAME}. "
+    "Files with extension .mp4 cannot be indexed and were not added."
+)
 EMPTY_GOOGLE_LINK_ERROR = "Google Docs link is required"
 EMPTY_INTEGRATION_ERROR = "Integration is required for this data source type"
 

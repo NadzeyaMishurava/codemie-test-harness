@@ -21,6 +21,9 @@ from codemie_test_harness.tests.test_data.budget_member_override_test_data impor
     MEMBER_OVERRIDE_MAX,
     MEMBER_OVERRIDE_SOFT,
 )
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    MEMBER_OVERRIDE_EDITED_MAX,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,
 )
@@ -190,7 +193,7 @@ def test_use_project_allocation_is_one_staged_action_for_all_overridden_categori
     modal.use_project_allocation()
 
     modal.should_mark_category_as_using_project_allocation()
-    modal.should_show_reset_note("Platform and CLI")
+    modal.should_note_reset_on_save_of("Platform and CLI")
     for category in ("platform", "cli"):
         project_budget = budget_utils.get_budget(budget_ids[category])
         modal.should_show_category_limits(
@@ -219,6 +222,59 @@ def test_use_project_allocation_is_one_staged_action_for_all_overridden_categori
         equal_to("fixed"),
         "Cancel must leave the cli override saved",
     )
+
+
+# @case remove-reset-budget-usage_TC_008
+@pytest.mark.budget
+@pytest.mark.ui
+def test_use_project_allocation_resets_every_override_and_an_edit_keeps_one(
+    page,
+    project_admin_setup,
+    project_admin_setup_client,
+    member_override_ui_ready,
+):
+    """One footer action resets every overridden category; typing a limit into one
+    of them keeps that category overridden while the others stay reset."""
+    project_name, group_id, _, _ = project_admin_setup
+    member_email, _, member_id = member_override_ui_ready
+    group_utils = AdminProjectBudgetGroupUtils(project_admin_setup_client)
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+
+    group_utils.update_group(group_id, {"platform": 60.0, "cli": 40.0})
+    budget_ids = AdminProjectBudgetUtils.budget_ids_by_category(
+        group_utils.get_group(group_id)
+    )
+    for category in ("platform", "cli"):
+        budget_utils.override_member(
+            budget_ids[category], member_id, MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT
+        )
+        assert_that(
+            budget_utils.get_member_allocation(budget_ids[category], member_id)[
+                "allocation_mode"
+            ],
+            equal_to("fixed"),
+            f"Precondition: the member must hold a fixed {category} override",
+        )
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    members.should_show_fixed_allocation_marker_for(member_email, "CLI")
+
+    modal = members.open_override_modal_from_category(member_email, "CLI")
+    modal.should_offer_single_use_project_allocation()
+    modal.use_project_allocation()
+
+    modal.should_mark_category_as_using_project_allocation()
+    modal.should_note_reset_on_save_of("Platform and CLI")
+
+    modal.set_hard_limit_for("CLI", MEMBER_OVERRIDE_EDITED_MAX)
+    modal.should_note_reset_on_save_of("Platform")
+    modal.should_mark_category_as_using_project_allocation()
+    # Nothing is saved: the pre-save UI state is the whole contract under test.
+    modal.cancel()
+    modal.should_be_closed()
 
 
 @pytest.mark.budget

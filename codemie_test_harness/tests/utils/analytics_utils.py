@@ -32,6 +32,7 @@ from codemie_sdk.models.analytics import (
     CliAnalyticsSessionsQueryParams,
     CliAnalyticsSessionsResponse,
     CliAnalyticsUsersResponse,
+    CliEnrichedUserQueryParams,
     CliInsightsUserDetailQueryParams,
     PaginatedAnalyticsQueryParams,
     RunAttributesQueryParams,
@@ -64,6 +65,11 @@ from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     MONEY_CARD_EMBEDDING,
     MONEY_CARD_PLATFORM,
     MONEY_CARD_TOTAL,
+)
+
+from codemie_test_harness.tests.test_data.usage_attribution_test_data import (
+    CROSS_TAB_MONEY_FLOOR,
+    CROSS_TAB_RELATIVE_TOLERANCE,
 )
 
 from .base_utils import BaseUtils, poll_until
@@ -140,7 +146,7 @@ def wait_for_values_close_to(
 
     def matches(values: dict[str, float]) -> bool:
         return all(
-            values[name] is not None and abs(values[name] - value) <= tolerance
+            values.get(name) is not None and abs(values[name] - value) <= tolerance
             for name, value in expected.items()
         )
 
@@ -288,6 +294,66 @@ def assert_figures_close_to(
         f"{message}\n{mismatched} of {len(expected)} figures differ:\n"
         + "\n".join(lines),
         diagnostics,
+    )
+
+
+def allowed_cross_tab_difference(
+    expected: float, floor: float = CROSS_TAB_MONEY_FLOOR
+) -> float:
+    """How far a figure may be from the one of another tab: the larger of ``floor`` and the relative tolerance."""
+    return max(floor, CROSS_TAB_RELATIVE_TOLERANCE * abs(expected))
+
+
+def top_amounts(amounts: list[float], count: int) -> list[float]:
+    """The ``count`` biggest amounts, the biggest first."""
+    return sorted(amounts, reverse=True)[:count]
+
+
+def pair_with_nearest_amounts(
+    amounts: list[float], candidates: list[float]
+) -> list[float]:
+    """For each amount, the nearest candidate that no earlier amount took.
+
+    Two amounts never share a candidate, so a figure listed twice finds no second partner.
+    """
+    assert candidates, "There are no amounts to compare with"
+    free = list(candidates)
+    partners = []
+    for amount in amounts:
+        assert free, f"No amount is left to compare {amount} with"
+        nearest = min(free, key=lambda candidate: abs(candidate - amount))
+        free.remove(nearest)
+        partners.append(nearest)
+    return partners
+
+
+def assert_figures_agree(
+    shown: dict[str, float | None],
+    expected: dict[str, float],
+    message: str,
+    floor: float = CROSS_TAB_MONEY_FLOOR,
+) -> None:
+    """Assert every figure of ``shown`` is within the cross-tab tolerance of the one it is compared with.
+
+    The tolerance is ``allowed_cross_tab_difference``: two tabs read the same money at
+    different moments. Every figure is compared and all mismatches are reported in one
+    failure, like ``assert_figures_close_to``. Figures of one analysis, which differ only by
+    rounding, are compared with ``assert_figures_close_to`` instead.
+    """
+    lines = []
+    mismatched = 0
+    for name, wanted in expected.items():
+        got = shown.get(name)
+        allowed = allowed_cross_tab_difference(wanted, floor)
+        matches = got is not None and abs(got - wanted) <= allowed
+        mismatched += 0 if matches else 1
+        lines.append(
+            f"  {name}: expected {wanted:.2f} (±{allowed:.2f}), got {got}"
+            + ("  ok" if matches else "  MISMATCH")
+        )
+    assert mismatched == 0, (
+        f"{message}\n{mismatched} of {len(expected)} figures differ:\n"
+        + "\n".join(lines)
     )
 
 
@@ -1026,6 +1092,24 @@ class AnalyticsUtils(BaseUtils):
             time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
 
+    def get_biggest_user_costs(self, time_period: str) -> list[float]:
+        """Total Spent by User (all sources) of a period: the amounts of the first page of the table.
+
+        The table lists the biggest spenders first, so the page holds the biggest spenders of
+        the period, whatever order the rows come in.
+        """
+        rows = self.get_users_spending(
+            time_period=time_period, per_page=INSIGHTS_PAGE_SIZE
+        ).data.rows
+        return top_amounts(
+            [
+                row["total_cost_usd"]
+                for row in rows
+                if row["total_cost_usd"] is not None
+            ],
+            INSIGHTS_PAGE_SIZE,
+        )
+
     def get_platform_spending_rows(self, user_ids: str) -> list[dict]:
         """Rows of Platform Spent by User of the last hour for the users."""
         return self.get_platform_spending_by_users(
@@ -1037,6 +1121,120 @@ class AnalyticsUtils(BaseUtils):
         return self.get_cli_spending_by_users(
             time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
+
+    # ── CLI Insights tab ──────────────────────────────────────────────────────
+
+    def get_cli_insights_overview(
+        self, user_ids: str, projects: str | None = None
+    ) -> dict[str, Any]:
+        """The CLI Overview cards of the last hour for the users, as {metric id: value}."""
+        response = self.get_cli_summary(
+            time_period=INSIGHTS_PERIOD, users=user_ids, projects=projects
+        )
+        return {metric.id: metric.value for metric in response.data.metrics}
+
+    def get_cli_insights_rows(
+        self,
+        method: str,
+        user_ids: str | None = None,
+        projects: str | None = None,
+        **extra,
+    ) -> list[dict]:
+        """Rows of a CLI Insights table of the last hour, by the name of its SDK method.
+
+        Args:
+            method: Name of the analytics service method, e.g. 'get_cli_insights_top_spenders'
+            user_ids: Comma-separated ids of the users the rows are narrowed to
+            projects: Comma-separated projects the rows are narrowed to
+            **extra: Further query parameters, e.g. ``page``, ``per_page`` or a ``time_period``
+        """
+        params = PaginatedAnalyticsQueryParams(
+            time_period=extra.pop("time_period", INSIGHTS_PERIOD),
+            users=user_ids,
+            projects=projects,
+            per_page=extra.pop("per_page", INSIGHTS_PAGE_SIZE),
+            **extra,
+        )
+        return getattr(self.client.analytics, method)(params).data.rows
+
+    def get_cli_insights_enrichment_rows(
+        self, method: str, user_ids: str, projects: str | None = None
+    ) -> list[dict]:
+        """Rows of a User Enrichment widget of the last hour, by the name of its SDK method."""
+        params = CliEnrichedUserQueryParams(
+            time_period=INSIGHTS_PERIOD,
+            users=user_ids,
+            projects=projects,
+            per_page=INSIGHTS_PAGE_SIZE,
+        )
+        return getattr(self.client.analytics, method)(params).data.rows
+
+    def get_cli_insights_project_costs(
+        self, projects: list[str], user_ids: str
+    ) -> dict[str, float]:
+        """Top Projects by Cost of the last hour for the users, per project name.
+
+        A project with no row has no CLI spend of these users, so it reads as 0.0.
+        """
+        costs = dict.fromkeys(projects, 0.0)
+        rows = self.get_cli_insights_rows(
+            "get_cli_insights_top_projects_by_cost", user_ids, ",".join(projects)
+        )
+        costs.update({row["project_name"]: row["total_cost"] or 0.0 for row in rows})
+        return costs
+
+    def get_cli_insights_user_costs(self, method: str, user_ids: str) -> float:
+        """The CLI cost the table fed by ``method`` lists for the users, added up."""
+        return sum_costs(
+            self.get_cli_insights_rows(method, user_ids), column="total_cost"
+        )
+
+    def get_cli_insights_user_sections(
+        self,
+        user_name: str,
+        user_id: str,
+        projects: str | None = None,
+        sections: tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        """The sections of the CLI user dialog of the last hour, as the API returns them.
+
+        Args:
+            sections: Which sections to read, one request each; all of them when omitted. The
+                names are 'detail' (the detail payload), 'key_metrics' and 'intent' ({metric
+                id: value}), and 'tools', 'models' and 'repositories' (rows)
+        """
+        params = CliInsightsUserDetailQueryParams(
+            time_period=INSIGHTS_PERIOD,
+            user_name=user_name,
+            user_id=user_id,
+            projects=projects,
+        )
+        service = self.client.analytics
+        readers = {
+            "detail": lambda: service.get_cli_insights_user_detail(params).data,
+            "key_metrics": lambda: {
+                metric.id: metric.value
+                for metric in service.get_cli_insights_user_key_metrics(
+                    params
+                ).data.metrics
+            },
+            "tools": lambda: service.get_cli_insights_user_tools(params).data.rows,
+            "models": lambda: service.get_cli_insights_user_models(params).data.rows,
+            "repositories": lambda: service.get_cli_insights_user_repositories(
+                params
+            ).data.rows,
+            "intent": lambda: {
+                metric.id: metric.value
+                for metric in service.get_cli_insights_user_workflow_intent(
+                    params
+                ).data.metrics
+            },
+        }
+        return {
+            name: read()
+            for name, read in readers.items()
+            if sections is None or name in sections
+        }
 
     def activity_table_readers(
         self, user1_id: str, user2_id: str

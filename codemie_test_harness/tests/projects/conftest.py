@@ -25,6 +25,9 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     delete_projects_strict,
     wait_until_accessible,
 )
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
+)
 from codemie_test_harness.tests.utils.project_visibility_utils import (
     ProjectFlagUtils,
     RolesWorld,
@@ -100,12 +103,30 @@ def roles_world(
         wait_until_accessible(clients["member"], names)
         wait_until_accessible(clients["project_admin"], names[:1])
         wait_until_accessible(clients["other_project_admin"], names[1:])
+        # A plain member also reads the project detail, so readable is not admin yet.
+        # Wait until every replica's profile carries the admin grant: it decides
+        # whether the admin-only cli_analytics_enabled key is shown.
+        for role, admin_of in (
+            ("project_admin", names[0]),
+            ("other_project_admin", names[1]),
+        ):
+            wait_until_profile(
+                clients[role],
+                lambda profile, p=admin_of: p in profile["applications_admin"],
+                f"the {role} grant on {admin_of}",
+            )
         yield RolesWorld(
             clients=clients,
             target=names[0],
             other=names[1],
             member_email=clients["member"].users.about_me().email,
         )
+
+
+@pytest.fixture
+def project_flag_admin(client):
+    """Raw project reads and `cli_analytics_enabled` writes as the harness account (global admin)."""
+    return ProjectFlagUtils(client)
 
 
 @pytest.fixture

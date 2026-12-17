@@ -21,18 +21,24 @@ NavigationMore.tsx, columns in MCPManagementPage.tsx) and the MCP clone
 change analysis (Clone menu item, "Clone MCP Server" dialog, "Clone Server"
 button, "Name is required" message) and from the MCPServerModal / MCPServerDetails
 components (Add/Edit MCP Server dialog, environment variable rows, details panel). They
-have not been checked against a browser walk.
+have not been checked against a browser walk. The search box, its Clear search button,
+the no-match empty state and the numbered pager buttons were checked against a browser walk;
+the list error banner (test id ``mcp-list-error``) and its Retry button come from
+MCPManagementPage.tsx and TableLoadErrorBanner.tsx.
 """
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from hamcrest import assert_that, contains_string, equal_to, has_entry
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.mcp_catalog_search_test_data import (
+    LIST_ERROR_TITLE,
+    NO_MATCH_MESSAGE,
+)
 from codemie_test_harness.tests.ui.test_data.mcp_catalog_test_data import (
     CatalogServerFormData,
 )
@@ -40,14 +46,23 @@ from codemie_test_harness.tests.ui.test_data.mcp_catalog_test_data import (
 _URL = "/settings/administration/mcps"
 
 
+def _is_list_url(url: str) -> bool:
+    """URL of the catalogue list request (``.../v1/mcp-configs``), not of a single config."""
+    return urlparse(url).path.rstrip("/").endswith("/v1/mcp-configs")
+
+
 class McpManagementPage(BasePage):
     """Page object for Settings -> Administration -> MCPs catalog management."""
 
     # PUT request captured by submit_update(); read by should_have_sent_empty_env_vars().
     last_update_request = None
-    # List request captured by sort_by_assignments() / sort_by_name(); read by
-    # should_have_requested_sort().
+    # List request captured by open_keeping_list_request() / sort_by_assignments() /
+    # sort_by_name(); read by should_have_requested_sort() / should_have_requested_name_sort().
     last_list_request = None
+    # Response of the last list load this page object waited for (search, clear search,
+    # Next page, Retry, a sort header click, reload_catalog); server_names_across_pages()
+    # waits until the rows show its names.
+    last_list_response = None
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -275,7 +290,8 @@ class McpManagementPage(BasePage):
 
     @property
     def name_sort_button(self):
-        """Sortable 'Name' column header; it returns the list to the default name order."""
+        """Sortable 'Name' column header; clicks cycle the name sort asc -> desc -> none -> asc,
+        and a click while another column sorts the list starts at asc."""
         return self.page.locator("th").get_by_role("button", name="Name", exact=True)
 
     @property
@@ -294,12 +310,46 @@ class McpManagementPage(BasePage):
             "button", name=re.compile(rf"^{re.escape(prefix)}")
         )
 
+    @property
+    def search_input(self):
+        """'Search' box above the catalog table; the list follows it after a debounce."""
+        return self.page.get_by_role("textbox", name="Search", exact=True)
+
+    @property
+    def clear_search_button(self):
+        """'Clear search' button inside the search box, shown while it holds text."""
+        return self.page.get_by_role("button", name="Clear search", exact=True)
+
+    @property
+    def no_match_message(self):
+        """Table empty state shown when a search matches no MCP server."""
+        return self.page.locator("tbody").get_by_text(NO_MATCH_MESSAGE, exact=True)
+
+    @property
+    def list_error_banner(self):
+        """Banner shown above the table when the list request failed."""
+        return self.page.get_by_test_id("mcp-list-error")
+
+    @property
+    def retry_button(self):
+        """'Retry' button of the list error banner; it repeats the failed list request."""
+        return self.list_error_banner.get_by_role("button", name="Retry", exact=True)
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
     def navigate_to(self):
         """Open the MCPs catalog management page."""
         self.page.goto(_URL)
+        expect(self.add_server_button).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def open_keeping_list_request(self):
+        """Open the MCPs page and keep the list request it sends on mount."""
+        with self.page.expect_request(self._is_list_request) as request_info:
+            self.page.goto(_URL)
+        self.last_list_request = request_info.value
         expect(self.add_server_button).to_be_visible(timeout=15000)
         return self
 
@@ -347,9 +397,17 @@ class McpManagementPage(BasePage):
     @step
     def reload_catalog(self):
         """Reload the page so the list shows what the backend stored, with all rows on one page."""
-        self.page.reload()
-        expect(self.add_server_button).to_be_visible(timeout=15000)
-        self.show_100_items_per_page()
+        # The table shows the list loaded with per_page=100 (mcp.ts indexConfigs sends
+        # per_page): the reload's own request when the page size is kept, else the one sent
+        # by choosing 100 per page.
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+            and parse_qs(urlparse(response.url).query).get("per_page") == ["100"]
+        ) as response_info:
+            self.page.reload()
+            expect(self.add_server_button).to_be_visible(timeout=15000)
+            self.show_100_items_per_page()
+        self.last_list_response = response_info.value
         return self
 
     @step
@@ -426,49 +484,92 @@ class McpManagementPage(BasePage):
         return self
 
     @step
-    def go_to_page_with_server(self, server_name: str, walks: int = 3):
-        """Page forward until the ``server_name`` row is shown.
+    def go_to_page_with_server(self, server_name: str):
+        """Search the list for ``server_name`` so its row is shown on the first page.
 
-        The list is in name order and has no search box, so a row may sit on a later page.
-        While the list loads, its only ``tbody tr`` is the "No data available" placeholder,
-        so each page waits for a real server row (one with a row actions button) first.
-        Other tests on the shared stand create and delete servers while this one pages, so
-        the pages can shift under the walk: a page that stays empty, or a walk that ends
-        without the row, starts a new walk from a reloaded first page, up to ``walks``.
+        The list is in name order and other tests on the shared stand add and remove
+        servers, so the row's page is not fixed; the search box narrows the list to it.
         """
-        name_button = self.server_name_button(server_name)
-        for walk in range(walks):
-            if walk:
-                self.reload_catalog()
-            if self._walk_pages_to(name_button):
-                return self
-        expect(name_button).to_be_visible()
+        self.search(server_name)
+        expect(self.server_name_button(server_name)).to_be_visible(timeout=15000)
         return self
 
-    def _walk_pages_to(self, name_button) -> bool:
-        """Page forward from the current page until ``name_button`` is shown. False when a
-        page renders no server row or the last page is reached without it."""
-        expect(self.add_server_button).to_be_visible(timeout=15000)
-        if not self._wait_for_data_rows():
-            return False
-        while not name_button.is_visible():
-            if not (
-                self.next_page_button.count() > 0 and self.next_page_button.is_enabled()
-            ):
-                return False
-            self.next_page_button.click()
-            self.page.wait_for_load_state("networkidle")
-            if not self._wait_for_data_rows():
-                return False
-        return True
+    def _is_list_request_with_search(self, search):
+        """Matcher for the list request sent for ``search``; ``None`` means no search param."""
+        expected = [search] if search else None
 
-    def _wait_for_data_rows(self) -> bool:
-        """Wait for a real server row; False when the page stays on the placeholder."""
-        try:
-            self.data_rows.first.wait_for(timeout=15000)
-        except PlaywrightTimeoutError:
-            return False
-        return True
+        def matches(request) -> bool:
+            query = parse_qs(urlparse(request.url).query)
+            return self._is_list_request(request) and query.get("search") == expected
+
+        return matches
+
+    @step
+    def search(self, text: str):
+        """Type ``text`` into the search box and wait for the list loaded for it.
+
+        The box applies its text after a debounce pause, with no Enter, and the page then
+        requests the list with ``search=<text>``.
+        """
+        with self.page.expect_response(
+            lambda response: self._is_list_request_with_search(text)(response.request)
+        ) as response_info:
+            self.search_input.fill(text)
+        self.last_list_response = response_info.value
+        return self
+
+    @step
+    def clear_search(self):
+        """Click 'Clear search' and wait for the list loaded without a search."""
+        with self.page.expect_response(
+            lambda response: self._is_list_request_with_search(None)(response.request)
+        ) as response_info:
+            self.clear_search_button.click()
+        self.last_list_response = response_info.value
+        return self
+
+    @step
+    def go_to_next_page(self):
+        """Click 'Next page' and wait for the list request of that page."""
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+        ) as response_info:
+            self.pagination_next_button.click()
+        self.last_list_response = response_info.value
+        return self
+
+    @step
+    def fail_list_requests(self):
+        """Make every catalogue list request fail at the network level until restored."""
+        self.page.route(_is_list_url, lambda route: route.abort("failed"))
+        return self
+
+    @step
+    def restore_list_requests(self):
+        """Let the catalogue list requests reach the backend again."""
+        self.page.unroute(_is_list_url)
+        return self
+
+    @step
+    def search_while_list_fails(self, text: str):
+        """Type ``text`` into the search box and wait until its list request was sent.
+
+        Used while ``fail_list_requests`` is active: the request never gets a response.
+        """
+        with self.page.expect_request(self._is_list_request_with_search(text)):
+            self.search_input.fill(text)
+        return self
+
+    @step
+    def retry_list_load(self):
+        """Click 'Retry' in the list error banner and keep the list request it sends."""
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+        ) as response_info:
+            self.retry_button.click()
+        self.last_list_response = response_info.value
+        self.last_list_request = response_info.value.request
+        return self
 
     @step
     def hover_count_badge(self, server_name: str, badge: str):
@@ -512,7 +613,7 @@ class McpManagementPage(BasePage):
     def sort_by_name(self):
         """Click the 'Name' header and keep the list request it sends.
 
-        The page reloads only while a usage sort is active; call it after one.
+        Every click reloads the list from its first page with the next name sort state.
         """
         return self._click_sort_header(self.name_sort_button)
 
@@ -524,10 +625,13 @@ class McpManagementPage(BasePage):
         return request.method == "GET" and path.endswith("/v1/mcp-configs")
 
     def _click_sort_header(self, header_button):
-        with self.page.expect_request(self._is_list_request) as request_info:
+        """Click a sort header and keep the list response it loads (and its request)."""
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+        ) as response_info:
             header_button.click()
-        self.last_list_request = request_info.value
-        self.page.wait_for_load_state("networkidle")
+        self.last_list_response = response_info.value
+        self.last_list_request = response_info.value.request
         return self
 
     @step
@@ -706,17 +810,37 @@ class McpManagementPage(BasePage):
         expect(self.delete_dialog).to_be_visible()
         return self
 
+    def _wait_for_rows_of_last_list_response(self, prefix: str):
+        """Wait until the rows named with ``prefix`` show, in order, the names of the last
+        list response (``MCPConfigListResponse.configs[].name``, models/mcp_config.py:403).
+
+        The table re-renders after the response arrives, so the rows of the previous load
+        (or the 'No data available' placeholder) can still be on screen; the retrying
+        expectation waits for the new ones instead of reading them too early.
+        """
+        assert self.last_list_response is not None, (
+            "no list response captured; load the list through search, a sort header, "
+            "Next page or reload_catalog first"
+        )
+        expected = [
+            config["name"]
+            for config in self.last_list_response.json()["configs"]
+            if config["name"].startswith(prefix)
+        ]
+        expect(self.rows_named_with(prefix)).to_have_text(expected, timeout=15000)
+
     def server_names_across_pages(self, prefix: str) -> list:
         """Names starting with ``prefix``, in list order, read from the current page to the
-        last one. A sort click and a reload both start the list on its first page."""
-        # Wait for a real server row: the 'No data available' placeholder row shows while
-        # the list loads and right after a sort click.
-        self.data_rows.first.wait_for(timeout=15000)
+        last one. A sort click and a reload both start the list on its first page.
+
+        Each page is read only after its rows show the names of the list response that
+        loaded it.
+        """
+        self._wait_for_rows_of_last_list_response(prefix)
         names = list(self.rows_named_with(prefix).all_inner_texts())
         while self.next_page_button.count() > 0 and self.next_page_button.is_enabled():
-            self.next_page_button.click()
-            self.page.wait_for_load_state("networkidle")
-            self.data_rows.first.wait_for(timeout=15000)
+            self.go_to_next_page()
+            self._wait_for_rows_of_last_list_response(prefix)
             names.extend(self.rows_named_with(prefix).all_inner_texts())
         return [name.strip() for name in names]
 
@@ -734,4 +858,112 @@ class McpManagementPage(BasePage):
             assert_that("sort_by_usage=" in url, equal_to(False), url)
         else:
             assert_that(url, contains_string(f"sort_by_usage={direction}"))
+        return self
+
+    @step
+    def should_have_requested_name_sort(self, direction):
+        """Assert the last list request sent ``sort_by=name&sort_order=<direction>``, or,
+        for ``None``, neither ``sort_by`` nor ``sort_order``."""
+        url = self.last_list_request.url
+        query = parse_qs(urlparse(url).query)
+        sort_params = {key: query.get(key) for key in ("sort_by", "sort_order")}
+        expected = (
+            {"sort_by": None, "sort_order": None}
+            if direction is None
+            else {"sort_by": ["name"], "sort_order": [direction]}
+        )
+        assert_that(sort_params, equal_to(expected), url)
+        return self
+
+    @step
+    def should_see_search_box(self):
+        """Assert the empty 'Search' box is shown above the catalog table."""
+        expect(self.search_input).to_be_visible(timeout=15000)
+        expect(self.search_input).to_have_value("")
+        expect(self.search_input).to_have_attribute("placeholder", "Search")
+        catalog_table = self.page.locator("table").filter(
+            has=self.page.locator("tbody")
+        )
+        expect(catalog_table).to_be_visible(timeout=15000)
+        search_box = self.search_input.bounding_box()
+        table = catalog_table.bounding_box()
+        assert_that(
+            search_box["y"] < table["y"],
+            equal_to(True),
+            f"search box {search_box} is not above the table {table}",
+        )
+        return self
+
+    @step
+    def should_have_search_text(self, text: str):
+        """Assert the search box holds ``text``."""
+        expect(self.search_input).to_have_value(text)
+        return self
+
+    @step
+    def should_not_see_server_in_list(self, name: str):
+        """Assert no list row is called ``name``."""
+        expect(self.server_name_button(name)).to_have_count(0, timeout=15000)
+        return self
+
+    @step
+    def should_see_row_count(self, count: int):
+        """Assert the current page lists exactly ``count`` servers."""
+        expect(self.data_rows).to_have_count(count, timeout=15000)
+        return self
+
+    @step
+    def should_see_only_rows_named_with(self, prefix: str, count: int):
+        """Assert the current page lists exactly ``count`` servers, all named with ``prefix``."""
+        expect(self.rows_named_with(prefix)).to_have_count(count, timeout=15000)
+        expect(self.data_rows).to_have_count(count, timeout=15000)
+        return self
+
+    @step
+    def should_see_result_pages(self, count: int):
+        """Assert the pager offers exactly ``count`` pages (numbered page buttons)."""
+        expect(self.pagination_page_button(count)).to_be_visible(timeout=15000)
+        expect(self.pagination_page_button(count + 1)).to_have_count(0)
+        return self
+
+    @step
+    def should_see_single_result_page(self):
+        """Assert the result fits one page: the pager shows no second page and no 'Next page'."""
+        expect(self.pagination_page_button(2)).to_be_hidden(timeout=15000)
+        expect(self.pagination_next_button).to_be_hidden(timeout=15000)
+        return self
+
+    @step
+    def should_see_no_match_message(self):
+        """Assert the table shows the no-match empty state."""
+        expect(self.no_match_message).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def should_not_see_no_match_message(self):
+        """Assert the no-match empty state is gone."""
+        expect(self.no_match_message).to_be_hidden(timeout=15000)
+        return self
+
+    @step
+    def should_see_list_error(self):
+        """Assert the list error banner with its title is shown and the table lists no server."""
+        expect(self.list_error_banner).to_be_visible(timeout=15000)
+        expect(
+            self.list_error_banner.get_by_text(LIST_ERROR_TITLE, exact=True)
+        ).to_be_visible()
+        expect(self.data_rows).to_have_count(0)
+        return self
+
+    @step
+    def should_not_see_list_error(self):
+        """Assert the list error banner is gone."""
+        expect(self.list_error_banner).to_be_hidden(timeout=15000)
+        return self
+
+    @step
+    def should_have_requested_search(self, text: str):
+        """Assert the last kept list request carried ``search=<text>``."""
+        query = parse_qs(urlparse(self.last_list_request.url).query)
+        assert_that(query, has_entry("search", [text]))
         return self

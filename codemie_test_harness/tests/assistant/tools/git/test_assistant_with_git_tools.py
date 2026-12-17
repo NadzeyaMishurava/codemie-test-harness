@@ -13,8 +13,15 @@
 # limitations under the License.
 
 import pytest
-from hamcrest import assert_that, equal_to, not_none
+from hamcrest import (
+    all_of,
+    assert_that,
+    contains_string,
+    equal_to,
+    not_none,
+)
 
+from codemie_test_harness.tests.enums.tools import GitTool, Toolkit
 from codemie_test_harness.tests.test_data.git_tools_test_data import (
     list_branches_set_active_branch_test_data,
     create_branch_test_data,
@@ -29,6 +36,20 @@ from codemie_test_harness.tests.utils.base_utils import (
     to_camel_case,
     assert_tool_triggered,
 )
+from codemie_test_harness.tests.utils.gitlab_seed import (
+    SEED_BRANCH_NAMES,
+    SEED_TARGET_BRANCH,
+)
+
+
+@pytest.fixture
+def branches_to_delete(git_utils):
+    """Names of branches a test creates through the assistant; deleted after the test, also when it fails."""
+    names = []
+    yield names
+    for name in names:
+        if git_utils.branch_exists(name):
+            git_utils.delete_branch(name)
 
 
 @pytest.mark.github
@@ -448,3 +469,98 @@ def test_assistant_with_update_file_tools(
     finally:
         if git_utils.file_exists(file_name, "main"):
             git_utils.delete_file(file_name, "main")
+
+
+@pytest.mark.gitlab
+@pytest.mark.assistant
+@pytest.mark.api
+def test_assistant_with_git_integration_lists_branches_of_repository_named_in_chat(
+    assistant_utils,
+    assistant,
+    gitlab_integration,
+    gitlab_repo_link,
+):
+    # @case git-tools-without-data-source_TC_001
+    git_assistant = assistant(
+        Toolkit.GIT,
+        GitTool.LIST_BRANCHES_IN_REPO,
+        settings=gitlab_integration,
+    )
+
+    response, triggered_tools = assistant_utils.ask_assistant(
+        git_assistant,
+        f"List the branches of the repository {gitlab_repo_link}. "
+        f"Pass {gitlab_repo_link} as the repo_link argument of the tool.",
+        minimal_response=False,
+    )
+
+    # The trace carries the display name ("list branches in repo"); the bare name
+    # list_branches_in_repo is only in thought metadata, which the harness does not read.
+    # assert_tool_triggered matches the display name, so that is what is asserted here.
+    assert_tool_triggered(GitTool.LIST_BRANCHES_IN_REPO, triggered_tools)
+    assert_that(
+        response,
+        all_of(
+            *[
+                contains_string(branch)
+                for branch in (SEED_TARGET_BRANCH, *SEED_BRANCH_NAMES)
+            ]
+        ),
+        "The reply does not list the branches of the repository named in the chat",
+    )
+
+
+@pytest.mark.gitlab
+@pytest.mark.assistant
+@pytest.mark.api
+def test_assistant_branch_created_in_chat_is_reused_for_file_write(
+    assistant_utils,
+    assistant,
+    git_utils,
+    gitlab_integration,
+    gitlab_repo_link,
+    branches_to_delete,
+):
+    # @case git-tools-without-data-source_TC_003
+    branch_name = get_random_name()
+    class_name = to_camel_case(get_random_name())
+    file_name = f"{class_name}.java"
+    branches_to_delete.append(branch_name)
+    git_assistant = assistant(
+        Toolkit.GIT,
+        (GitTool.CREATE_BRANCH, GitTool.CREATE_FILE),
+        settings=gitlab_integration,
+    )
+
+    _, triggered_tools = assistant_utils.ask_assistant(
+        git_assistant,
+        f"In the repository {gitlab_repo_link} do two things, in this order. "
+        f"First create a branch called {branch_name} and do not name a start branch. "
+        f"Then create the file src/main/java/testDirectory/{file_name} with the content "
+        f"'// {class_name}' in the same repository, and do not pass any branch to the "
+        "create_file tool. Pass the repository URL as repo_link to both tools.",
+        minimal_response=False,
+    )
+
+    # Both tools must appear in the trace (matched by display name, e.g. "create branch")
+    assert_tool_triggered((GitTool.CREATE_BRANCH, GitTool.CREATE_FILE), triggered_tools)
+    assert_that(
+        git_utils.branch_exists(branch_name),
+        equal_to(True),
+        f"Branch {branch_name} was not created",
+    )
+    assert_that(
+        git_utils.file_exists(file_name, branch_name),
+        equal_to(True),
+        f"File {file_name} is not on the branch created in the chat",
+    )
+    assert_that(
+        git_utils.file_exists(file_name, SEED_TARGET_BRANCH),
+        equal_to(False),
+        f"File {file_name} was written to the default branch",
+    )
+    assert_that(
+        git_utils.changed_files_against(SEED_TARGET_BRANCH, branch_name),
+        equal_to([f"src/main/java/testDirectory/{file_name}"]),
+        "The new branch holds changes beyond the file, so it did not start from the default branch",
+    )

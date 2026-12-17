@@ -24,6 +24,10 @@ from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    RESETS_ON_SAVE_NOTE,
+    RESETS_ON_SAVE_NOTE_PATTERN,
+)
 
 
 class MemberBudgetOverrideModalPage(BasePage):
@@ -68,17 +72,30 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @property
     def use_project_allocation_button(self):
-        """The modal's single footer 'Use project allocation' action."""
+        """The footer 'Use project allocation' action that resets every overridden category."""
         return self.dialog.get_by_role("button", name="Use project allocation")
 
     @property
     def undo_button(self):
-        """The footer action once 'Use project allocation' is pending (reads 'Undo')."""
+        """The same footer action, labelled 'Undo' while the reset is pending."""
         return self.dialog.get_by_role("button", name="Undo")
+
+    @property
+    def resets_on_save_note(self):
+        """Note listing the categories that return to the project allocation on save."""
+        return self.dialog.get_by_text(RESETS_ON_SAVE_NOTE_PATTERN)
 
     def category_hard_limit_input(self, category: str):
         """Hard limit input of one budget category (``platform``, ``cli`` or ``premium_models``)."""
         return self.dialog.locator(f"[id='{category}-max-budget']")
+
+    def category_card(self, label: str):
+        """One category's card (e.g. 'Platform', 'CLI'), resolved from its heading.
+
+        The card is the nearest grid ancestor of the category heading.
+        """
+        heading = self.dialog.get_by_role("heading", name=label, exact=True)
+        return heading.locator("xpath=ancestor::div[contains(@class, 'grid')][1]")
 
     def category_soft_limit_input(self, category: str):
         """Soft limit input of one budget category (``platform``, ``cli`` or ``premium_models``)."""
@@ -94,7 +111,7 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @step
     def use_project_allocation(self):
-        """Click the footer 'Use project allocation' to stage dropping every fixed override."""
+        """Click the footer 'Use project allocation': every overridden category is reset on save."""
         self.use_project_allocation_button.click()
         return self
 
@@ -108,6 +125,14 @@ class MemberBudgetOverrideModalPage(BasePage):
     def set_category_hard_limit(self, category: str, value: float):
         """Enter the hard limit of one budget category."""
         self.category_hard_limit_input(category).fill(f"{value:g}")
+        return self
+
+    @step
+    def set_hard_limit_for(self, label: str, value: float):
+        """Type a hard limit into one category's card."""
+        self.category_card(label).get_by_role("textbox", name="Hard Limit").fill(
+            str(value)
+        )
         return self
 
     @step
@@ -165,7 +190,7 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @step
     def should_mark_category_as_using_project_allocation(self):
-        """Verify the category is pending 'use project allocation' (action toggled to 'Undo')."""
+        """Verify the reset is pending: the footer action reads 'Undo'."""
         expect(self.undo_button).to_be_visible()
         expect(self.use_project_allocation_button).to_have_count(0)
         return self
@@ -233,12 +258,10 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
-    def should_show_reset_note(self, categories: str):
-        """Verify the note naming the categories that return to the project allocation."""
-        expect(
-            self.dialog.get_by_text(
-                f"{categories} will return to the project allocation when you save. "
-                "Final limits are confirmed after saving."
-            )
-        ).to_be_visible()
+    def should_note_reset_on_save_of(self, categories: str):
+        """Verify the note is shown and names exactly ``categories`` (e.g. 'Platform and CLI')."""
+        expect(self.resets_on_save_note).to_be_visible()
+        expect(self.resets_on_save_note).to_have_text(
+            RESETS_ON_SAVE_NOTE.format(categories=categories)
+        )
         return self

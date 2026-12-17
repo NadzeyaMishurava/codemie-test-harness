@@ -105,6 +105,9 @@ class WorkflowYamlModel(BaseModel):
     # When true, a save is rejected for every reachable state with no input contract.
     require_input_contracts: Optional[bool] = None
     enable_summarization_node: Optional[bool] = None
+    # Workflow-level retry policy: {initial_interval, backoff_factor, max_interval, max_attempts};
+    # a state's own retry_policy overrides it.
+    retry_policy: Optional[dict] = None
     custom_nodes: List[CustomNodeModel] = Field(default_factory=list)
     tools: List[ToolModel] = Field(default_factory=list)
     assistants: List[AssistantModel] = Field(default_factory=list)

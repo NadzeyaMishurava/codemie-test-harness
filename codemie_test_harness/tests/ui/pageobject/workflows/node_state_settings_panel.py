@@ -28,10 +28,20 @@ Runtime validation (frontend): ContractFields.tsx select id
 ``node_runtime_validation_select``, shown only while runtime contract checks are on and a
 check runs on the node (CommonStateFields.tsx); its help is the "More information" button
 next to the label (Select.tsx, TooltipButton.tsx ``data-tooltip-content``).
+
+Retry Policy (frontend): CommonStateFields.tsx, the "Retry Policy" accordion (collapsed
+by default) with the Attempts input ``name="retry_policy.max_attempts"``; an empty input's
+placeholder is the workflow-level Max Attempts, or 10 when the workflow sets none.
+
+Transform mappings (frontend): MappingBuilder.tsx / MappingRow.tsx, each mapping row starts
+collapsed behind a "Toggle <output field>" button; a constant mapping shows its value in the
+"Constant Value" field (StructuredValueField.tsx): a saved list or object in a multi-line
+box as ``JSON.stringify(value, null, 2)``, any other value in a single-line text input.
 """
 
+import json
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
@@ -156,9 +166,35 @@ class NodeStateSettingsPanel(BasePage):
         return self.config_panel.get_by_text(REQUIRED_FIELD_ERROR, exact=True)
 
     @property
+    def retry_policy_header(self) -> Locator:
+        """Header of the 'Retry Policy' accordion (an accordion link on Assistant, a
+        button on Custom, Tool and Sub-workflow panels)."""
+        return self.config_panel.get_by_text("Retry Policy", exact=True)
+
+    @property
+    def retry_attempts_input(self) -> Locator:
+        """'Attempts' number input of the Retry Policy accordion."""
+        return self.config_panel.locator('input[name="retry_policy.max_attempts"]')
+
+    @property
     def save_button(self) -> Locator:
         """Save button in the footer of the node configuration panel."""
         return self.config_panel.get_by_role("button", name="Save")
+
+    @property
+    def constant_value_field(self) -> Locator:
+        """'Constant Value' control of the expanded constant mapping row (textarea in JSON
+        mode, single-line input otherwise)."""
+        return self.config_panel.get_by_label("Constant Value")
+
+    @property
+    def node_save_button(self) -> Locator:
+        """Exact-name Save button of the panel footer (not 'Save validation')."""
+        return self.config_panel.get_by_role("button", name="Save", exact=True)
+
+    def mapping_row_toggle(self, output_field: str) -> Locator:
+        """Expand/collapse button of the Transform mapping row of ``output_field``."""
+        return self.config_panel.get_by_role("button", name=f"Toggle {output_field}")
 
     def node_section_header(self, title: str) -> Locator:
         """Accordion header of the node-specific configuration section (e.g. 'Tool Configuration')."""
@@ -200,9 +236,46 @@ class NodeStateSettingsPanel(BasePage):
         return self
 
     @step
+    def expand_retry_policy(self):
+        """Expand the collapsed 'Retry Policy' accordion and wait for its Attempts input."""
+        self.retry_policy_header.click()
+        expect(self.retry_attempts_input).to_be_visible()
+        return self
+
+    @step
     def click_save(self):
         """Click Save in the node configuration panel footer."""
         self.save_button.click()
+        return self
+
+    @step
+    def expand_mapping_row(self, output_field: str):
+        """Expand the collapsed Transform mapping row of ``output_field`` and wait for its
+        'Constant Value' field."""
+        toggle = self.mapping_row_toggle(output_field)
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(self.constant_value_field).to_be_visible()
+        return self
+
+    @step
+    def fill_constant_value(self, text: str):
+        """Replace the text of the 'Constant Value' field."""
+        self.constant_value_field.fill(text)
+        expect(self.constant_value_field).to_have_value(text)
+        return self
+
+    @step
+    def save_node(self):
+        """Click the panel's Save and verify the panel closed (the node was accepted)."""
+        self.node_save_button.click()
+        expect(self.config_panel).to_be_hidden()
+        return self
+
+    @step
+    def click_node_save(self):
+        """Click the panel's Save without expecting it to close."""
+        self.node_save_button.click()
         return self
 
     # ==============================================
@@ -250,6 +323,14 @@ class NodeStateSettingsPanel(BasePage):
     def should_have_output_schema_value(self, value: str):
         """Verify the Output contract textarea is shown with ``value``."""
         expect(self.output_schema_textarea).to_have_value(value)
+        return self
+
+    @step
+    def should_have_retry_attempts(self, value: str, placeholder: str):
+        """Verify the Retry Policy Attempts input shows ``value`` ("" when empty) and
+        ``placeholder``."""
+        expect(self.retry_attempts_input).to_have_value(value)
+        expect(self.retry_attempts_input).to_have_attribute("placeholder", placeholder)
         return self
 
     @step
@@ -346,6 +427,38 @@ class NodeStateSettingsPanel(BasePage):
     def should_show_required_field_error(self):
         """Verify the 'Field is required' message appears under the missing required config field."""
         expect(self.required_field_errors).to_have_count(1)
+        return self
+
+    @step
+    def should_show_constant_value_as_json(self, value: Any):
+        """Verify 'Constant Value' is the multi-line JSON box holding ``value`` pretty-printed
+        with a 2-space indent (``JSON.stringify(value, null, 2)``), not '[object Object]'."""
+        field = self.constant_value_field
+        expect(field.and_(self.page.locator("textarea"))).to_be_visible()
+        expect(field).to_have_value(json.dumps(value, indent=2))
+        expect(field).not_to_have_value(re.compile(re.escape("[object Object]")))
+        return self
+
+    @step
+    def should_show_constant_value_as_text_input(self, text: str):
+        """Verify 'Constant Value' is the single-line text input (not the JSON box) showing
+        ``text``."""
+        field = self.constant_value_field
+        expect(field.and_(self.page.locator('input[type="text"]'))).to_be_visible()
+        expect(self.config_panel.locator("textarea").and_(field)).to_have_count(0)
+        expect(field).to_have_value(text)
+        return self
+
+    @step
+    def should_show_constant_value_error(self, message: str):
+        """Verify the validation ``message`` is shown in the panel under 'Constant Value'."""
+        expect(self.config_panel.get_by_text(message, exact=True)).to_be_visible()
+        return self
+
+    @step
+    def should_have_no_constant_value_error(self, message: str):
+        """Verify the validation ``message`` is not shown in the panel."""
+        expect(self.config_panel.get_by_text(message, exact=True)).to_have_count(0)
         return self
 
     @step

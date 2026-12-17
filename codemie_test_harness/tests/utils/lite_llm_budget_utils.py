@@ -556,6 +556,29 @@ class LiteLLMBudgetUtils:
             f"{sorted({*key_aliases, *customers})}"
         )
 
+    def wait_for_no_charge(
+        self,
+        before: dict[str, float],
+        key_aliases: dict[str, str],
+        customers: dict[str, str],
+    ) -> None:
+        """Fail as soon as the spend of any label grew since ``before``.
+
+        LiteLLM writes spend in batches, so a read right after a request proves nothing:
+        this polls for the grace window ``wait_for_charged_sources`` waits after the first
+        growth, plus one poll interval, and returns when nothing grew in that time.
+        """
+        deadline = time.monotonic() + _CHARGE_GRACE + _SPENDING_POLL_INTERVAL
+        while True:
+            grown = self._grown(before, self.get_spends(key_aliases, customers))
+            if grown:
+                raise AssertionError(
+                    f"Unexpected spend growth on {sorted(grown)} since {before}"
+                )
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(_SPENDING_POLL_INTERVAL)
+
     @staticmethod
     def _grown(before: dict[str, float], now: dict[str, float]) -> set[str]:
         return {
