@@ -15,14 +15,14 @@
 """Fixtures for the hosted application UI tests.
 
 The signed-in UI user owns the applications: they are created through the API and deleted
-through the API after the test.
+through the API after the test. ``ui_owner_apps``, ``ui_project``, ``ui_live_app`` and
+``ui_new_app_name`` are in ``tests/ui/conftest.py``, because chat tests use them too.
 """
 
 from types import SimpleNamespace
 
 import pytest
 
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     html_artifact,
 )
@@ -30,9 +30,6 @@ from codemie_test_harness.tests.test_data.hosted_application_category_test_data 
     CATEGORY_APP_LABELS,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.hosted_application_utils import (
-    HostedApplicationUtils,
-)
 
 
 @pytest.fixture(autouse=True)
@@ -45,30 +42,6 @@ def allow_local_network_access(context):
     granting the permission is the test's answer to that prompt.
     """
     context.grant_permissions(["local-network-access"])
-
-
-@pytest.fixture
-def ui_owner_apps(client):
-    """Hosted-application helper of the signed-in UI user; deletes what the test created."""
-    apps = HostedApplicationUtils(client)
-    yield apps
-    apps.cleanup()
-
-
-@pytest.fixture
-def ui_project(client):
-    """Project the UI user creates applications in: the test project when the user has it."""
-    applications = client.users.about_me().applications
-    return PROJECT if PROJECT in applications else applications[0]
-
-
-@pytest.fixture
-def ui_live_app(ui_owner_apps, ui_project):
-    """An application of the UI user with a live HTML version. Yields ``(application, artifact)``."""
-    artifact = html_artifact()
-    app = ui_owner_apps.create_app(ui_project)
-    ui_owner_apps.go_live(app.id, artifact)
-    return ui_owner_apps.get_app(app.id), artifact
 
 
 @pytest.fixture
@@ -94,17 +67,6 @@ def ui_unreleased_app(ui_owner_apps, ui_project):
 PUBLISHED_IN_COLLECTION = {"mine": (), "marketplace": ("alpha", "beta", "both")}
 # The ones that collection does not list while no category is selected.
 UNLISTED_IN_COLLECTION = {"mine": (), "marketplace": ("plain",)}
-
-
-@pytest.fixture
-def ui_new_app_name(ui_owner_apps):
-    """A name for an application the test creates through the browser.
-
-    After the test, an application of that name is found and deleted through the API.
-    """
-    name = get_random_name()
-    yield name
-    ui_owner_apps.adopt(name)
 
 
 @pytest.fixture

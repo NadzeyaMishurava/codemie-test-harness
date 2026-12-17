@@ -17,10 +17,13 @@ Agent workspace browser popup (chat header "Browse files" button).
 
 Lists the files of the chat's workspace and offers "Download all", which saves the
 whole workspace as one archive. Also reads the saved archive and asserts on it, so
-tests never touch raw Playwright or zip APIs.
+tests never touch raw Playwright or zip APIs. For an account that can create hosted
+applications it also lists the "Workspace root" and one entry per folder, and offers a
+send action on the root, on each folder and on each HTML file.
 """
 
 import hashlib
+import re
 from pathlib import Path
 
 from hamcrest import assert_that, equal_to, has_item, is_, is_not
@@ -28,6 +31,9 @@ from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.chats.hosted_send_dialog import (
+    HostedSendDialog,
+)
 from codemie_test_harness.tests.ui.test_data.workspace_download_test_data import (
     WORKSPACE_ARCHIVE_NAME,
     WORKSPACE_POPUP_TITLE,
@@ -65,6 +71,16 @@ class WorkspaceBrowserPopup(BasePage):
         return self.file_list.locator("button[title]:has(code)")
 
     @property
+    def send_buttons(self) -> Locator:
+        """Every send-to-hosted-applications button of the list: the root, folders and HTML files."""
+        return self.file_list.locator('[data-testid^="send-to-hosted-"]')
+
+    @property
+    def workspace_root_entry(self) -> Locator:
+        """The "Workspace root" entry of the list."""
+        return self.file_list.get_by_text("Workspace root", exact=True)
+
+    @property
     def empty_state(self) -> Locator:
         """The "No files found." text shown for an empty workspace."""
         return self.file_list.get_by_text("No files found.")
@@ -83,6 +99,16 @@ class WorkspaceBrowserPopup(BasePage):
         """Row of the file with exactly this path; the shown name may be cut, the title holds it whole."""
         return self.file_rows.and_(self.file_list.get_by_title(path, exact=True))
 
+    def folder_entry(self, folder: str) -> Locator:
+        """Entry of the folder with exactly this path."""
+        return self.file_list.locator("span.break-all").filter(
+            has_text=re.compile(rf"^{re.escape(folder)}$")
+        )
+
+    def send_button(self, target: str) -> Locator:
+        """Send button of the workspace root (``root``), of a folder or of an HTML file, by workspace path."""
+        return self.file_list.locator(f'[data-testid="send-to-hosted-{target}"]')
+
     # ====================
     # ACTIONS
     # ====================
@@ -93,6 +119,12 @@ class WorkspaceBrowserPopup(BasePage):
         self.close_button.click()
         expect(self.dialog).to_be_hidden()
         return self
+
+    @step
+    def open_send_dialog(self, target: str) -> HostedSendDialog:
+        """Press the send button of the root (``root``), a folder or an HTML file and open its dialog."""
+        self.send_button(target).click()
+        return HostedSendDialog(self.page).should_be_open()
 
     @step
     def download_all(self) -> WorkspaceArchive:
@@ -136,6 +168,21 @@ class WorkspaceBrowserPopup(BasePage):
     def should_list_file(self, path: str, timeout: int = 30000):
         """Verify the workspace lists a file with this path (a root-level file's path is its name)."""
         expect(self.file_row(path)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_list_workspace_root_and_folder(self, folder: str):
+        """Verify the list shows the "Workspace root" entry and an entry for this folder."""
+        expect(self.workspace_root_entry).to_be_visible()
+        expect(self.folder_entry(folder)).to_be_visible()
+        return self
+
+    @step
+    def should_offer_send_exactly_on(self, targets: list[str]):
+        """Verify the send action is offered on these targets and on no other row or entry."""
+        expect(self.send_buttons).to_have_count(len(targets))
+        for target in targets:
+            expect(self.send_button(target)).to_be_visible()
         return self
 
     @step

@@ -28,6 +28,7 @@ from codemie_sdk.models.hosted_application import (
     HostedApplication,
     HostedApplicationVersion,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from hamcrest import assert_that, empty, equal_to, is_not
 from requests import HTTPError
@@ -145,6 +146,45 @@ class HostedApplicationUtils(BaseUtils):
         )
         self._app_ids.append(app.id)
         return app
+
+    def track(self, app_id: str) -> None:
+        """Delete this application in ``cleanup``, for one made outside ``create_app`` (a workspace send)."""
+        if app_id not in self._app_ids:
+            self._app_ids.append(app_id)
+
+    def send_workspace(
+        self,
+        conversation_id: str,
+        mode: str,
+        paths: list[str],
+        folder: str = "",
+        project: Optional[str] = None,
+        app_id: Optional[str] = None,
+        name: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> HostedApplicationWorkspaceSend:
+        """Send files of a chat workspace as a new application in ``project``, or as a new version of ``app_id``.
+
+        An application the send creates is deleted in ``cleanup``.
+        """
+        new_app = None
+        if app_id is None:
+            new_app = {
+                "name": name or get_random_name(),
+                "description": "Application created by an automated test",
+                "project": project,
+            }
+        sent = self.service.send_workspace_artifact(
+            conversation_id,
+            mode,
+            paths,
+            folder=folder,
+            new_app=new_app,
+            app_id=app_id,
+            idempotency_key=idempotency_key,
+        )
+        self.track(sent.app_id)
+        return sent
 
     def update_categories(
         self, app_id: str, categories: list[str]
@@ -282,6 +322,18 @@ class HostedApplicationUtils(BaseUtils):
                 disposition=disposition,
                 content=content,
             )
+
+    def download_accepted_original(
+        self, app_id: str, version_id: str
+    ) -> DownloadedOriginal:
+        """Wait until the version is accepted, the state its original is served in, then download it."""
+        settled = self.wait_for_version(app_id, version_id)
+        assert_that(
+            settled.validation_state,
+            equal_to("accepted"),
+            "the version is accepted, so its original is served",
+        )
+        return self.download_original(app_id, version_id)
 
     def activate(self, app_id: str, version_id: str) -> HostedApplication:
         return self.service.activate(app_id, version_id, self.get_app(app_id).etag)

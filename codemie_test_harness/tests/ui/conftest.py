@@ -38,9 +38,18 @@ from codemie_test_harness.tests.ui.test_data.mcp_catalog_test_data import (
 from codemie_test_harness.tests.ui.test_data.workspace_download_test_data import (
     WORKSPACE_ASSISTANT_SYSTEM_PROMPT,
 )
+from codemie_test_harness.tests.test_data.hosted_application_test_data import (
+    html_artifact,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
+from codemie_test_harness.tests.utils.hosted_application_utils import (
+    HostedApplicationUtils,
+)
+from codemie_test_harness.tests.utils.hosted_workspace_send_utils import (
+    ChatWorkspaceSeeder,
+)
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.marketplace_management_utils import (
     personal_project_of,
@@ -377,6 +386,146 @@ def open_workspace_chat(page, workspace_assistant):
             get_client().conversations.delete(chat_id)
         except Exception as e:
             logger.warning(f"Failed to delete conversation {chat_id}: {e}")
+
+
+@pytest.fixture
+def ui_owner_apps(client):
+    """Hosted-application helper of the signed-in UI user; deletes what the test created."""
+    apps = HostedApplicationUtils(client)
+    yield apps
+    apps.cleanup()
+
+
+@pytest.fixture
+def ui_project(client):
+    """Project the UI user creates applications in: the test project when the user has it."""
+    applications = client.users.about_me().applications
+    return PROJECT if PROJECT in applications else applications[0]
+
+
+@pytest.fixture
+def ui_live_app(ui_owner_apps, ui_project):
+    """An application of the UI user with a live HTML version. Yields ``(application, artifact)``."""
+    artifact = html_artifact()
+    app = ui_owner_apps.create_app(ui_project)
+    ui_owner_apps.go_live(app.id, artifact)
+    return ui_owner_apps.get_app(app.id), artifact
+
+
+@pytest.fixture
+def ui_new_app_name(ui_owner_apps):
+    """A name for an application the test creates through the browser.
+
+    After the test, an application of that name is found and deleted through the API.
+    """
+    name = get_random_name()
+    yield name
+    ui_owner_apps.adopt(name)
+
+
+@pytest.fixture
+def workspace_chat_seeder(client):
+    """Seeder of chat workspaces of the signed-in UI user; deletes the conversations it created."""
+    seeder = ChatWorkspaceSeeder(client)
+    yield seeder
+    seeder.cleanup()
+
+
+@pytest.fixture
+def open_seeded_workspace_chat(page, workspace_assistant, workspace_chat_seeder):
+    """Factory ``(files, uploads) -> ChatPage``: a chat of the workspace assistant, opened in the UI.
+
+    The chat is seeded through the API with one user message (no model turn), so its workspace
+    holds exactly ``files`` (workspace path -> text) and ``uploads`` (file name -> text, the
+    chat's own uploads). The Guided Tour that can cover a fresh chat page is closed.
+    """
+
+    def _open(files=None, uploads=None) -> ChatPage:
+        chat = workspace_chat_seeder.seed(files, uploads, workspace_assistant.id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    return _open
+
+
+@pytest.fixture
+def open_seeded_chat_of(page, workspace_chat_seeder):
+    """Factory ``(assistant_id, files) -> ChatPage``: a seeded chat with any assistant, opened in the UI."""
+
+    def _open(assistant_id: str, files=None) -> ChatPage:
+        chat = workspace_chat_seeder.seed(files, assistant_id=assistant_id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    return _open
+
+
+@pytest.fixture
+def ai_run_chatbot(client):
+    """The seeded system assistant "AI/Run Chatbot", found in the marketplace scope.
+
+    Tests only chat with it; it is never changed or deleted.
+    """
+    assistants = client.assistants.list(
+        filters={"search": AssistantNames.AI_RUN_CHATBOT},
+        per_page=200,
+        scope="marketplace",
+    )
+    chatbot = next(
+        (a for a in assistants if a.name == AssistantNames.AI_RUN_CHATBOT), None
+    )
+    if chatbot is None:
+        pytest.skip(
+            f"The stand has no seeded assistant {AssistantNames.AI_RUN_CHATBOT}"
+        )
+    return chatbot
+
+
+@pytest.fixture
+def isolated_owner_apps(isolated_user):
+    """Hosted-application helper of ``isolated_user``; deletes what the test created."""
+    apps = HostedApplicationUtils(isolated_user.client)
+    yield apps
+    apps.cleanup()
+
+
+@pytest.fixture
+def isolated_new_app_name(isolated_owner_apps):
+    """A name for an application ``isolated_user`` sends through the browser.
+
+    After the test, an application of that name is found and deleted through the API.
+    """
+    name = get_random_name()
+    yield name
+    isolated_owner_apps.adopt(name)
+
+
+@pytest.fixture
+def open_isolated_seeded_chat(page, isolated_user, isolated_assistant):
+    """Factory ``(files) -> ChatPage``: a seeded chat of ``isolated_user``, for a test signed in as it.
+
+    Use it with ``@pytest.mark.ui_login_as("isolated_user")``. The assistant is one of
+    ``isolated_user``, and the conversations are deleted before it.
+    """
+    seeder = ChatWorkspaceSeeder(isolated_user.client)
+    assistant = isolated_assistant()
+
+    def _open(files=None) -> ChatPage:
+        chat = seeder.seed(files, assistant_id=assistant.id)
+        return (
+            ChatPage(page)
+            .open_conversation(chat.conversation_id)
+            .dismiss_guided_tour_if_shown()
+        )
+
+    yield _open
+    seeder.cleanup()
 
 
 def pytest_sessionfinish(session):

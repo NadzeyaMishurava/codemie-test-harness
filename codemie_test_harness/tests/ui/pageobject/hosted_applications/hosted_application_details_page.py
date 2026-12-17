@@ -172,6 +172,60 @@ class HostedApplicationDetailsPage(HostedPageBase):
         return self
 
     @step
+    def should_be_on_an_application_details_route(self):
+        """The details page of some application is open, as after a send from a chat."""
+        expect(self.page).to_have_url(re.compile(r"/apps/[0-9a-fA-F-]{36}/?$"))
+        return self
+
+    @step
+    def should_show_application_name(self, name: str):
+        """The page header names the application."""
+        expect(self.page.get_by_role("heading", name=name, level=1)).to_be_visible()
+        return self
+
+    @step
+    def should_list_versions(self, count: int):
+        """The Versions section counts this many versions."""
+        label = "1 version" if count == 1 else f"{count} versions"
+        expect(self.page.get_by_text(label, exact=True)).to_be_visible()
+        return self
+
+    def version_card(self, sequence: int) -> Locator:
+        """The card of one version, by its sequence number."""
+        return self.page.get_by_role("article", name=f"Version {sequence}", exact=True)
+
+    @step
+    def should_list_version(self, sequence: int):
+        """The version with this sequence number is listed."""
+        expect(self.version_card(sequence)).to_be_visible()
+        return self
+
+    @step
+    def should_have_no_active_version(self):
+        """Nothing is live: the overview says there is no active version yet."""
+        expect(
+            self.page.get_by_text("No active version yet", exact=True)
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_have_live_version(self, sequence: int):
+        """The version with this sequence number carries the Active tag."""
+        expect(
+            self.version_card(sequence).get_by_text("Active", exact=True)
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_not_have_live_version(self, sequence: int):
+        """The version with this sequence number is listed without the Active tag."""
+        expect(self.version_card(sequence)).to_be_visible()
+        expect(
+            self.version_card(sequence).get_by_text("Active", exact=True)
+        ).to_have_count(0)
+        return self
+
+    @step
     def should_show_upload_dialog(self):
         """The upload dialog is open."""
         expect(self.upload_dialog_heading).to_be_visible()
