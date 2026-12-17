@@ -66,6 +66,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.cli_gate_utils import Batch, make_batch
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.logger_util import setup_logger
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 logger = setup_logger(__name__)
 
@@ -288,10 +289,18 @@ def wait_for_session_row(
         PRESENCE_TIMEOUT_S,
         _ROW_POLL_S,
     )
+    # On a miss, show where the session landed without the filters: an empty list means
+    # the rollup is behind, a row with other routing means the session went elsewhere.
+    unfiltered = (
+        [routing_of(row) for row in session_rows(api, session_id, repo)]
+        if filters and not rows
+        else None
+    )
     assert_that(
         rows,
         has_length(1),
-        f"session {session_id} was not listed for filters {filters} within {PRESENCE_TIMEOUT_S}s",
+        f"session {session_id} was not listed for filters {filters} within {PRESENCE_TIMEOUT_S}s"
+        f" (listed without filters as: {unfiltered})",
     )
     return rows[0]
 
@@ -436,9 +445,15 @@ class CorporateList:
 # ── Waiting for an account change to be active ──────────────────────────────────
 
 
-def wait_until_profile(client: CodeMieClient, matches, what: str) -> None:
+def wait_until_profile(
+    client: CodeMieClient, matches, what: str, changed_at: float | None = None
+) -> None:
     """Wait until several consecutive profile reads (GET /v1/user, each possibly served by another
     replica) satisfy `matches(profile)`; fails naming `what` otherwise.
+
+    A streak can still be served by fresh pods only while another pod keeps the old user, so a
+    caller that knows when the account changed passes ``changed_at`` (``time.monotonic()`` right
+    after the change returned): the wait then also lasts until the auth-cache TTL has run out.
 
     The profile is read raw: the SDK's `about_me()` model drops user_type, is_maintainer and
     is_auditor, the fields these waits are about."""
@@ -462,6 +477,8 @@ def wait_until_profile(client: CodeMieClient, matches, what: str) -> None:
         greater_than_or_equal_to(_PROFILE_STREAK),
         f"{what} did not become effective on every replica",
     )
+    if changed_at is not None:
+        wait_until_auth_cache_expired(changed_at)
 
 
 # ── Disposable users, projects and repository registrations ─────────────────────
@@ -520,9 +537,16 @@ class Provisioner:
         for member in members:
             self._user_utils.assign_user_to_project(member.user_id, name)
         if members:
+            # Ingest checks the sender's project access against the cached profile, not the
+            # database that GET /v1/projects reads; until every replica's profile lists the
+            # project, a session is routed to the default project as linked_project_unavailable.
             in_parallel(
                 *(
-                    lambda member=member: wait_until_accessible(member.client, [name])
+                    lambda member=member: wait_until_profile(
+                        member.client,
+                        lambda profile: name in profile["applications"],
+                        f"membership of {name}",
+                    )
                     for member in members
                 )
             )

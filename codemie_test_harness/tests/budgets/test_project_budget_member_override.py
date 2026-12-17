@@ -2107,7 +2107,6 @@ def test_project_admin_overrides_and_clears_member_allocation(
 
 
 @pytest.mark.budget
-@pytest.mark.not_for_parallel_run
 @pytest.mark.parametrize(
     "method_name, extra_args", DENIED_MUTATIONS, ids=DENIED_MUTATION_IDS
 )

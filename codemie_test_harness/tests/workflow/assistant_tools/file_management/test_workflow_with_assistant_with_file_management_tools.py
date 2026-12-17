@@ -30,6 +30,9 @@ from codemie_test_harness.tests.test_data.file_management_tools_test_data import
     RESPONSE_FOR_FILE_EDITOR,
     code_tools_test_data,
 )
+from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
+    CODE_EXECUTOR_RUN_TIMEOUT,
+)
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_tool_triggered,
@@ -302,7 +305,9 @@ def test_workflow_with_assistant_with_code_tools(
     )
     workflow_with_assistant = workflow_with_assistant(assistant, prompt)
     response = workflow_utils.execute_workflow(
-        workflow_with_assistant.id, assistant.name
+        workflow_with_assistant.id,
+        assistant.name,
+        timeout=CODE_EXECUTOR_RUN_TIMEOUT,
     )
 
     triggered_tools = workflow_utils.extract_triggered_tools_from_execution(

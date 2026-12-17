@@ -35,6 +35,7 @@ from codemie_test_harness.tests.ui.test_data.budget_delete_ui_test_data import (
 )
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.ui
 @pytest.mark.parametrize("acting_credentials", ["maintainer"], indirect=True)

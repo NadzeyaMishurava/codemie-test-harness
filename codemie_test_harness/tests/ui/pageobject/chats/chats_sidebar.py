@@ -129,6 +129,27 @@ class ChatsSidebar(BasePage):
             f'span[title*="{assistant_name}"]'
         ).locator("..")
 
+    # ==================== RECENT ASSISTANT ENTRIES ====================
+    # The entry rows of the current frontend: the start button is labelled
+    # "Start new chat with <name>", the name sits in span#sidebar-assistant-name-<id> and the
+    # icon image carries the name as its alt. The rows have no title attribute.
+
+    def recent_assistant_start_button(self, assistant_name: str) -> Locator:
+        """Button of the Recent Assistants entry named ``assistant_name`` (full name)."""
+        return self.assistants_content.get_by_role(
+            "button", name=f"Start new chat with {assistant_name}", exact=True
+        )
+
+    def recent_assistant_name_text(self, assistant_name: str) -> Locator:
+        """Name text of the Recent Assistants entry named ``assistant_name``."""
+        return self.assistants_content.locator(
+            'span[id^="sidebar-assistant-name-"]'
+        ).filter(has_text=re.compile(rf"^\s*{re.escape(assistant_name)}\s*$"))
+
+    def recent_assistant_icon(self, assistant_name: str) -> Locator:
+        """Icon image of the Recent Assistants entry named ``assistant_name``."""
+        return self.recent_assistant_start_button(assistant_name).locator("img")
+
     # ==================== EXPLORE ASSISTANTS ====================
 
     @property
@@ -370,6 +391,12 @@ class ChatsSidebar(BasePage):
         return self
 
     @step
+    def open_recent_assistant(self, assistant_name: str):
+        """Start a new chat with the assistant by its Recent Assistants entry."""
+        self.recent_assistant_start_button(assistant_name).click()
+        return self
+
+    @step
     def click_assistant_menu(self, assistant_name: str = None):
         """Click the menu button for a specific assistant or the first one."""
         if assistant_name:
@@ -517,6 +544,29 @@ class ChatsSidebar(BasePage):
         """Verify that a specific assistant is visible."""
         assistant = self.get_assistant_by_name(assistant_name)
         expect(assistant).to_be_visible()
+        return self
+
+    @step
+    def should_show_recent_assistant_with_bundled_icon(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that the Recent Assistants entry carries the assistant's full name and the
+        app's own bundled icon, not a shortened name with a generated initials avatar.
+
+        The name must match exactly (a ``FAQ`` entry does not satisfy ``AI/Run FAQ``). The
+        icon src names the bundled file (``<stem>-<hash>.<ext>``), is neither the external
+        host nor a ``data:`` URL, and the image is decoded."""
+        expect(self.recent_assistant_name_text(assistant_name)).to_be_visible()
+        icon = self.recent_assistant_icon(assistant_name)
+        expect(icon).to_be_visible()
+        expect(icon).to_have_attribute("alt", assistant_name)
+        expect(icon).to_have_attribute(
+            "src",
+            re.compile(rf"^(?!data:)(?!.*github\.io).*{re.escape(icon_stem)}"),
+        )
+        self.page.wait_for_function(
+            "el => el.complete && el.naturalWidth > 0", arg=icon.element_handle()
+        )
         return self
 
     @step

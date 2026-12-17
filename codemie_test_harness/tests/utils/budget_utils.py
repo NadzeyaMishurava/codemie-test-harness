@@ -54,6 +54,22 @@ class BudgetUtils(BaseUtils):
     def get_budget_row_for_premium(self, email: str) -> dict | None:
         return self.get_budget_row_for_project(f"{email} (premium)")
 
+    def get_member_project_spending(
+        self, user_id: str, project_name: str, category: str = "platform"
+    ) -> float:
+        """The user's own ledger spending in the project's budget of the category, read now.
+
+        Reads the budget usage view of the user, so the caller must be allowed to view it (a
+        global admin is). A user has no row until the first request of that kind is charged,
+        so a missing row reads as 0.0.
+        """
+        label = f"{project_name}{_PROJECT_ROW_SUFFIX[category]}"
+        row = next(
+            (r for r in self.get_budget_usage(user_id) if r["project_name"] == label),
+            None,
+        )
+        return (row or {}).get("current_spending") or 0.0
+
     def wait_for_members_project_spending_above(
         self,
         user_ids: list[str],

@@ -29,6 +29,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
 logger = logging.getLogger(__name__)
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 @pytest.mark.enterprise
@@ -129,6 +130,7 @@ def test_admin_assigns_platform_budget_to_user(
     )
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 @pytest.mark.enterprise
@@ -224,6 +226,7 @@ def test_admin_assigns_cli_budget_to_user(
     )
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 @pytest.mark.enterprise
@@ -324,6 +327,7 @@ def test_admin_assigns_premium_budget_to_user(
     )
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 @pytest.mark.enterprise

@@ -35,14 +35,36 @@ import json
 import random
 
 import pytest
-from codemie_sdk.models.workflow import WorkflowMode, WorkflowCreateRequest
+from codemie_sdk.models.workflow import (
+    ExecutionStatus,
+    WorkflowCreateRequest,
+    WorkflowMode,
+)
+from codemie_sdk.models.workflow_state import WorkflowExecutionStatusEnum
 from hamcrest import (
+    all_of,
     assert_that,
     contains_string,
+    empty,
     equal_to,
+    has_length,
+    has_properties,
+    only_contains,
 )
 
 from codemie_test_harness.tests import PROJECT
+from codemie_test_harness.tests.test_data.workflow_iterator_test_data import (
+    EMPTY_COLLECT_STATE,
+    EMPTY_ITEM_STATE,
+    EMPTY_ITERATOR_FAIL_MESSAGE,
+    ON_EMPTY_FAIL,
+    RESULT_FINALIZER_STATE,
+    RUN_ERROR_STATE,
+    empty_iteration_workflow,
+)
+from codemie_test_harness.tests.test_data.workflow_runtime_contract_test_data import (
+    text_input,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.yaml_utils import (
     StateModel,
@@ -939,4 +961,104 @@ def test_iter_key_cannot_combine_with_switch(
     assert_that(
         "In 'states[0].next': 'iter_key' and 'switch' cannot be set at the same time"
         in error_details
+    )
+
+
+# @case workflow-iterator-stops-execution-when_TC_001
+@pytest.mark.sanity
+@pytest.mark.smoke
+@pytest.mark.workflow
+@pytest.mark.iterator
+@pytest.mark.api
+def test_empty_iterator_list_continues_to_downstream_state_and_finalizer(
+    workflow_utils, yaml_workflow
+):
+    """An empty iterator list with on_empty left unset skips the per-item chain and finishes the run.
+
+    The default is ``continue``: the run goes on to the state after the chain (``collect``)
+    and then to the result finalizer. A build without it ends the run SUCCEEDED right at the
+    iterator, with ``collect`` and the finalizer never run, so this test fails there.
+    """
+    workflow = yaml_workflow(empty_iteration_workflow())
+
+    execution_id = workflow_utils.start_execution(workflow.id, text_input())
+    execution = workflow_utils.wait_for_execution_to_stop_or_describe(
+        workflow.id, execution_id
+    )
+
+    assert_that(execution.status, equal_to(ExecutionStatus.SUCCEEDED))
+    assert_that(
+        workflow_utils.get_state_rows(workflow.id, execution_id, EMPTY_ITEM_STATE),
+        empty(),
+        "The per-item state runs for no item when the list is empty",
+    )
+    assert_that(
+        workflow_utils.get_state_rows(workflow.id, execution_id, EMPTY_COLLECT_STATE),
+        all_of(
+            has_length(1),
+            only_contains(has_properties(status=WorkflowExecutionStatusEnum.SUCCEEDED)),
+        ),
+        "The state after the iteration chain runs once on an empty list",
+    )
+    assert_that(
+        workflow_utils.get_state_rows(
+            workflow.id, execution_id, RESULT_FINALIZER_STATE
+        ),
+        all_of(
+            has_length(1),
+            only_contains(has_properties(status=WorkflowExecutionStatusEnum.SUCCEEDED)),
+        ),
+        "The result finalizer runs after the downstream state",
+    )
+
+
+# @case workflow-iterator-stops-execution-when_TC_001
+@pytest.mark.sanity
+@pytest.mark.smoke
+@pytest.mark.workflow
+@pytest.mark.iterator
+@pytest.mark.api
+def test_empty_iterator_list_with_on_empty_fail_fails_the_run(
+    workflow_utils, yaml_workflow
+):
+    """An empty iterator list with ``on_empty: fail`` fails the run at the iterator.
+
+    Neither the per-item chain nor the state after it runs, and the run's error row
+    carries the EmptyIteratorError message.
+    """
+    workflow = yaml_workflow(empty_iteration_workflow(on_empty=ON_EMPTY_FAIL))
+
+    execution_id = workflow_utils.start_execution(workflow.id, text_input())
+    execution = workflow_utils.wait_for_execution_to_stop_or_describe(
+        workflow.id, execution_id
+    )
+
+    assert_that(execution.status, equal_to(ExecutionStatus.FAILED))
+    assert_that(
+        workflow_utils.get_state_rows(workflow.id, execution_id, EMPTY_ITEM_STATE),
+        empty(),
+        "The per-item state runs for no item when the list is empty",
+    )
+    assert_that(
+        workflow_utils.get_state_rows(workflow.id, execution_id, EMPTY_COLLECT_STATE),
+        empty(),
+        "The state after the iteration chain does not run when the iterator fails",
+    )
+    error_rows = workflow_utils.get_state_rows(
+        workflow.id, execution_id, RUN_ERROR_STATE
+    )
+    assert_that(
+        error_rows,
+        all_of(
+            has_length(1),
+            only_contains(has_properties(status=WorkflowExecutionStatusEnum.FAILED)),
+        ),
+        "The run records one failed error row",
+    )
+    assert_that(
+        workflow_utils.get_state_row_output(
+            workflow.id, execution_id, error_rows[0].id
+        ),
+        contains_string(EMPTY_ITERATOR_FAIL_MESSAGE),
+        "The error row names the empty iterator and its on_empty: fail setting",
     )

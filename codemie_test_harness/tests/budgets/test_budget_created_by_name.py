@@ -37,6 +37,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 def test_created_by_name_resolves_across_admin_endpoints(

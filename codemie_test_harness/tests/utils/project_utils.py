@@ -14,17 +14,22 @@
 
 """Utility functions for project management tests."""
 
+import inspect
 import json
 import logging
 import time
+from functools import cache
 from typing import Callable, List, Optional
 from uuid import UUID
 
+import pytest
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
+from codemie_sdk.services.project import ProjectService
 from codemie_sdk.models.project import (
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
+    BulkSetDefaultResponse,
     CsvImportValidationResponse,
     PaginatedProjectListResponse,
     ProjectAllowedModelsResponse,
@@ -46,6 +51,28 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 _BUDGET_SPENDING_POLL_INTERVAL = 10
 _USERS_PER_PAGE = 100
 logger = logging.getLogger(__name__)
+
+
+@cache
+def sdk_lists_projects_by_ai_attribution() -> bool:
+    """Whether the installed SDK's `list_projects` accepts the `cli_analytics_enabled` filter.
+
+    Read once from the signature, so a test that needs the filter is skipped on an SDK release
+    that predates it and runs unchanged as soon as the installed SDK has the parameter."""
+    return (
+        "cli_analytics_enabled"
+        in inspect.signature(ProjectService.list_projects).parameters
+    )
+
+
+# Marker for the tests that send the `cli_analytics_enabled` list filter through the SDK.
+requires_ai_attribution_list_filter = pytest.mark.skipif(
+    not sdk_lists_projects_by_ai_attribution(),
+    reason=(
+        "installed codemie-sdk-python's list_projects has no cli_analytics_enabled; "
+        "needs the SDK release that includes it"
+    ),
+)
 
 
 class ProjectUtils(BaseUtils):
@@ -94,6 +121,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -108,15 +136,23 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution (CLI analytics)
+                setting matches; the setting is visible to the caller only for the projects in
+                their scope. None sends no filter
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids parameter.
-        optional_filters = (
-            {"cost_center_ids": cost_center_ids} if cost_center_ids else {}
-        )
+        # release that predates the cost_center_ids and cli_analytics_enabled parameters.
+        optional_filters = {
+            **({"cost_center_ids": cost_center_ids} if cost_center_ids else {}),
+            **(
+                {"cli_analytics_enabled": cli_analytics_enabled}
+                if cli_analytics_enabled is not None
+                else {}
+            ),
+        }
         return self.client.projects.list_projects(
             search=search,
             page=page,
@@ -139,8 +175,15 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
+        max_pages: Optional[int] = None,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
+
+        The walk is uncapped by default. A stand-wide list (thousands of projects on a shared
+        stand) takes one request per page, so a test that must stay fast scopes the call with
+        `search` or a filter and passes `max_pages` to fail fast instead of outlasting its
+        timeout.
 
         Args:
             search: Optional search string to filter projects by name
@@ -152,9 +195,15 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution setting matches
+            max_pages: Most pages the walk may request before it fails (None = no cap)
 
         Returns:
             All matching projects, collected across every page
+
+        Raises:
+            AssertionError: `max_pages` is given and the list needs more pages; the message
+                names the total the stand reported
         """
         page = 0
         all_projects: List[ProjectListItem] = []
@@ -169,11 +218,21 @@ class ProjectUtils(BaseUtils):
                 sort_by=sort_by,
                 sort_order=sort_order,
                 cost_center_ids=cost_center_ids,
+                cli_analytics_enabled=cli_analytics_enabled,
             )
             all_projects.extend(response.data)
-            if len(all_projects) >= response.pagination.total:
+            # An empty page ends the walk too: a total larger than the rows that exist would
+            # otherwise page forever.
+            if not response.data or len(all_projects) >= response.pagination.total:
                 break
             page += 1
+            if max_pages is not None and page >= max_pages:
+                raise AssertionError(
+                    f"list_all_projects needs more than {max_pages} pages of {per_page} "
+                    f"(total={response.pagination.total}, search={search!r}, "
+                    f"cli_analytics_enabled={cli_analytics_enabled!r}): scope the call "
+                    "or pass a larger max_pages"
+                )
         return all_projects
 
     def _project_category_budget(
@@ -226,6 +285,17 @@ class ProjectUtils(BaseUtils):
                 timeout,
             )
         return budget
+
+    def get_project_budget_spending(
+        self, project_name: str, budget_category: str
+    ) -> float:
+        """The project's current ledger spending of the budget category, read now.
+
+        A project holds no figure for a category until the first request of that kind is
+        charged, so a missing figure reads as 0.0 rather than as an error.
+        """
+        budget = self._project_category_budget(project_name, budget_category)
+        return 0.0 if budget is None else budget.current_spending
 
     def _users_holding_budget(self, budget_id: str, user_id: Optional[str]):
         """Users to inspect for a budget assignment.
@@ -455,6 +525,14 @@ class ProjectUtils(BaseUtils):
             project_name=project_name,
             user_id=user_id,
             is_project_admin=is_project_admin,
+        )
+
+    def set_default_for_members(
+        self, project_name: str, user_ids: List[str]
+    ) -> BulkSetDefaultResponse:
+        """Make the project the default project of these members (project admin route)."""
+        return self.client.projects.set_default_for_members(
+            project_name=project_name, user_ids=user_ids
         )
 
     def transfer_ownership(
@@ -708,6 +786,14 @@ class ProjectUtils(BaseUtils):
         except Exception as e:
             logger.warning(f"Failed to delete project {project_name}: {e}")
 
+    def delete_project_with_all_members_quietly(self, project_name: str) -> None:
+        """``delete_project_with_all_members`` for a finalizer: any failure is logged and
+        never masks the test's own result."""
+        try:
+            self.delete_project_with_all_members(project_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete project {project_name}: {e}")
+
     def delete_matching_projects(
         self, name_predicate: Callable[[str], bool], search: Optional[str] = None
     ) -> int:
@@ -765,11 +851,13 @@ class ProjectUtils(BaseUtils):
         self,
         project_name: str,
         users: list[BulkAssignmentUserItem],
+        set_as_default: bool = False,
     ) -> BulkAssignmentResponse:
-        """Bulk assign users to a project."""
+        """Bulk assign users to a project; with set_as_default it also becomes their default."""
         return self.client.projects.bulk_assign_users_to_project(
             project_name=project_name,
             users=users,
+            set_as_default=set_as_default,
         )
 
     def bulk_remove_users_from_project(

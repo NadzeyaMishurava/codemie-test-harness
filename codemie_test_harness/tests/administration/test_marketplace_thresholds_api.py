@@ -16,7 +16,7 @@
 
 Covers the ``marketplaceThresholds`` declaration served by
 ``/v1/config/declarations``: the five fields and their deployment defaults,
-the save / reset lifecycle, and value validation.
+the save / reset lifecycle, partial saves, and value validation.
 
 Validation follows the shipped backend: any positive integer is accepted
 (pattern ``^[1-9][0-9]*$``, no upper bound); non-numeric, negative and zero
@@ -40,13 +40,15 @@ from requests import HTTPError
 from codemie_test_harness.tests.test_data.marketplace_thresholds_test_data import (
     ACCEPTED_THRESHOLD_VALUES,
     DEFAULT_THRESHOLDS,
-    MALFORMED_PAYLOADS,
     MARKETPLACE_THRESHOLDS_COMPONENT_ID,
+    PARTIAL_SAVE_OMITTED_FIELD,
     POSITIVE_INTEGER_MESSAGE,
     REJECTED_THRESHOLD_VALUES,
     THRESHOLD_FIELD_NAMES,
-    build_malformed_payload,
+    UNDECLARED_FIELD,
+    UNDECLARED_FIELD_MESSAGE,
     get_marketplace_thresholds_data,
+    without_field,
 )
 
 _COMPONENT_ID = MARKETPLACE_THRESHOLDS_COMPONENT_ID
@@ -131,14 +133,11 @@ def test_marketplace_thresholds_save_then_reset_restores_defaults(
 @pytest.mark.xdist_group(name="marketplace_thresholds")
 @pytest.mark.customer_configuration
 @pytest.mark.api
-@pytest.mark.parametrize("mutation, expected_message", MALFORMED_PAYLOADS)
-def test_marketplace_thresholds_save_rejects_incomplete_or_undeclared_payload(
-    customer_config_utils, clean_marketplace_thresholds, mutation, expected_message
+def test_marketplace_thresholds_save_rejects_undeclared_field(
+    customer_config_utils, clean_marketplace_thresholds
 ):
-    """A payload missing a declared field or carrying an undeclared one gets 400."""
-    payload = build_malformed_payload(
-        get_marketplace_thresholds_data().as_settings, mutation
-    )
+    """A payload carrying a field the declaration does not have gets 400."""
+    payload = {**get_marketplace_thresholds_data().as_settings, **UNDECLARED_FIELD}
 
     with pytest.raises(HTTPError) as exc_info:
         customer_config_utils.save_setting(_COMPONENT_ID, payload)
@@ -146,17 +145,87 @@ def test_marketplace_thresholds_save_rejects_incomplete_or_undeclared_payload(
     assert_that(
         exc_info.value.response.status_code,
         equal_to(400),
-        "malformed threshold payload must be rejected with 400",
+        "a threshold payload with an undeclared field must be rejected with 400",
     )
     assert_that(
         exc_info.value.response.text,
-        contains_string(expected_message),
+        contains_string(UNDECLARED_FIELD_MESSAGE),
         "400 response must name the validation failure",
     )
     assert_that(
         customer_config_utils.get_declaration(_COMPONENT_ID)["overridden"],
         equal_to(False),
         "a rejected save must not create an override",
+    )
+
+
+@pytest.mark.xdist_group(name="marketplace_thresholds")
+@pytest.mark.customer_configuration
+@pytest.mark.api
+def test_marketplace_thresholds_partial_save_keeps_default_of_omitted_field(
+    customer_config_utils, clean_marketplace_thresholds
+):
+    """With no override stored, a partial save stores the fields it carries and the
+    field it leaves out keeps following its deployment default."""
+    partial = without_field(
+        get_marketplace_thresholds_data().as_settings, PARTIAL_SAVE_OMITTED_FIELD
+    )
+
+    save_response = customer_config_utils.save_setting(_COMPONENT_ID, partial)
+    assert_that(
+        save_response["settings"],
+        equal_to(partial),
+        "a partial save with no stored override must store only the fields it carries",
+    )
+
+    declaration = customer_config_utils.get_declaration(_COMPONENT_ID)
+    assert_that(
+        declaration["value"],
+        equal_to(
+            {
+                **partial,
+                PARTIAL_SAVE_OMITTED_FIELD: DEFAULT_THRESHOLDS[
+                    PARTIAL_SAVE_OMITTED_FIELD
+                ],
+            }
+        ),
+        "the omitted field must resolve to its deployment default",
+    )
+    assert_that(
+        declaration["overridden"],
+        equal_to(True),
+        "overridden must be True after a partial save",
+    )
+
+
+@pytest.mark.xdist_group(name="marketplace_thresholds")
+@pytest.mark.customer_configuration
+@pytest.mark.api
+def test_marketplace_thresholds_partial_save_keeps_stored_value_of_omitted_field(
+    customer_config_utils, clean_marketplace_thresholds
+):
+    """Over a stored override, a partial save changes the fields it carries and the
+    field it leaves out keeps its stored value."""
+    stored = get_marketplace_thresholds_data().as_settings
+    customer_config_utils.save_setting(_COMPONENT_ID, stored)
+    partial = without_field(
+        get_marketplace_thresholds_data().as_settings, PARTIAL_SAVE_OMITTED_FIELD
+    )
+    expected = {
+        **partial,
+        PARTIAL_SAVE_OMITTED_FIELD: stored[PARTIAL_SAVE_OMITTED_FIELD],
+    }
+
+    save_response = customer_config_utils.save_setting(_COMPONENT_ID, partial)
+    assert_that(
+        save_response["settings"],
+        equal_to(expected),
+        "a partial save must merge the carried fields over the stored override",
+    )
+    assert_that(
+        customer_config_utils.get_declaration(_COMPONENT_ID)["value"],
+        equal_to(expected),
+        "the omitted field must keep its stored override value",
     )
 
 

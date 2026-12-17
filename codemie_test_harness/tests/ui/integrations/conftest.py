@@ -31,7 +31,7 @@ from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 
 UI_LOGIN_USERS = {
     "project_admin": "project_admin_user",
-    "member": "platform_user",
+    "platform_user": "platform_user",
     "project_admin_member_of_project_b": "project_admin_member_of_project_b",
 }
 

@@ -31,6 +31,11 @@ from codemie_test_harness.tests.utils.logger_util import setup_logger
 
 logger = setup_logger(__name__)
 
+# Other tests create skills with at most a few hundred characters of content, so a
+# limit of 15000 or more never rejects them while this test runs in parallel with them.
+CUSTOM_LIMIT = 20000
+REDUCED_LIMIT = 15000
+
 
 @pytest.fixture
 def skill_content_limit_manager(client):
@@ -57,7 +62,6 @@ def skill_content_limit_manager(client):
             logger.warning(f"Failed to delete skill {skill_id}: {e}")
 
 
-@pytest.mark.not_for_parallel_run
 @pytest.mark.skill
 @pytest.mark.api
 def test_full_content_length_limit_lifecycle(
@@ -73,15 +77,15 @@ def test_full_content_length_limit_lifecycle(
         "AC2: built-in default limit must equal legacy hardcoded value (30000) when no config key is set",
     )
 
-    # Step 2: Set limit to 5000.
-    client.dynamic_config.set("SKILL_MAX_CONTENT_LENGTH", 5000)
+    # Step 2: Set a custom limit below the default (CUSTOM_LIMIT).
+    client.dynamic_config.set("SKILL_MAX_CONTENT_LENGTH", CUSTOM_LIMIT)
 
     # Step 3: Verify limit is live.
     config = client.skills.get_config()
     assert_that(
         config.max_content_length,
-        equal_to(5000),
-        "Step 3: max_content_length must be 5000 after setting it",
+        equal_to(CUSTOM_LIMIT),
+        f"Step 3: max_content_length must be {CUSTOM_LIMIT} after setting it",
     )
 
     # Step 4: Create skill over limit — must fail with 4xx and name the effective limit.
@@ -89,12 +93,12 @@ def test_full_content_length_limit_lifecycle(
         skill_utils.create_skill(
             skill_name=get_random_name().replace("_", "-"),
             description=SKILL_DESCRIPTION,
-            content=generate_boundary_content(5001),
+            content=generate_boundary_content(CUSTOM_LIMIT + 1),
         )
     assert_response(
         exc_info.value.response,
         422,
-        "Value error, Skill content must not exceed 5000 characters (was 5001).",
+        f"Value error, Skill content must not exceed {CUSTOM_LIMIT} characters (was {CUSTOM_LIMIT + 1}).",
     )
 
     # Step 5: Create skill at limit — must succeed.
@@ -102,7 +106,7 @@ def test_full_content_length_limit_lifecycle(
     created = skill_utils.create_skill(
         skill_name=skill_name,
         description=SKILL_DESCRIPTION,
-        content=generate_boundary_content(5000),
+        content=generate_boundary_content(CUSTOM_LIMIT),
     )
     assert_that(created, not_none(), "Step 5: skill at limit must be created")
     skill_id = created.id
@@ -112,34 +116,38 @@ def test_full_content_length_limit_lifecycle(
     fetched = client.skills.get(skill_id)
     assert_that(
         len(fetched.content),
-        equal_to(5000),
-        "Step 6: content length must be exactly 5000 chars",
+        equal_to(CUSTOM_LIMIT),
+        f"Step 6: content length must be exactly {CUSTOM_LIMIT} chars",
     )
 
-    # Step 7: Reduce limit to 2000.
-    client.dynamic_config.set("SKILL_MAX_CONTENT_LENGTH", 2000)
+    # Step 7: Reduce the custom limit further, to REDUCED_LIMIT.
+    client.dynamic_config.set("SKILL_MAX_CONTENT_LENGTH", REDUCED_LIMIT)
 
     # Step 8: GET skill — existing content readable, not truncated.
     fetched_after_reduce = client.skills.get(skill_id)
     assert_that(
         len(fetched_after_reduce.content),
-        equal_to(5000),
-        "Step 8: existing 5000-char content must not be truncated after limit reduction to 2000",
+        equal_to(CUSTOM_LIMIT),
+        f"Step 8: existing {CUSTOM_LIMIT}-char content must not be truncated after limit reduction to {REDUCED_LIMIT}",
     )
 
     # Step 9: Edit skill over new limit — must fail with 4xx and name the new limit.
     with pytest.raises(HTTPError) as exc_info:
-        skill_utils.update_skill(skill_id, content=generate_boundary_content(2001))
+        skill_utils.update_skill(
+            skill_id, content=generate_boundary_content(REDUCED_LIMIT + 1)
+        )
     assert_response(
         exc_info.value.response,
         422,
-        "Value error, Skill content must not exceed 2000 characters (was 2001).",
+        f"Value error, Skill content must not exceed {REDUCED_LIMIT} characters (was {REDUCED_LIMIT + 1}).",
     )
 
     # Step 10: Edit skill at new limit — must succeed.
     updated = skill_utils.update_skill(
-        skill_id, content=generate_boundary_content(2000)
+        skill_id, content=generate_boundary_content(REDUCED_LIMIT)
     )
     assert_that(
-        updated, not_none(), "Step 10: edit at new limit (2000 chars) must succeed"
+        updated,
+        not_none(),
+        f"Step 10: edit at new limit ({REDUCED_LIMIT} chars) must succeed",
     )

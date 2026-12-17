@@ -18,6 +18,7 @@ import logging
 import secrets
 
 import requests
+from hamcrest import assert_that, greater_than, not_none
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
     BUDGET_CACHE_DELAY,
@@ -25,6 +26,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     project_key_alias,
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
+from codemie_test_harness.tests.utils.budget_usage_utils import generate_visible_spend
 from codemie_test_harness.tests.utils.project_budget_groups import (
     ProjectBudget,
     ProjectBudgetGroups,
@@ -39,6 +41,28 @@ _POLL_INTERVAL = 5.0
 _GROUP_ACCEPTED_TIMEOUT = 2 * PROJECT_BUDGET_TRACKING_DELAY
 _BUDGETS_USABLE_TIMEOUT = 2 * BUDGET_CACHE_DELAY
 _INACTIVE_SYNC_STATUSES = ("pending", "failed")
+
+# Upper bound for the projects API to show spend the LiteLLM key already holds.
+SPENDING_PROPAGATION_WAIT = 600
+
+# How far apart the spend of two projects of one test must be: more than twice the tolerance
+# of an amount (0.0051) and of one cent step on a page, so a figure swapped between the two
+# projects fails every check that compares a figure with its own project's spend.
+MIN_PROJECT_SPEND_GAP = 0.03
+# Extra the second project aims at, so the gap still holds when the projects API reads a
+# hair below the key spend.
+_SPEND_GAP_HEADROOM = 0.001
+
+
+def spend_target_clearly_above(first_spend: float) -> float:
+    """The key spend the second project must reach so that it is ``MIN_PROJECT_SPEND_GAP``
+    above ``first_spend``, the settled spend of the first project.
+
+    The spend per message varies (0.04 to 0.07 observed on preview), so the second project
+    may need up to five messages, the most the helper sends; when the target is not reached
+    the helper fails with its diagnostic.
+    """
+    return first_spend + MIN_PROJECT_SPEND_GAP + _SPEND_GAP_HEADROOM
 
 
 class CostCenterBudgetProjects:
@@ -81,18 +105,33 @@ class CostCenterBudgetProjects:
             track_members: Enable per-member budget tracking before the group is created, so
                 members spend against the project budget.
         """
-        project_name = f"autotest-project-{secrets.token_hex(4)}"
-        (creator_utils or self._admin).create_project(
-            name=project_name, description="Autotest cost center rollup project"
-        )
-        self._project_names.append(project_name)
-        self._admin.update_project(project_name, cost_center_id=cost_center_id)
+        project_name = self._create_linked_project(cost_center_id, creator_utils)
         if track_members:
             self._admin.enable_member_budget_tracking(project_name)
             return self._create_group_when_accepted(
                 project_name, categories, budget_duration
             )
         return self._create_group(project_name, categories, budget_duration)
+
+    def create_without_budget(self, cost_center_id) -> str:
+        """Create a project linked to the cost center that has no budget group.
+
+        Returns:
+            The project name.
+        """
+        return self._create_linked_project(cost_center_id)
+
+    def _create_linked_project(
+        self, cost_center_id, creator_utils: ProjectUtils | None = None
+    ) -> str:
+        """Create a project, track it for teardown and link it to the cost center."""
+        project_name = f"autotest-project-{secrets.token_hex(4)}"
+        (creator_utils or self._admin).create_project(
+            name=project_name, description="Autotest cost center rollup project"
+        )
+        self._project_names.append(project_name)
+        self._admin.update_project(project_name, cost_center_id=cost_center_id)
+        return project_name
 
     def _create_group(
         self, project_name: str, categories: dict, budget_duration: str
@@ -195,3 +234,124 @@ class CostCenterBudgetProjects:
                 self._admin.delete_project_cascade(project_name)
             except Exception as e:
                 logger.warning(f"Failed to delete project {project_name}: {e}")
+
+
+def collect_platform_budget_items(admin_project_utils, lite_llm_budget_utils, *budgets):
+    """Wait for each project's platform key spend, collect it, and return the projects' own
+    platform budget items (in the order of ``budgets``) as the projects API reports them."""
+    key_spends = []
+    for budget in budgets:
+        logger.info(
+            "Waiting for platform key spend (alias=%s)", budget.alias("platform")
+        )
+        key_info = lite_llm_budget_utils.wait_for_key_alias_spending(
+            budget.alias("platform")
+        )
+        assert_that(
+            key_info,
+            not_none(),
+            f"LiteLLM platform key spend not recorded for {budget.project_name}.",
+        )
+        assert_that(float(key_info["spend"]), greater_than(0))
+        key_spends.append(float(key_info["spend"]))
+
+    items = []
+    for budget, key_spend in zip(budgets, key_spends):
+        item = admin_project_utils.wait_for_project_budget_spending_above(
+            budget.project_name,
+            "platform",
+            key_spend - 0.0001,
+            timeout=SPENDING_PROPAGATION_WAIT,
+        )
+        assert_that(
+            item,
+            not_none(),
+            f"Platform spend of {budget.project_name} did not reach the projects API.",
+        )
+        assert_that(float(item.current_spending), greater_than(0))
+        items.append(item)
+    return items
+
+
+def generate_platform_spend(
+    ask, lite_llm_budget_utils, budget, minimum: float | None = None
+) -> float:
+    """Chat until the project's platform key holds spend big enough to show in dollars and
+    cents, and return the settled key spend.
+
+    ``ask`` sends one message to an assistant of the project and returns its reply (see
+    ``generate_visible_spend``: it sends more only while the settled spend is below
+    ``minimum``, at most five). ``minimum`` is the visible minimum of
+    ``generate_visible_spend`` when omitted; pass ``spend_target_clearly_above(...)`` to make
+    the spend of this project clearly higher than another's. The spend is read from the project's LiteLLM platform
+    key, which does not lag. The key must exist before the first message, and a failure
+    says what the key holds and what the assistant answered last.
+    """
+    alias = budget.alias("platform")
+    key = lite_llm_budget_utils.wait_for_key_alias(alias)
+    assert_that(
+        key,
+        not_none(),
+        f"LiteLLM platform key {alias} of project {budget.project_name} does not exist, "
+        "so a chat in the project cannot be charged to it.",
+    )
+    last_reply = {"messages": 0, "text": None}
+
+    def send():
+        reply = ask()
+        last_reply["messages"] += 1
+        last_reply["text"] = reply
+        logger.info(
+            "Reply %s in project %s: %s",
+            last_reply["messages"],
+            budget.project_name,
+            _reply_excerpt(reply),
+        )
+        return reply
+
+    def diagnostics() -> str:
+        info = lite_llm_budget_utils.get_key_info_by_alias(alias)
+        if info is None:
+            key_line = f"LiteLLM key {alias}: does not exist"
+        else:
+            key_line = (
+                f"LiteLLM key {alias}: exists, spend={info.get('spend')}, "
+                f"max_budget={info.get('max_budget')}, "
+                f"model_max_budget={info.get('model_max_budget')}"
+            )
+        return "\n".join(
+            [
+                f"project {budget.project_name}",
+                key_line,
+                f"messages sent: {last_reply['messages']}",
+                f"last assistant reply: {_reply_excerpt(last_reply['text'])}",
+            ]
+        )
+
+    options = {} if minimum is None else {"minimum": minimum}
+    ledger, sent = generate_visible_spend(
+        send,
+        lambda: lite_llm_budget_utils.get_key_spend_by_alias(alias),
+        f"Chat in project {budget.project_name}",
+        diagnostics=diagnostics,
+        **options,
+    )
+    logger.info(
+        "Platform spend of project %s settled at %s after %s messages",
+        budget.project_name,
+        ledger,
+        sent,
+    )
+    return ledger
+
+
+def _reply_excerpt(reply, limit: int = 300) -> str:
+    """What an assistant reply says, cut to ``limit`` characters; says so when it is empty
+    or reads like an error (a reply that is not a model answer is charged to no key)."""
+    text = "" if reply is None else str(reply).strip()
+    if not text:
+        return "EMPTY (no text came back, so no model call was made or it failed)"
+    excerpt = text[:limit] + ("..." if len(text) > limit else "")
+    if any(word in text[:100].lower() for word in ("error", "exceeded", "failed")):
+        return f"OPENS LIKE AN ERROR: {excerpt}"
+    return excerpt

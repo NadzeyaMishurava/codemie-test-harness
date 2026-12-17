@@ -119,23 +119,17 @@ def test_create_assistant_navigation_from_assistants_page(page):
 @pytest.mark.prod_regression
 def test_ai_generator_modal_visibility_and_handling(page, clear_asst_ai_popup):
     """
-    Test AI Generator modal visibility and proper handling when navigating to Create Assistant page.
+    The AI Generator modal opens on the Create Assistant page and closes with its close button.
 
-    This test verifies that the AI Assistant Generator modal is properly handled
-    when it appears during navigation to the Create Assistant page.
-
-    Modal Handling Flow:
-    1. Navigate to Create Assistant page
-    2. Check if AI Generator modal appears
-    3. Verify modal can be closed or handled appropriately
-    4. Ensure manual form is accessible after modal handling
+    Flow:
+    1. Open the Create Assistant page with the popup suppression cleared
+    2. Wait for the AI Generator modal and close it with its close button
+    3. Verify the modal is gone and the manual form is usable
     """
     create_page = CreateEditAssistantPage(page)
+    create_page.open_without_ai_modal_handling()
 
-    # Navigate to create assistant page - this will handle the modal automatically
-    create_page.navigate_to()
-
-    # After navigation, modal should be handled and not visible
+    create_page.close_ai_generator_modal()
     create_page.verify_ai_generator_modal_not_visible()
 
     # Verify we can proceed with manual form
@@ -162,8 +156,7 @@ def test_ai_generator_modal_create_manually_workflow(page, clear_asst_ai_popup):
     create_page = CreateEditAssistantPage(page)
 
     # Navigate without automatic modal handling
-    page.goto(create_page.page_url)
-    create_page.wait_for_page_load()
+    create_page.open_without_ai_modal_handling()
 
     # Verify modal appears and is properly displayed
     create_page.verify_ai_generator_modal_visible()

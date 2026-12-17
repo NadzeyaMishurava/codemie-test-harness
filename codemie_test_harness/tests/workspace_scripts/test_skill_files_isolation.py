@@ -43,6 +43,8 @@ from codemie_test_harness.tests.utils.skill_workspace_utils import (
     skill_folder,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 EDITED_CONTENT = "edited in one conversation only"
 NEW_FILE_CONTENT = "created in one conversation only"
 UPDATED_CONTENT = "skill file content after the skill was updated"

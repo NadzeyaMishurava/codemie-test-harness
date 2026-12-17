@@ -29,11 +29,28 @@ deactivated user carries a 'Deactivated' badge under the name.
 Default project: the users list marks the stored default inside the Projects cell
 (`default-project-marker`); the User Details projects table has one 'Default' radio per project
 (`default-radio-<project>`).
+
+Bulk assign (platform admin only, UsersManagementPage.tsx renders row checkboxes and 'Bulk
+Actions' under isAdmin): select rows, 'Bulk Actions' > 'Assign to Project' opens a dialog with
+a Project select, a Role select, a 'Set as default project' checkbox (no test id, unchecked by
+default, reset on reopen) and Cancel / Assign. The 'Bulk Actions' button sits past the right
+edge of the viewport at rest; Playwright scrolls it into view on click. A successful Assign
+shows an info toast and reloads the list.
+
+Selected member: 'Details' on a project member opens this page with
+`?search=<member e-mail>&user_id=<member id>` (ProjectMembersManager.tsx:1002-1005). The row of
+that id carries `data-highlighted="true"` (Table.tsx:139) and its name cell
+(`#user-name-<id>`) adds a 'Selected member' label (UsersManagementPage.tsx:330-337). A
+`user_id` without `search` is ignored (useUsersManagementFilters.ts:63-67); any filter change,
+typing in the search box included, clears the selection (:84). When the selected id is not in
+the loaded page, `<output class="block" aria-live="polite">` shows a hint (UsersManagementPage.tsx:60, :530).
 """
 
 import re
-from urllib.parse import quote
+from typing import List
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
+from hamcrest import assert_that, has_item
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -67,10 +84,24 @@ _COLUMNS_LAID_OUT_JS = """
 """
 
 
+# POST target of the bulk add (the single-user route is '/assignment/<user id>').
+_BULK_ASSIGNMENTS_URL = re.compile(r"/v1/projects/[^/?]+/assignments(\?|$)")
+
+# GET of the users list the page loads (src/store/user.ts:453 forwards `search` as is).
+_USER_LIST_PATH = "/v1/admin/users"
+
+SELECTED_MEMBER_LABEL = "Selected member"
+SELECTED_MEMBER_MISSING_HINT = "Selected user is not on this page, refine the search"
+
+
 class UserManagementPage(BasePage):
     """Administration > Users Management page."""
 
     PATH = "/settings/administration/users"
+
+    def __init__(self, page):
+        super().__init__(page)
+        self._user_list_urls: List[str] = []
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -204,6 +235,47 @@ class UserManagementPage(BasePage):
         """Confirmation dialog shown before a project is unassigned."""
         return self.page.get_by_role("dialog", name="Unassign from Project?")
 
+    def _row_checkbox(self, email: str):
+        """Selection checkbox of the user's row (rendered for a platform admin only)."""
+        return self._user_row(email).get_by_role("checkbox")
+
+    @property
+    def row_checkboxes(self):
+        """Selection checkboxes of all rows in the users table."""
+        return self.user_rows.get_by_role("checkbox")
+
+    @property
+    def bulk_actions_button(self):
+        """'Bulk Actions' dropdown trigger shown above the table."""
+        return self.page.get_by_role("button", name="Bulk Actions")
+
+    @property
+    def assign_to_project_menu_item(self):
+        """'Assign to Project' item of the open 'Bulk Actions' menu."""
+        return self.page.get_by_role("menuitem", name="Assign to Project", exact=True)
+
+    @property
+    def assign_to_project_dialog(self):
+        """'Assign to Project' bulk dialog."""
+        return self.page.get_by_role("dialog", name="Assign to Project")
+
+    @property
+    def set_as_default_project_checkbox(self):
+        """'Set as default project' checkbox of the Assign to Project dialog (its only checkbox)."""
+        return self.assign_to_project_dialog.get_by_role("checkbox")
+
+    @property
+    def _set_as_default_project_label(self):
+        """Clickable label of the 'Set as default project' checkbox."""
+        return self.assign_to_project_dialog.get_by_text(
+            "Set as default project", exact=True
+        )
+
+    @property
+    def set_as_default_project_text(self):
+        """Any 'Set as default project' text on the page."""
+        return self.page.get_by_text("Set as default project", exact=True)
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -335,7 +407,118 @@ class UserManagementPage(BasePage):
         expect(self._details_project_row(project)).to_be_visible(timeout=15000)
         return self
 
+    @step
+    def select_users(self, emails: list[str]):
+        """Tick the row checkbox of each listed user (the rows must be on the current page)."""
+        for email in emails:
+            expect(self._user_row(email)).to_have_count(1, timeout=15000)
+            self._row_checkbox(email).click()
+            expect(self._row_checkbox(email)).to_be_checked(timeout=5000)
+        return self
+
+    @step
+    def open_assign_to_project_dialog(self):
+        """Open 'Bulk Actions' > 'Assign to Project' for the selected users."""
+        self.bulk_actions_button.click()
+        self.assign_to_project_menu_item.click()
+        expect(self.assign_to_project_dialog).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def start_recording_bulk_assignment_requests(self):
+        """Record every POST to /v1/projects/<name>/assignments from now on, for
+        `should_have_sent_bulk_assignment_requests`, which also stops the recording."""
+        self._stop_recording_bulk_assignment_requests()
+        self._bulk_assignment_requests = []
+        self.page.on("request", self._record_bulk_assignment_request)
+        self._recording_bulk_assignments = True
+        return self
+
+    def _record_bulk_assignment_request(self, request):
+        if request.method == "POST" and _BULK_ASSIGNMENTS_URL.search(request.url):
+            self._bulk_assignment_requests.append(request.url)
+
+    def _stop_recording_bulk_assignment_requests(self):
+        if getattr(self, "_recording_bulk_assignments", False):
+            self.page.remove_listener("request", self._record_bulk_assignment_request)
+            self._recording_bulk_assignments = False
+
+    def _choose_project_in_assign_dialog(self, project: str):
+        """Pick the project in the open Assign to Project dialog and close the dropdown."""
+        dialog = self.assign_to_project_dialog
+        # The project selector is a PrimeReact MultiSelect (single value) without a test id.
+        dialog.locator(".p-multiselect").click()
+        self.page.get_by_placeholder("Search for project").fill(project)
+        option = self.page.get_by_role("option").filter(has_text=project)
+        expect(option).to_have_count(1, timeout=15000)
+        option.click()
+        # Escape would close the whole dialog; clicking its title only closes the dropdown panel.
+        dialog.get_by_text("Assign to Project", exact=True).first.click()
+
+    def _tick_set_as_default_project(self):
+        self._set_as_default_project_label.click()
+        expect(self.set_as_default_project_checkbox).to_be_checked(timeout=5000)
+
+    @step
+    def fill_assign_dialog_and_cancel(self, project: str):
+        """Pick the project, tick 'Set as default project', then leave the open Assign to
+        Project dialog with its footer Cancel button; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
+        self._tick_set_as_default_project()
+        # Popup's footer cancel button (cancelText defaults to 'Cancel', no test id here).
+        self.assign_to_project_dialog.get_by_role(
+            "button", name="Cancel", exact=True
+        ).click()
+        expect(self.assign_to_project_dialog).to_be_hidden(timeout=10000)
+        return self
+
+    @step
+    def assign_selected_users_to_project(self, project: str, set_as_default: bool):
+        """Pick the project in the open Assign to Project dialog, tick 'Set as default project'
+        when asked, and submit; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
+        if set_as_default:
+            self._tick_set_as_default_project()
+        dialog = self.assign_to_project_dialog
+        dialog.get_by_role("button", name="Assign", exact=True).click()
+        expect(dialog).to_be_hidden(timeout=15000)
+        return self
+
     # ── Assertions ────────────────────────────────────────────────────────────
+
+    @step
+    def should_see_set_as_default_project_unchecked(self):
+        """Assert the open Assign to Project dialog offers 'Set as default project', unchecked."""
+        expect(self._set_as_default_project_label).to_be_visible(timeout=10000)
+        expect(self.set_as_default_project_checkbox).not_to_be_checked(timeout=5000)
+        return self
+
+    @step
+    def should_have_sent_bulk_assignment_requests(self, count: int):
+        """Assert exactly `count` POSTs to /v1/projects/<name>/assignments were sent since
+        `start_recording_bulk_assignment_requests`, then stop recording."""
+        self.page.wait_for_load_state("networkidle", timeout=15000)
+        self._stop_recording_bulk_assignment_requests()
+        sent = list(self._bulk_assignment_requests)
+        assert len(sent) == count, (
+            f"Expected {count} bulk assignment request(s), got {len(sent)}: {sent}"
+        )
+        return self
+
+    @step
+    def should_see_bulk_assign_toast(self, text: str):
+        """Assert the info toast of a finished bulk assignment shows the text."""
+        self.toast.should_show(text, ("info",))
+        return self
+
+    @step
+    def should_not_see_bulk_assign_controls(self):
+        """Assert no row selection, no 'Bulk Actions' and no 'Set as default project' option
+        is offered on the page."""
+        expect(self.bulk_actions_button).to_have_count(0)
+        expect(self.row_checkboxes).to_have_count(0)
+        expect(self.set_as_default_project_text).to_have_count(0)
+        return self
 
     @step
     def should_see_status_confirmation(self, action: str, display_name: str):
@@ -621,6 +804,156 @@ class UserManagementPage(BasePage):
         )
         return self
 
+    # ── Selected member (Details arrival) ─────────────────────────────────────
+
+    @property
+    def highlighted_rows(self):
+        """Users table rows marked as the selected member (`data-highlighted="true"`)."""
+        return self.page.locator('tbody tr[data-highlighted="true"]')
+
+    def _user_name_cell(self, user_id: str):
+        """Name cell of the user with this id (`#user-name-<user id>`)."""
+        return self.page.locator(f"#user-name-{user_id}")
+
+    @property
+    def selected_member_labels(self):
+        """Every 'Selected member' label on the page."""
+        return self.page.get_by_text(SELECTED_MEMBER_LABEL, exact=True)
+
+    @property
+    def selected_member_hint_region(self):
+        """Live region above the table that holds the 'selected user is not on this page' hint.
+
+        `output.block` (UsersManagementPage.tsx:530): the page also renders a global
+        `output.sr-only[aria-live="polite"]` announcer, so the bare attribute is ambiguous.
+        """
+        return self.page.locator('output.block[aria-live="polite"]')
+
+    @step
+    def navigate_with_selection(self, user_id: str, search: str | None = None):
+        """Open the page with a `user_id` seed, and a `search` seed when one is given, the
+        way 'Details' on a project member does; wait for the heading and the list load."""
+        query = (
+            {"search": search, "user_id": user_id} if search else {"user_id": user_id}
+        )
+        self.page.goto(f"{self.PATH}?{urlencode(query)}")
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        expect(self.page_heading).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def capture_user_list_requests(self):
+        """Record every GET /v1/admin/users request the page makes from now on."""
+        self.page.on("request", self._record_user_list_request)
+        return self
+
+    def _record_user_list_request(self, request):
+        if request.method == "GET" and urlparse(request.url).path.rstrip("/").endswith(
+            _USER_LIST_PATH
+        ):
+            self._user_list_urls.append(request.url)
+
+    @step
+    def type_search(self, text: str):
+        """Type a new query into the search box (replacing what it holds)."""
+        self.search_input.fill(text)
+        return self
+
+    @step
+    def should_be_seeded_with_member(self, email: str, user_id: str):
+        """Assert the page was opened for one member: the URL query is exactly
+        `?search=<member e-mail>&user_id=<member id>` (encoded the way the app's
+        URLSearchParams does), the search box holds the e-mail, and the member's row is listed.
+        Nothing is typed into the search box."""
+        expect(self.page).to_have_url(
+            re.compile(
+                re.escape(self.PATH)
+                + r"/?\?search="
+                + re.escape(_url_search_params_encode(email))
+                + r"&user_id="
+                + re.escape(_url_search_params_encode(user_id))
+                + r"$"
+            ),
+            timeout=15000,
+        )
+        expect(self.page_heading).to_be_visible(timeout=15000)
+        expect(self.search_input).to_have_value(email, timeout=15000)
+        expect(self._user_row(email)).to_have_count(1, timeout=15000)
+        return self
+
+    @step
+    def should_highlight_only_member(self, user_id: str, name: str):
+        """Assert exactly one row is highlighted, it is the row of this user id, and its name
+        cell shows the stored name followed by the 'Selected member' label (the only label on
+        the page)."""
+        expect(self.highlighted_rows).to_have_count(1, timeout=15000)
+        expect(self.highlighted_rows.locator(f"#user-name-{user_id}")).to_have_count(1)
+        expect(self._user_name_cell(user_id)).to_have_text(
+            re.compile(
+                r"^\s*" + re.escape(name) + r"\s*" + SELECTED_MEMBER_LABEL + r"\s*$"
+            ),
+            timeout=15000,
+        )
+        expect(self.selected_member_labels).to_have_count(1)
+        return self
+
+    @step
+    def should_list_without_highlight(self, emails: List[str]):
+        """Assert each of these users is listed and its row is not highlighted."""
+        for email in emails:
+            expect(self._user_row(email)).to_have_count(1, timeout=15000)
+            expect(self._user_row(email)).not_to_have_attribute(
+                "data-highlighted", "true"
+            )
+        return self
+
+    @step
+    def should_not_highlight_any_member(self):
+        """Assert, once the list has loaded, that no row is highlighted, no 'Selected member'
+        label is shown and the live region holds no hint."""
+        expect(self.page_heading).to_be_visible(timeout=15000)
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        expect(self.user_rows.first).to_be_visible(timeout=30000)
+        expect(self.highlighted_rows).to_have_count(0, timeout=15000)
+        expect(self.selected_member_labels).to_have_count(0)
+        expect(self.selected_member_hint_region).to_have_text("")
+        return self
+
+    @step
+    def should_show_selected_member_missing_hint(self):
+        """Assert the live region shows the 'Selected user is not on this page, refine the
+        search' hint and no row is highlighted."""
+        expect(self.selected_member_hint_region).to_have_text(
+            SELECTED_MEMBER_MISSING_HINT, timeout=30000
+        )
+        expect(self.highlighted_rows).to_have_count(0)
+        expect(self.selected_member_labels).to_have_count(0)
+        return self
+
+    @step
+    def should_have_requested_users_with_search(self, text: str):
+        """Assert the page sent GET /v1/admin/users with exactly this text as `search`
+        (the list request of a typed search, sent after the input debounce)."""
+        if not any(self._search_of(url) == text for url in self._user_list_urls):
+            self.page.wait_for_event(
+                "request",
+                predicate=lambda request: request.method == "GET"
+                and urlparse(request.url).path.rstrip("/").endswith(_USER_LIST_PATH)
+                and self._search_of(request.url) == text,
+                timeout=15000,
+            )
+        assert_that(
+            [self._search_of(url) for url in self._user_list_urls],
+            has_item(text),
+            "The typed text must be sent as the `search` of GET /v1/admin/users",
+        )
+        return self
+
+    @staticmethod
+    def _search_of(url: str):
+        values = parse_qs(urlparse(url).query).get("search")
+        return values[0] if values else None
+
     # ── Budget filter ─────────────────────────────────────────────────────────
     # FE: usersManagement/components/UsersManagementFilters.tsx:139 renders BudgetSelector
     # (label 'Budget', id 'budget-selector', search 'Search for budget', multi-select with
@@ -762,32 +1095,6 @@ class UserManagementPage(BasePage):
         )
         expect(self.page_heading).to_be_visible(timeout=15000)
         expect(self.page.get_by_text("Not found", exact=True)).to_have_count(0)
-        return self
-
-    @step
-    def should_be_searched_for_member(self, accepted_terms: list[str], email: str):
-        """Assert the page was opened filtered by one member: the URL query is
-        `?search=<term>` and the search box holds that term, where the term is one of
-        `accepted_terms` (the member's name, e-mail or username, whichever the app sent),
-        and the member's row (by e-mail) is listed. Nothing is typed into the search box.
-        The term is expected in the URL encoded the way the app's URLSearchParams does it."""
-        terms = sorted({term for term in accepted_terms if term})
-        encoded = sorted({_url_search_params_encode(term) for term in terms})
-        expect(self.page).to_have_url(
-            re.compile(
-                re.escape(self.PATH)
-                + r"/?\?search=(?:"
-                + "|".join(re.escape(value) for value in encoded)
-                + r")(&.*)?$"
-            ),
-            timeout=15000,
-        )
-        expect(self.page_heading).to_be_visible(timeout=15000)
-        expect(self.search_input).to_have_value(
-            re.compile("^(?:" + "|".join(re.escape(term) for term in terms) + ")$"),
-            timeout=15000,
-        )
-        expect(self._user_row(email)).to_have_count(1, timeout=15000)
         return self
 
 

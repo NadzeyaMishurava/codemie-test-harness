@@ -17,15 +17,18 @@ remove everything afterwards."""
 
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from codemie_sdk import CodeMieClient
+from codemie_sdk.exceptions import HostedAppError
 from codemie_sdk.models.hosted_application import (
     HostedApplication,
     HostedApplicationVersion,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from hamcrest import assert_that, empty, equal_to, is_not
 from requests import HTTPError
@@ -53,6 +56,9 @@ VERSION_SETTLED_STATES = (
 )
 VERSION_WAIT_SECONDS = 240
 PURGE_WAIT_SECONDS = 180
+VALIDATION_SLOTS_FULL = "VALIDATION_CONCURRENCY_LIMIT"
+VALIDATION_SLOT_WAIT_SECONDS = 180
+VALIDATION_SLOT_INTERVAL_SECONDS = 3.0
 BULK_WORKERS = 8
 CATALOG_PAGE_SIZE = 100
 # A category name made of plain words: a browser picks it by its text, and no other
@@ -102,6 +108,16 @@ def category_ids(app: HostedApplication) -> list[str]:
     return [category.id for category in app.categories]
 
 
+@dataclass(frozen=True)
+class DownloadedOriginal:
+    """What the platform sent for the original of a version: the file and how it was announced."""
+
+    filename: Optional[str]
+    content_type: str
+    disposition: str
+    content: bytes
+
+
 class HostedApplicationUtils(BaseUtils):
     """Hosted-application calls of one user, and the applications that user created."""
 
@@ -130,6 +146,45 @@ class HostedApplicationUtils(BaseUtils):
         )
         self._app_ids.append(app.id)
         return app
+
+    def track(self, app_id: str) -> None:
+        """Delete this application in ``cleanup``, for one made outside ``create_app`` (a workspace send)."""
+        if app_id not in self._app_ids:
+            self._app_ids.append(app_id)
+
+    def send_workspace(
+        self,
+        conversation_id: str,
+        mode: str,
+        paths: list[str],
+        folder: str = "",
+        project: Optional[str] = None,
+        app_id: Optional[str] = None,
+        name: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> HostedApplicationWorkspaceSend:
+        """Send files of a chat workspace as a new application in ``project``, or as a new version of ``app_id``.
+
+        An application the send creates is deleted in ``cleanup``.
+        """
+        new_app = None
+        if app_id is None:
+            new_app = {
+                "name": name or get_random_name(),
+                "description": "Application created by an automated test",
+                "project": project,
+            }
+        sent = self.service.send_workspace_artifact(
+            conversation_id,
+            mode,
+            paths,
+            folder=folder,
+            new_app=new_app,
+            app_id=app_id,
+            idempotency_key=idempotency_key,
+        )
+        self.track(sent.app_id)
+        return sent
 
     def update_categories(
         self, app_id: str, categories: list[str]
@@ -183,17 +238,39 @@ class HostedApplicationUtils(BaseUtils):
             equal_to(artifact.sha256),
             "the platform stored the bytes that were sent",
         )
-        self.service.complete_version(
-            app_id,
-            start.version_id,
-            start.upload_id,
-            receipt.sha256,
-            start.generation,
-            receipt.version_etag,
-        )
+        self.complete_when_a_validation_slot_is_free(app_id, start, receipt)
         if not wait:
             return self.service.get_version(app_id, start.version_id)
         return self.wait_for_version(app_id, start.version_id)
+
+    def complete_when_a_validation_slot_is_free(
+        self, app_id: str, start: HostedApplicationVersionStart, receipt: Any
+    ) -> None:
+        """Complete an upload; while the owner's validation slots are full, wait and ask again.
+
+        The platform validates two versions of one owner at a time and answers a third completion
+        with 409 before it changes anything, so workers sharing an account ask again once a
+        slot frees.
+        """
+        deadline = time.monotonic() + VALIDATION_SLOT_WAIT_SECONDS
+        while True:
+            try:
+                self.service.complete_version(
+                    app_id,
+                    start.version_id,
+                    start.upload_id,
+                    receipt.sha256,
+                    start.generation,
+                    receipt.version_etag,
+                )
+                return
+            except HostedAppError as refused:
+                if (
+                    refused.code != VALIDATION_SLOTS_FULL
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                time.sleep(VALIDATION_SLOT_INTERVAL_SECONDS)
 
     def wait_for_version(
         self,
@@ -220,6 +297,43 @@ class HostedApplicationUtils(BaseUtils):
             f"the version of '{artifact.filename}' is accepted",
         )
         return version
+
+    def download_original(
+        self, app_id: str, version_id: Optional[str] = None
+    ) -> DownloadedOriginal:
+        """Download the original of a version, or of the live version, and read all of it.
+
+        The SDK exposes the file name and type of the stream but not the disposition type, so
+        that header is read from the response the stream wraps.
+        """
+        with self.service.download_original(app_id, version_id) as download:
+            response = getattr(download, "_response", None)
+            assert_that(
+                response,
+                is_not(None),
+                "the SDK download stream exposes the response to read the Content-Disposition "
+                "header from; the SDK may have renamed its private '_response' attribute",
+            )
+            disposition = response.headers.get("Content-Disposition", "")
+            content = b"".join(download.iter_content())
+            return DownloadedOriginal(
+                filename=download.filename,
+                content_type=download.content_type,
+                disposition=disposition,
+                content=content,
+            )
+
+    def download_accepted_original(
+        self, app_id: str, version_id: str
+    ) -> DownloadedOriginal:
+        """Wait until the version is accepted, the state its original is served in, then download it."""
+        settled = self.wait_for_version(app_id, version_id)
+        assert_that(
+            settled.validation_state,
+            equal_to("accepted"),
+            "the version is accepted, so its original is served",
+        )
+        return self.download_original(app_id, version_id)
 
     def activate(self, app_id: str, version_id: str) -> HostedApplication:
         return self.service.activate(app_id, version_id, self.get_app(app_id).etag)

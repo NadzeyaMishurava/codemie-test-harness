@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from time import sleep
 
 import pytest
-from hamcrest import assert_that, is_, is_not, none
+from hamcrest import assert_that, equal_to, has_item, is_, is_not, none
 from requests.exceptions import HTTPError
 
 from codemie_sdk.models.integration import CredentialTypes, CredentialValues
@@ -36,6 +36,14 @@ from codemie_test_harness.tests.test_data.budget_member_override_test_data impor
 from codemie_test_harness.tests.test_data.budget_delete_test_data import (
     LITELLM_PRESENT,
 )
+from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    insights_publish_ready_content,
+    INSIGHTS_PUBLIC_GIT_BRANCH,
+    INSIGHTS_PUBLIC_GIT_REPO,
+)
+from codemie_test_harness.tests.test_data.service_account_personal_charge_test_data import (
+    personal_customers,
+)
 from codemie_test_harness.tests.test_data.budget_test_data import (
     ALL_BUDGET_CATEGORIES,
     budget_chat_prompt,
@@ -45,10 +53,12 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     CLI_CLIENT_HEADER,
     DEFAULT_CLI_BUDGET_ID,
     DEFAULT_PREMIUM_BUDGET_ID,
+    PLATFORM_BUDGET_CATEGORIES,
     PREMIUM_BUDGET_CATEGORIES,
     PREMIUM_MODEL,
     PROJECT_BUDGET_TRACKING_DELAY,
     project_key_alias,
+    wait_for_blocked_check_cache_expiry,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
@@ -71,7 +81,10 @@ from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.proxy_utils import ProxyUtils
 from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
+    delete_user_records,
     new_logged_in_user,
+    new_service_account,
     new_user,
     user_email,
 )
@@ -260,6 +273,8 @@ def _release_budget(
     """Unassign the user, delete the budget in CodeMie and LiteLLM, then sync.
 
     Every step runs even when an earlier one raises; the failure is raised at the end.
+    The sync is global: tests whose fixtures call this carry
+    xdist_group("global_budget_sync").
     """
     with ExitStack() as steps:
         steps.callback(admin_budget_utils.sync_budgets)
@@ -558,6 +573,11 @@ def user1_assistant_utils(user1_client):
 @pytest.fixture(scope="function")
 def user2_assistant_utils(user2_client):
     return AssistantUtils(user2_client)
+
+
+@pytest.fixture(scope="function")
+def user1_proxy_utils(user1_client):
+    return ProxyUtils(user1_client)
 
 
 @pytest.fixture(scope="function")
@@ -949,6 +969,30 @@ def user2_file_datasource(user2_datasource_utils, default_embedding_llm):
 
 
 @pytest.fixture(scope="function")
+def user2_git_datasource(user2_datasource_utils, default_embedding_llm):
+    """Factory ``(project_name) -> datasource``: user 2 indexes a public Git repository (code
+    datasource, no integration) in the project and waits for the indexing to complete."""
+    created = []
+
+    def _create(project_name: str):
+        datasource = user2_datasource_utils.create_code_datasource(
+            name=get_random_name(),
+            link=INSIGHTS_PUBLIC_GIT_REPO,
+            branch=INSIGHTS_PUBLIC_GIT_BRANCH,
+            embeddings_model=default_embedding_llm.base_name,
+            project_name=project_name,
+            wait_for_completion=True,
+        )
+        created.append(datasource)
+        return datasource
+
+    yield _create
+
+    for datasource in created:
+        user2_datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture(scope="function")
 def budget_scheduler_integration(integration_utils):
     """Factory for scheduler integrations, owned by the admin unless ``owner_utils`` (the
     ``IntegrationUtils`` of the user who owns the schedule) is given, in ``project_name``."""
@@ -1189,19 +1233,22 @@ def member_override_project(
     """Project with a budget group, a project admin and a developer-only member.
 
     Enables member budget tracking and assigns the regular user as a non-admin
-    member so the budget exposes per-member allocations.
+    member so the budget exposes per-member allocations. member_client logs in after the
+    assignment, because a token carries the project membership it had at login; with an
+    earlier client a denial could be the non-member 403 and prove nothing about members.
 
     Yields:
         tuple: (project_name, budget_id, pa_client, member_id, member_client) where
         ``budget_id`` is the platform category budget of the project's budget group.
     """
     project_name, group_id = project_budget_group
-    email, password = platform_user.email, platform_user.password
-    member_client = get_client(username=email, password=password)
-    member_id = member_client.users.about_me().user_id
+    member_id = platform_user.user_id
     admin_project_utils.enable_member_budget_tracking(project_name)
     admin_project_utils.assign_user_to_project(
         project_name, member_id, is_project_admin=False
+    )
+    member_client = get_client(
+        username=platform_user.email, password=platform_user.password
     )
     group = project_admin_budget_group_utils.get_group(group_id)
     budget_id = AdminProjectBudgetUtils.budget_ids_by_category(group)["platform"]
@@ -1239,19 +1286,25 @@ def project_admin_override_ready(member_override_project):
 
 @pytest.fixture(scope="function")
 def auditor_assigned_to_project(
-    member_override_project, auditor_client, admin_project_utils
+    member_override_project,
+    verified_auditor_client,
+    auditor_user,
+    admin_project_utils,
 ):
-    """Assign the shared auditor account to the project as a non-admin member.
+    """Assign a fresh auditor (verified_auditor_client) to the project as a non-admin member.
 
-    Yields the auditor client; the assignment is removed on teardown so the
-    shared account stays clean.
+    Not the shared auditor_client account: adding it to a project changes what every
+    parallel test running as it sees. Yields a client logged in after the assignment, because
+    a token carries the project membership it had at login; with the earlier client the
+    denial could be the non-member 403 and prove nothing about auditors. The assignment is
+    removed on teardown.
     """
     project_name = member_override_project[0]
-    auditor_id = auditor_client.users.about_me().user_id
+    auditor_id = verified_auditor_client.users.about_me().user_id
     admin_project_utils.assign_user_to_project(
         project_name, auditor_id, is_project_admin=False
     )
-    yield auditor_client
+    yield get_client(username=auditor_user.email, password=auditor_user.password)
     try:
         admin_project_utils.remove_user_from_project(project_name, auditor_id)
     except Exception:
@@ -1409,6 +1462,48 @@ def user1_orchestrator(default_llm, user1_assistant_utils):
 
 
 @pytest.fixture(scope="function")
+def user1_insights_published_assistant(
+    user1_assistant, user1_assistant_utils, marketplace_core_gates
+):
+    """Factory ``(project_name) -> assistant``: user 1 publishes an assistant whose system prompt
+    follows the length of the text it is asked for (see ``insights_publish_ready_content``).
+
+    Same publishing as ``user1_published_assistant``, with another content: the role prompt of
+    that one answers a request for long random text briefly, which makes a budget chat with it
+    cost less than the floor. The shared fixture and its content stay as they are.
+    """
+    published_assistant = None
+
+    def _create(project_name: str):
+        nonlocal published_assistant
+        # Publishing runs the core gates, so the content reaches the stand's thresholds.
+        content = insights_publish_ready_content(marketplace_core_gates)
+        published_assistant = user1_assistant(
+            project_name=project_name,
+            description=content["description"],
+            system_prompt=content["system_prompt"],
+        )
+        user1_assistant_utils.publish_assistant_to_marketplace(
+            published_assistant.id,
+            categories=["quality-assurance"],
+            ignore_recommendations=True,
+        )
+        return published_assistant
+
+    yield _create
+
+    if published_assistant:
+        try:
+            user1_assistant_utils.unpublish_assistant_from_marketplace(
+                published_assistant.id
+            )
+        except HTTPError as e:
+            logger.warning(
+                f"Failed to unpublish assistant {published_assistant.id}: {e}"
+            )
+
+
+@pytest.fixture(scope="function")
 def user1_published_assistant(
     user1_assistant, user1_assistant_utils, marketplace_core_gates
 ):
@@ -1496,3 +1591,346 @@ def assigned_users(request, assign_budget_user):
     for user in users:
         assign_budget_user(user.user_id)
     return users
+
+
+# ---------------------------------------------------------------------------
+# Fixtures shared by the project spending and the analytics tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="function")
+def two_user_project_with_platform_budget(
+    user1_client,
+    user2_client,
+    admin_project_utils,
+    project_budget_groups,
+    lite_llm_budget_utils,
+):
+    uid = secrets.token_hex(4)
+    project_name = f"autotest-project-{uid}"
+    user1_project_utils = ProjectUtils(user1_client)
+    user1_id = user1_client.users.about_me().user_id
+    user2_id = user2_client.users.about_me().user_id
+    alias = project_key_alias(project_name, "platform")
+
+    user1_project_utils.create_project(
+        name=project_name, description="Autotest 2-user spending project"
+    )
+    user1_project_utils.enable_member_budget_tracking(project_name)
+    user1_project_utils.assign_user_to_project(
+        project_name, user2_id, is_project_admin=False
+    )
+    budget = project_budget_groups.create(
+        project_name, name_prefix="autotest-2usr-platform"
+    )
+    sleep(BUDGET_CACHE_DELAY)
+
+    yield project_name, budget.budget_ids["platform"], alias, user1_id, user2_id
+
+    try:
+        project_budget_groups.delete(budget)
+    except Exception as e:
+        logger.warning(f"Failed to delete budget group {budget.group_id}: {e}")
+    for category in ("platform", "cli", "premium_models"):
+        try:
+            lite_llm_budget_utils.delete_key_by_alias(
+                project_key_alias(project_name, category)
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to delete LiteLLM key for project {project_name} "
+                f"category {category}: {e}"
+            )
+    admin_project_utils.delete_project_cascade(project_name)
+
+
+@pytest.fixture(scope="function")
+def user2_project1(admin_project_utils, user1_project_utils, user2_client):
+    uid = secrets.token_hex(4)
+    project_name = f"autotest-project-{uid}"
+    user1_project_utils.create_project(
+        name=project_name, description="Autotest global-integration owner project"
+    )
+    admin_project_utils.enable_member_budget_tracking(project_name)
+    user2_id = user2_client.users.about_me().user_id
+    user1_project_utils.assign_user_to_project(
+        project_name, user2_id, is_project_admin=False
+    )
+    sleep(30)
+    yield project_name
+    admin_project_utils.delete_project_cascade(project_name)
+
+
+@pytest.fixture(scope="function")
+def user2_project1_with_platform_budget(user2_project1, project_budget_groups):
+    project_budget_groups.create(user2_project1)
+    sleep(BUDGET_CACHE_DELAY)
+    return user2_project1
+
+
+@pytest.fixture(scope="function")
+def lifecycle_project2_with_all_three_budgets(lifecycle_project, project_budget_groups):
+    project_name, user2_id = lifecycle_project
+    project_budget_groups.create(
+        project_name, ALL_BUDGET_CATEGORIES, name_prefix="autotest-proj-all3"
+    )
+    sleep(BUDGET_CACHE_DELAY)
+    return project_name, user2_id
+
+
+@pytest.fixture(scope="function")
+def user2_global_integration_project1(
+    user2_litellm_key, user2_integration_utils, user2_project1_with_platform_budget
+):
+    integration = user2_integration_utils.create_user_integration(
+        CredentialTypes.LITE_LLM,
+        [CredentialValues(key="api_key", value=user2_litellm_key)],
+        project_name=user2_project1_with_platform_budget,
+        is_global=True,
+    )
+    yield integration
+    if integration:
+        user2_integration_utils.delete_integration_if_exists(integration)
+
+
+@pytest.fixture(scope="function")
+def user2_assistants(default_llm, user2_assistant_utils):
+    created = []
+
+    def _create(project_name: str, llm_model: str | None = None):
+        assistant = user2_assistant_utils.create_assistant(
+            llm_model_type=llm_model or default_llm.base_name,
+            project_name=project_name,
+        )
+        created.append(assistant)
+        return assistant
+
+    yield _create
+
+    for assistant in created:
+        try:
+            user2_assistant_utils.delete_assistant(assistant)
+        except HTTPError as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Analytics Insights fixtures: spend with known ledger figures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def router_model(client):
+    """The enabled router model of the catalog that comes first by name.
+
+    Skips the test on a stand whose catalog has none.
+    """
+    routers = [
+        model for model in client.llms.list() if model.is_router and model.enabled
+    ]
+    if not routers:
+        pytest.skip("The model catalog has no enabled router model")
+    return min(routers, key=lambda model: model.base_name)
+
+
+@pytest.fixture(scope="function")
+def user_model_assistant(user_assistant_utils):
+    """Factory ``(project_name, llm_model) -> assistant`` of the budget user on the given model."""
+    created = []
+
+    def _create(project_name: str, llm_model: str):
+        assistant = user_assistant_utils.create_assistant(
+            llm_model_type=llm_model, project_name=project_name
+        )
+        created.append(assistant)
+        return assistant
+
+    yield _create
+
+    for assistant in created:
+        try:
+            user_assistant_utils.delete_assistant(assistant)
+        except HTTPError as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Service accounts and external users that are members of budgeted projects
+# ---------------------------------------------------------------------------
+
+
+def _delete_personal_customers(lite_llm_budget_utils, email: str) -> None:
+    """Remove the LiteLLM customers the personal budgets created for the user.
+
+    Each deletion is attempted on its own: a failure is logged and the others still run.
+    """
+    for customer_id in personal_customers(email).values():
+        try:
+            lite_llm_budget_utils.delete_customer(customer_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete LiteLLM customer {customer_id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def budget_service_account(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A signed-in service account that has its personal project; no project budget yet.
+
+    The account is a plain user of type ``service_account`` (checked by ``new_service_account``).
+    It, its backend record and its LiteLLM customers are deleted after the test.
+    """
+    email = user_email("budgetsvc")
+    try:
+        with new_service_account(
+            keycloak_utils, email, user_utils, personal_project=True
+        ) as account:
+            assert_that(
+                user_utils.get_user_project_names(account.user_id),
+                has_item(email),
+                f"The service account {email} must have its personal project",
+            )
+            yield account
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
+
+
+@pytest.fixture(scope="function")
+def budget_external_user(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A signed-in external user that has its personal project, the contrast to a service account."""
+    email = user_email("budgetext")
+    try:
+        with new_user(keycloak_utils, email, admin=False, external=True) as password:
+            user_id = None
+            try:
+                user_client = get_client(username=email, password=password)
+                user_id = user_client.users.about_me().user_id
+                assert_that(
+                    user_utils.get_admin_user(user_id).user_type,
+                    equal_to("external"),
+                    f"{email} must be stored as an external user",
+                )
+                yield LoggedInUser(email, password, user_id, user_client)
+            finally:
+                delete_user_records(
+                    keycloak_utils,
+                    email,
+                    user_utils,
+                    user_id,
+                    identity=False,
+                    kind="external user",
+                )
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
+
+
+@pytest.fixture(scope="function")
+def service_account_assistant_utils(budget_service_account):
+    return AssistantUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_skills_utils(budget_service_account):
+    return SkillsUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_proxy_utils(budget_service_account):
+    return ProxyUtils(budget_service_account.client)
+
+
+@pytest.fixture(scope="function")
+def service_account_personal_assistant(
+    default_llm, budget_service_account, service_account_assistant_utils
+):
+    """An assistant the service account created in its own personal project."""
+    assistant = service_account_assistant_utils.create_assistant(
+        llm_model_type=default_llm.base_name,
+        project_name=budget_service_account.email,
+    )
+    yield assistant
+    try:
+        service_account_assistant_utils.delete_assistant(assistant)
+    except HTTPError as e:
+        logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def user1_shared_assistant(default_llm, user1_assistant_utils):
+    """Factory ``(project_name, llm_model=None) -> assistant`` of user 1, shared with the project.
+
+    Every assistant it creates is deleted after the test (``user1_assistant`` keeps only the last).
+    """
+    created = []
+
+    def _create(project_name: str, llm_model: str | None = None):
+        assistant = user1_assistant_utils.create_assistant(
+            llm_model_type=llm_model or default_llm.base_name,
+            project_name=project_name,
+            shared=True,
+        )
+        created.append(assistant)
+        return assistant
+
+    yield _create
+
+    for assistant in created:
+        try:
+            user1_assistant_utils.delete_assistant(assistant)
+        except HTTPError as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture(scope="function")
+def service_account_litellm_key(lite_llm_budget_utils):
+    key = lite_llm_budget_utils.create_key()
+    yield key
+    lite_llm_budget_utils.delete_key(key)
+
+
+@pytest.fixture(scope="function")
+def service_account_litellm_integration(
+    budget_service_account, service_account_litellm_key
+):
+    """A global user-level LiteLLM-key integration of the service account, in its personal project."""
+    integration_utils = IntegrationUtils(budget_service_account.client)
+    integration = integration_utils.create_user_integration(
+        CredentialTypes.LITE_LLM,
+        [CredentialValues(key="api_key", value=service_account_litellm_key)],
+        project_name=budget_service_account.email,
+        is_global=True,
+    )
+    yield integration
+    if integration:
+        integration_utils.delete_integration_if_exists(integration)
+
+
+@pytest.fixture(scope="function")
+def blocked_service_account_setup(
+    budget_service_account, user_utils, admin_project_utils, budget_project_factory
+):
+    """Factory ``(is_project_admin, enforce_member_spend_limits) -> (budgeted, no_budget)`` projects.
+
+    The service account is a member (or project admin) of a project with a platform-only budget
+    and of a project with no budget at all, and the no-budget project is its stored default, so
+    every request that is not tied to a project falls through to the personal charge. Returns
+    after the project budget caches have settled.
+    """
+
+    def _setup(
+        is_project_admin: bool = False, enforce_member_spend_limits: bool = True
+    ):
+        account_id = budget_service_account.user_id
+        budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
+        no_budget = budget_project_factory(None, (account_id,))
+        if is_project_admin:
+            user_utils.update_user_project_role(account_id, budgeted, True)
+        if not enforce_member_spend_limits:
+            # The factory switches the setting on; the rejection must not depend on it.
+            admin_project_utils.set_enforce_member_spend_limits(budgeted, False)
+            admin_project_utils.set_enforce_member_spend_limits(no_budget, False)
+        user_utils.set_default_project(account_id, no_budget)
+        wait_for_blocked_check_cache_expiry()
+        return budgeted, no_budget
+
+    return _setup

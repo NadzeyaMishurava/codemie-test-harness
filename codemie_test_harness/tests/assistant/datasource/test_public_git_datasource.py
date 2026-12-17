@@ -38,7 +38,6 @@ from hamcrest import (
 from requests import HTTPError
 
 from codemie_sdk.models.datasource import CodeDataSourceRequest, CodeDataSourceType
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.utils.base_utils import (
     assert_response,
     get_random_name,
@@ -53,8 +52,11 @@ from codemie_test_harness.tests.utils.credentials_manager import CredentialsMana
 
 
 @pytest.fixture
-def public_git_datasource(request, client, default_embedding_llm):
-    """TC-001: Create a public Git datasource without integration.
+def public_git_datasource(request, isolated_user, default_embedding_llm):
+    """TC-001: Create a public Git datasource without integration, as isolated_user.
+
+    The datasource is created in isolated_user's own project_a, so its listing and cleanup
+    see no datasource another worker creates in the shared project.
 
     Yields:
         tuple[dict, DataSource]: The raw create-response dict and the created
@@ -63,9 +65,10 @@ def public_git_datasource(request, client, default_embedding_llm):
     Cleanup is registered via request.addfinalizer immediately after creation so
     the datasource is always deleted even if wait_for_entity raises before yield.
     """
+    user_client = isolated_user.client
     datasource_name = get_random_name()
     ds_request = CodeDataSourceRequest(
-        project_name=PROJECT,
+        project_name=isolated_user.project_a,
         link=CredentialsManager.get_parameter("GITHUB_PUBLIC_PROJECT"),
         branch="main",
         index_type=CodeDataSourceType.CODE,
@@ -74,22 +77,22 @@ def public_git_datasource(request, client, default_embedding_llm):
         name=datasource_name,
         # setting_id intentionally omitted — public repo, no integration needed
     )
-    create_response = client.datasources.create(ds_request)
+    create_response = user_client.datasources.create(ds_request)
 
     # Register cleanup before wait_for_entity so teardown always runs.
     def _cleanup():
         try:
-            datasources = client.datasources.list(per_page=200)
+            datasources = user_client.datasources.list(per_page=200)
             ds = next((d for d in datasources if d.name == datasource_name), None)
             if ds:
-                client.datasources.delete(ds.id)
+                user_client.datasources.delete(ds.id)
         except Exception:
             pass
 
     request.addfinalizer(_cleanup)
 
     datasource = wait_for_entity(
-        lambda: client.datasources.list(per_page=200),
+        lambda: user_client.datasources.list(per_page=200),
         entity_name=datasource_name,
     )
     yield create_response, datasource
@@ -103,7 +106,6 @@ def public_git_datasource(request, client, default_embedding_llm):
 @pytest.mark.datasource
 @pytest.mark.git
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_create_public_git_datasource_without_integration(public_git_datasource):
     """HTTP 201; response contains indexing-started message; setting_id is None."""
     create_response, datasource = public_git_datasource
@@ -157,13 +159,18 @@ def test_health_check_public_git_repo_returns_success(client):
 @pytest.mark.datasource
 @pytest.mark.git
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_create_private_git_datasource_without_integration_rejected_422(
-    client, default_embedding_llm
+    isolated_user, default_embedding_llm
 ):
-    """POST /v1/application/{name}/index with private URL, no setting_id → HTTP 422."""
+    """POST /v1/application/{name}/index with private URL, no setting_id → HTTP 422.
+
+    Without a setting_id the backend only probes the repository for public access; it does
+    not fall back to any integration, so Git integrations other workers create (global ones
+    included) cannot turn the 422 into a success. Runs as isolated_user to create in its own
+    project_a.
+    """
     request = CodeDataSourceRequest(
-        project_name=PROJECT,
+        project_name=isolated_user.project_a,
         link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
         branch="main",
         index_type=CodeDataSourceType.CODE,
@@ -174,7 +181,7 @@ def test_create_private_git_datasource_without_integration_rejected_422(
     )
 
     with pytest.raises(HTTPError) as exc_info:
-        client.datasources.create(request)
+        isolated_user.client.datasources.create(request)
 
     response = exc_info.value.response
     assert_response(response, 422)

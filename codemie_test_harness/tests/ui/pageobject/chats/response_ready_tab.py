@@ -24,7 +24,6 @@ is navigated, because an init script only applies to documents loaded afterwards
 """
 
 import json
-import re
 from typing import Callable, Optional
 
 from hamcrest import assert_that, empty, equal_to, has_length, not_, starts_with
@@ -32,14 +31,12 @@ from playwright.sync_api import expect, Locator
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.chat_test_data import CHAT_SEND_REQUEST_URL
 from codemie_test_harness.tests.ui.test_data.response_ready_test_data import (
     RESPONSE_READY_ANNOUNCER_TEXT,
     RESPONSE_READY_TITLE_PREFIX,
 )
 
-# Request the chat UI sends to start a generation (same pattern ChatPage uses to
-# capture the model request).
-_MODEL_REQUEST_URL = re.compile(r"/assistants/(?:virtual|[^/]+)/model(?:\?.*)?$")
 
 _VISIBILITY_CONTROL_SCRIPT = """
 (() => {
@@ -173,10 +170,10 @@ class ResponseReadyTab(BasePage):
     @step
     def abort_model_request_during(self, action: Callable[[], object]):
         """Abort the request that starts the generation, then run ``action`` and wait for the failure."""
-        self.page.route(_MODEL_REQUEST_URL, lambda route: route.abort())
+        self.page.route(CHAT_SEND_REQUEST_URL, lambda route: route.abort())
         with self.page.expect_event(
             "requestfailed",
-            predicate=lambda request: bool(_MODEL_REQUEST_URL.search(request.url)),
+            predicate=lambda request: bool(CHAT_SEND_REQUEST_URL.search(request.url)),
             timeout=30000,
         ):
             action()

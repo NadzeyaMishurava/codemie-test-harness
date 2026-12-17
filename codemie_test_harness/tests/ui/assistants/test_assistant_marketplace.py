@@ -251,7 +251,6 @@ def test_marketplace_search_assistants_by_name(
 
 @pytest.mark.assistant
 @pytest.mark.ui
-@pytest.mark.not_for_parallel_run
 @pytest.mark.prod_regression
 def test_publish_modal_lists_only_unpublished_sub_assistants(
     page, parent_with_published_and_unpublished_sub_assistants

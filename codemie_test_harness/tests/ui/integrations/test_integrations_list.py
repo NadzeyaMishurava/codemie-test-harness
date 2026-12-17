@@ -256,7 +256,7 @@ def test_link_with_a_type_bound_to_another_scope_drops_the_type(page, seed_integ
 @pytest.mark.ui
 @pytest.mark.prod_regression
 @pytest.mark.oss_standalone
-@pytest.mark.ui_login_as("member")
+@pytest.mark.ui_login_as("platform_user")
 def test_member_sees_only_own_user_integrations_and_no_scope_filter(
     page,
     platform_user,

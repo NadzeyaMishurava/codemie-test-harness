@@ -18,6 +18,11 @@ Covers which State Settings fields (Task, the other switches) and Contracts fiel
 (Input contract, Output contract, Save validation) the visual editor shows for each node
 type, and that stored values survive editing another setting and saving.
 
+The Transform constant-mapping data covers the "Constant Value" field: a saved list or
+object shows as 2-space-indented JSON in a multi-line box and keeps its type through a
+save, a scalar shows in the single-line input and an edit there is stored as text
+(frontend StructuredValueField.tsx, MappingRow.tsx, structuredValue.ts).
+
 The Output contract shows on Assistant, Tool, Sub-workflow and Custom panels; Transform
 keeps its own output control and shows only Input contract and Save validation
 (frontend ToolTab.tsx, SubWorkflowTab.tsx, CustomTab.tsx, AssistantTab.tsx
@@ -26,7 +31,9 @@ keeps its own output control and shows only Input contract and Save validation
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
+
+import yaml
 
 from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool
 from codemie_test_harness.tests.utils.yaml_utils import (
@@ -57,6 +64,28 @@ SEEDED_OUTPUT_SCHEMA = '{"type": "object"}'
 STATE_PROCESSOR_OUTPUT_TEMPLATE = "Seeded output template"
 # Label of that required field as rendered in the Custom node configuration form.
 STATE_PROCESSOR_REQUIRED_FIELD_LABEL = "Output Template"
+
+# Retry Policy "Attempts" of the node panels: an empty node input shows the workflow-level
+# retry_policy.max_attempts as its placeholder, or the server default when the workflow
+# sets none (frontend CommonStateFields.tsx placeholder, DEFAULT_RETRY_MAX_ATTEMPTS = 10).
+WORKFLOW_RETRY_MAX_ATTEMPTS = 3
+NODE_RETRY_MAX_ATTEMPTS = 5
+# Workflow Max Attempts typed into Workflow Config > Advanced > Retry Policy.
+UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS = 7
+DEFAULT_RETRY_MAX_ATTEMPTS = 10
+
+# Output field of the Transform constant mapping seeded through
+# ``build_node_workflow_yaml(transform_constant_value=...)``; its row toggle is labelled
+# "Toggle <field>" (MappingRow.tsx).
+TRANSFORM_CONSTANT_FIELD = "items"
+# A list of objects: the field shows it as JSON (StructuredValueField.tsx JSON mode).
+SEEDED_CONSTANT_LIST = [{"x": "first"}, {"x": "second"}]
+# A number: the field keeps the single-line input (StructuredValueField.tsx scalar mode).
+SEEDED_CONSTANT_SCALAR = 5
+# Unterminated JSON typed into the Constant Value box.
+BROKEN_CONSTANT_JSON = '[{"x": "first"'
+# Validation message for unparseable JSON (structuredValue.ts).
+INVALID_JSON_MESSAGE = "Invalid JSON format"
 
 
 class NodeKind(str, Enum):
@@ -125,6 +154,31 @@ class HiddenValueCase:
     task_visible: bool
 
 
+@dataclass(frozen=True)
+class ConstantValueEditCase:
+    """Text typed into the Transform 'Constant Value' field and the value stored after save."""
+
+    case_id: str
+    typed_text: str
+    expected_stored: Any
+
+
+# Valid JSON typed into the JSON box is stored as the parsed list or object
+# (StructuredValueField.tsx onCommit, structuredValue.ts parseStructuredJson).
+CONSTANT_JSON_EDIT_CASES = [
+    ConstantValueEditCase("empty-list", "[]", []),
+    ConstantValueEditCase("empty-object", "{}", {}),
+    ConstantValueEditCase("object-with-list", '{"x": ["a", "b"]}', {"x": ["a", "b"]}),
+]
+
+# Text typed into the single-line input is never parsed: it is stored as a string
+# (StructuredValueField.tsx commits e.target.value).
+CONSTANT_SCALAR_EDIT_CASES = [
+    ConstantValueEditCase("number-text", "42", "42"),
+    ConstantValueEditCase("list-text", "[1, 2]", "[1, 2]"),
+]
+
+
 NON_CUSTOM_NODE_VISIBILITY_CASES = [
     NonCustomNodeVisibilityCase(
         "tool", NodeKind.TOOL, "Tool Configuration", False, True, True
@@ -184,6 +238,77 @@ CONTRACT_CONTROLS_CASES = [
     for case in CUSTOM_NODE_VISIBILITY_CASES
 ]
 
+
+@dataclass(frozen=True)
+class RetryPolicyAttemptsCase:
+    """Node Attempts input for one node kind and one workflow/node retry_policy seed."""
+
+    case_id: str
+    node_kind: NodeKind
+    custom_node_type: Optional[CustomNodeType]
+    # Seeded workflow-level retry_policy.max_attempts; None leaves the workflow without it.
+    workflow_max_attempts: Optional[int]
+    # Seeded state retry_policy.max_attempts; None leaves the node without it.
+    node_max_attempts: Optional[int]
+    # Attempts input value shown ("" when the node sets none) and its placeholder.
+    expected_value: str
+    expected_placeholder: str
+    # state retry_policy.max_attempts stored after node Save + workflow Save.
+    expected_stored_node_max_attempts: Optional[int]
+
+
+_RETRY_NODE_KINDS = [
+    ("assistant", NodeKind.ASSISTANT, None),
+    ("custom", NodeKind.CUSTOM, CustomNodeType.STATE_PROCESSOR),
+    ("tool", NodeKind.TOOL, None),
+    ("sub-workflow", NodeKind.SUB_WORKFLOW, None),
+]
+
+_RETRY_VARIANTS = [
+    # Empty node input inherits the workflow value as its placeholder; nothing is saved.
+    (
+        "with-workflow",
+        WORKFLOW_RETRY_MAX_ATTEMPTS,
+        None,
+        "",
+        str(WORKFLOW_RETRY_MAX_ATTEMPTS),
+        None,
+    ),
+    # No workflow value: the placeholder falls back to the server default.
+    ("no-workflow", None, None, "", str(DEFAULT_RETRY_MAX_ATTEMPTS), None),
+    # An explicit node value is shown and kept; the placeholder still shows the workflow value.
+    (
+        "explicit-node",
+        WORKFLOW_RETRY_MAX_ATTEMPTS,
+        NODE_RETRY_MAX_ATTEMPTS,
+        str(NODE_RETRY_MAX_ATTEMPTS),
+        str(WORKFLOW_RETRY_MAX_ATTEMPTS),
+        NODE_RETRY_MAX_ATTEMPTS,
+    ),
+]
+
+RETRY_POLICY_ATTEMPTS_CASES = [
+    RetryPolicyAttemptsCase(
+        f"{kind_id}-{variant_id}",
+        node_kind,
+        custom_node_type,
+        workflow_max_attempts,
+        node_max_attempts,
+        expected_value,
+        expected_placeholder,
+        expected_stored,
+    )
+    for kind_id, node_kind, custom_node_type in _RETRY_NODE_KINDS
+    for (
+        variant_id,
+        workflow_max_attempts,
+        node_max_attempts,
+        expected_value,
+        expected_placeholder,
+        expected_stored,
+    ) in _RETRY_VARIANTS
+]
+
 HIDDEN_VALUE_CASES = [
     HiddenValueCase("tool", NodeKind.TOOL, None, False),
     HiddenValueCase("sub-workflow", NodeKind.SUB_WORKFLOW, None, False),
@@ -200,6 +325,9 @@ def build_node_workflow_yaml(
     sub_workflow_id: Optional[str] = None,
     with_hidden_values: bool = False,
     with_required_config: bool = True,
+    workflow_max_attempts: Optional[int] = None,
+    node_max_attempts: Optional[int] = None,
+    transform_constant_value: Any = None,
 ) -> str:
     """Build workflow YAML holding one node of ``node_kind`` in the state ``NODE_STATE_ID``.
 
@@ -212,13 +340,22 @@ def build_node_workflow_yaml(
             (the panel hides the Task of Tool and Sub-workflow nodes).
         with_required_config: For the state-processor custom node, seed its required
             Output Template config; ``False`` leaves the node unconfigured.
+        workflow_max_attempts: Set the workflow-level ``retry_policy.max_attempts``.
+        node_max_attempts: Set ``retry_policy.max_attempts`` on the state.
+        transform_constant_value: For ``NodeKind.TRANSFORM``, replace the default
+            ``static_value`` mapping with a constant mapping of ``TRANSFORM_CONSTANT_FIELD``
+            holding this value as is (a list, an object or a scalar).
     """
     state = StateModel(id=NODE_STATE_ID)
     if with_hidden_values:
         state.task = SEEDED_TASK
         state.output_schema = SEEDED_OUTPUT_SCHEMA
+    if node_max_attempts is not None:
+        state.retry_policy = {"max_attempts": node_max_attempts}
 
     workflow = WorkflowYamlModel(enable_summarization_node=False, states=[state])
+    if workflow_max_attempts is not None:
+        workflow.retry_policy = {"max_attempts": workflow_max_attempts}
 
     if node_kind == NodeKind.TOOL:
         state.tool_id = _TOOL_ID
@@ -249,13 +386,7 @@ def build_node_workflow_yaml(
                 config={
                     "input_source": "context_store",
                     "input_key": "input",
-                    "mappings": [
-                        {
-                            "output_field": "static_value",
-                            "type": "constant",
-                            "value": "static",
-                        }
-                    ],
+                    "mappings": [_transform_constant_mapping(transform_constant_value)],
                 },
             )
         ]
@@ -271,6 +402,29 @@ def build_node_workflow_yaml(
         ]
 
     return prepare_yaml_content(workflow.model_dump(exclude_none=True))
+
+
+def _transform_constant_mapping(value: Any) -> dict:
+    """The single constant mapping of the Transform node: ``static_value: "static"`` by
+    default, or ``TRANSFORM_CONSTANT_FIELD`` holding ``value``."""
+    if value is None:
+        return {"output_field": "static_value", "type": "constant", "value": "static"}
+    return {
+        "output_field": TRANSFORM_CONSTANT_FIELD,
+        "type": "constant",
+        "value": value,
+    }
+
+
+def find_transform_constant_mapping(yaml_config: str) -> Optional[dict]:
+    """The ``TRANSFORM_CONSTANT_FIELD`` mapping of the Transform node in a stored
+    workflow YAML, or None when the node or the mapping is missing."""
+    custom_nodes = yaml.safe_load(yaml_config).get("custom_nodes") or []
+    node = next((n for n in custom_nodes if n.get("id") == _TRANSFORM_ACTOR_ID), None)
+    mappings = ((node or {}).get("config") or {}).get("mappings") or []
+    return next(
+        (m for m in mappings if m.get("output_field") == TRANSFORM_CONSTANT_FIELD), None
+    )
 
 
 def build_simple_assistant_workflow_yaml(model: str) -> str:

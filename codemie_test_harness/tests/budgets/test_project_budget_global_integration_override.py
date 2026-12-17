@@ -13,18 +13,13 @@
 # limitations under the License.
 
 import logging
-import secrets
-from time import sleep
 
 import pytest
 from hamcrest import assert_that, close_to, equal_to, greater_than, not_, not_none
 
-from codemie_sdk.models.integration import CredentialTypes, CredentialValues
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
-    ALL_BUDGET_CATEGORIES,
     budget_chat_prompt,
-    BUDGET_CACHE_DELAY,
     DEFAULT_PLATFORM_BUDGET_ID,
     project_key_alias,
 )
@@ -124,73 +119,6 @@ def assert_ledger_matches_litellm_once_the_global_integration_is_removed(
             not_(close_to(global_key_spend, MONEY_TOLERANCE)),
             f"The {context} ledger spend must differ from the global key's spend",
         )
-
-
-@pytest.fixture(scope="function")
-def user2_project1(admin_project_utils, user1_project_utils, user2_client):
-    uid = secrets.token_hex(4)
-    project_name = f"autotest-project-{uid}"
-    user1_project_utils.create_project(
-        name=project_name, description="Autotest global-integration owner project"
-    )
-    admin_project_utils.enable_member_budget_tracking(project_name)
-    user2_id = user2_client.users.about_me().user_id
-    user1_project_utils.assign_user_to_project(
-        project_name, user2_id, is_project_admin=False
-    )
-    sleep(30)
-    yield project_name
-    admin_project_utils.delete_project_cascade(project_name)
-
-
-@pytest.fixture(scope="function")
-def user2_project1_with_platform_budget(user2_project1, project_budget_groups):
-    project_budget_groups.create(user2_project1)
-    sleep(BUDGET_CACHE_DELAY)
-    return user2_project1
-
-
-@pytest.fixture(scope="function")
-def lifecycle_project2_with_all_three_budgets(lifecycle_project, project_budget_groups):
-    project_name, user2_id = lifecycle_project
-    project_budget_groups.create(
-        project_name, ALL_BUDGET_CATEGORIES, name_prefix="autotest-proj-all3"
-    )
-    sleep(BUDGET_CACHE_DELAY)
-    return project_name, user2_id
-
-
-@pytest.fixture(scope="function")
-def user2_global_integration_project1(
-    user2_litellm_key, user2_integration_utils, user2_project1_with_platform_budget
-):
-    integration = user2_integration_utils.create_user_integration(
-        CredentialTypes.LITE_LLM,
-        [CredentialValues(key="api_key", value=user2_litellm_key)],
-        project_name=user2_project1_with_platform_budget,
-        is_global=True,
-    )
-    yield integration
-    if integration:
-        user2_integration_utils.delete_integration_if_exists(integration)
-
-
-@pytest.fixture(scope="function")
-def user2_assistants(default_llm, user2_assistant_utils):
-    created = []
-
-    def _create(project_name: str):
-        assistant = user2_assistant_utils.create_assistant(
-            llm_model_type=default_llm.base_name,
-            project_name=project_name,
-        )
-        created.append(assistant)
-        return assistant
-
-    yield _create
-
-    for assistant in created:
-        user2_assistant_utils.delete_assistant(assistant)
 
 
 @pytest.mark.budget

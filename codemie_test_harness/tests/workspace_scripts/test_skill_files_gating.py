@@ -31,6 +31,8 @@ from codemie_test_harness.tests.utils.skill_workspace_utils import (
     send_message,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 NOTE_PATH = "notes/user-note.txt"
 NOTE_CONTENT = "a note written before the first request"
 
@@ -116,7 +118,6 @@ def test_skill_files_are_not_placed_without_workspace_script_capability(
 @pytest.mark.skill
 @pytest.mark.workspace
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_skill_files_are_not_placed_when_script_bridge_is_switched_off(
     client,
     assistant_utils,

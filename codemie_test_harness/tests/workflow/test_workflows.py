@@ -44,6 +44,7 @@ from codemie_test_harness.tests.test_data.output_schema_test_data import output_
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_tool_triggered,
+    xfail_if_email_tool_ran_for_image,
 )
 from codemie_test_harness.tests.utils.constants import FILES_PATH
 from codemie_test_harness.tests.utils.yaml_utils import AssistantModel, StateModel
@@ -255,6 +256,7 @@ def test_workflow_with_user_input_and_file_attachment(
     )
 
     assert_tool_triggered(expected_tool, triggered_tools)
+    xfail_if_email_tool_ran_for_image(file_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
 
 

@@ -62,7 +62,7 @@ OWN_SESSIONS_ONLY_KINDS = ("regular-member",)
 
 # @case classify-cli-sessions-by-subscription_TC_003
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_non_matching_organization_is_personal_owner_only_and_outside_company_spend(
     classification_run, classification_admin_client
@@ -143,7 +143,7 @@ def _observe_private_session_absent(
 
 # @case classify-cli-sessions-by-subscription_TC_026
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("spec", specs_named(*PERSONAL_SENDER_KINDS))
 @pytest.mark.api
 def test_personal_session_of_an_ordinary_account_stays_in_its_personal_project_and_private(
@@ -192,7 +192,7 @@ def test_personal_session_of_an_ordinary_account_stays_in_its_personal_project_a
 
 # @case classify-cli-sessions-by-subscription_TC_004
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_old_personal_project_of_an_external_user_never_receives_a_session(
     classification_run, classification_admin_client

@@ -16,7 +16,7 @@ import re
 from typing import Optional
 
 from hamcrest import assert_that, is_, is_not, empty, matches_regexp
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
+from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
@@ -61,9 +61,6 @@ class CreateEditDatasourcePage(BasePage):
     """Create Data Source page object with property-based element locators."""
 
     page_url = "/data-sources/create"
-
-    # How long to wait for the one-time 'Guided Tour Available' dialog on the edit form.
-    GUIDED_TOUR_WAIT_MS = 3000
 
     def __init__(self, page):
         super().__init__(page)
@@ -253,6 +250,29 @@ class CreateEditDatasourcePage(BasePage):
 
         return self
 
+    @step
+    def navigate_to_edit(self, datasource_id: str):
+        """Open /data-sources/<id>/edit directly.
+
+        Leaving a form with entered values raises a 'leave site?' prompt; it is accepted so the
+        navigation goes through. Any other dialog is dismissed, as Playwright does by default.
+        """
+
+        def _leave_page(dialog):
+            if dialog.type == "beforeunload":
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        self.page.on("dialog", _leave_page)
+        try:
+            self.page.goto(f"/data-sources/{datasource_id}/edit")
+            self.page.wait_for_load_state("domcontentloaded", timeout=30000)
+        finally:
+            self.page.remove_listener("dialog", _leave_page)
+        expect(self.file_drop_zone).to_be_visible(timeout=30000)
+        return self
+
     # -------------------------------
     # Help panel methods
     # -------------------------------
@@ -328,15 +348,6 @@ class CreateEditDatasourcePage(BasePage):
     def embeddings_model_combobox(self):
         """Picker field labelled 'Model used for embeddings'; holds the selected model."""
         return self.page.get_by_role("combobox", name="Embeddings Model Type")
-
-    @property
-    def guided_tour_dismiss_button(self):
-        """'Maybe Later' button of the 'Guided Tour Available' dialog.
-
-        The dialog can appear on the first visit to the edit form and blocks
-        every click on the form until it is dismissed.
-        """
-        return self.page.get_by_role("button", name="Maybe Later")
 
     # -------------------------------
     # Confluence DataSource Type Elements
@@ -460,10 +471,10 @@ class CreateEditDatasourcePage(BasePage):
 
     @property
     def provider_repositories_input(self):
-        """The AICE combined provider's `Repositories` field.
-        Rendered as a <textarea>, unlike the other provider fields' <input>.
+        """The AICE combined provider's `Repositories` field. Matched by id only:
+        the frontend has rendered it both as a <textarea> and as an <input>.
         """
-        return self.page.locator("textarea#repositories")
+        return self.page.locator("#repositories")
 
     @property
     def provider_graphdb_username_input(self):
@@ -928,23 +939,6 @@ class CreateEditDatasourcePage(BasePage):
         return self
 
     @step
-    def dismiss_guided_tour_if_shown(self):
-        """Dismiss the 'Guided Tour Available' dialog when it shows up.
-
-        The dialog appears unpredictably, so wait a bounded time for it; when it
-        never shows up there is nothing to dismiss.
-        """
-        try:
-            self.guided_tour_dismiss_button.wait_for(
-                state="visible", timeout=self.GUIDED_TOUR_WAIT_MS
-            )
-        except PlaywrightTimeoutError:
-            return self
-        self.guided_tour_dismiss_button.click()
-        expect(self.guided_tour_dismiss_button).to_be_hidden()
-        return self
-
-    @step
     def should_see_selected_embeddings_model(self, label: str):
         """Assert the embeddings model picker shows the given model label."""
         expect(self.embeddings_model_combobox).to_have_value(label)
@@ -1237,7 +1231,23 @@ class CreateEditDatasourcePage(BasePage):
         The dropdown must be opened first: PrimeReact removes all [role='option']
         nodes from the DOM when the overlay is closed, so asserting hidden without
         opening the dropdown would trivially pass for any alias.
+
+        When no integration of the selected type is left for the form's project,
+        the form renders no dropdown, only 'Add User Integration' and 'Refresh';
+        then no option can carry the alias. The open dropdown panel has its own
+        'Add User Integration' button, so the empty state is decided by the
+        dropdown being absent, not by that button being visible.
+
+        Call after `reload_integration_settings()`: it waits for the settings response and
+        for Refresh to re-enable, so the form is no longer switching between the dropdown
+        and the empty state when this method decides which one it shows.
         """
+        expect(
+            self.integration_input.or_(self.add_integration_button).first
+        ).to_be_visible()
+        if self.integration_input.count() == 0:
+            expect(self.add_integration_button).to_be_visible()
+            return self
         self.integration_dropdown.click(force=True)
         try:
             expect(self.dropdown_values(alias)).not_to_be_visible()
@@ -1647,6 +1657,29 @@ class CreateEditDatasourcePage(BasePage):
     @step
     def should_see_uploaded_file_by_name(self, file_name: str):
         expect(self.uploaded_file_name(file_name)).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def should_not_see_uploaded_file_by_name(self, file_name: str):
+        """No file chip with this name is listed in the form's file list."""
+        expect(self.uploaded_file_name(file_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_see_unsupported_file_rejected(self, file_name: str, toast_text: str):
+        """An error toast reports the selected file as unsupported, and no chip is added for it.
+
+        The toast comes first: it shows once the selection was filtered, so the chip check
+        after it cannot pass before the form had a chance to add the file.
+        """
+        self.toast.should_show(toast_text, ("error",), exact=True)
+        self.should_not_see_uploaded_file_by_name(file_name)
+        return self
+
+    @step
+    def should_stay_on_create_page(self):
+        """The form was not submitted: the page is still the create route."""
+        expect(self.page).to_have_url(re.compile(r"/data-sources/create(\?|$)"))
         return self
 
     @step

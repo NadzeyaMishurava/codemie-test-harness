@@ -69,6 +69,8 @@ from codemie_test_harness.tests.test_data.subagent_tool_call_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import (
     assert_error_details,
+    download_and_verify_file,
+    extract_file_id_from_response,
     get_random_name,
 )
 from codemie_test_harness.tests.utils.env_resolver import get_environment
@@ -339,6 +341,7 @@ def test_nested_sub_assistants_not_allowed(assistant, assistant_utils):
 def test_chat_with_assistant_having_different_sub_assistants(
     assistant,
     assistant_utils,
+    client,
     similarity_check,
     jira_integration,
     gitlab_integration,
@@ -478,9 +481,10 @@ def test_chat_with_assistant_having_different_sub_assistants(
         stream=True,
     )
 
-    similarity_check.check_similarity(
-        response, code_tools_test_data[1].values[2], similarity_rank=90
-    )
+    # Default similarity_rank (not 90): the wording around the generated link varies (the model
+    # may list the columns, row count or sheet name); the download below proves the file.
+    similarity_check.check_similarity(response, code_tools_test_data[1].values[2])
+    download_and_verify_file(client, extract_file_id_from_response(response))
 
 
 @pytest.mark.assistant
