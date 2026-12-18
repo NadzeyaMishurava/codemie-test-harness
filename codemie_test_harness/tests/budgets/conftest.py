@@ -201,7 +201,7 @@ def budget_for_creator_state(request, budget_creator, admin_budget_utils):
     state = request.param
     if state == "named":
         user_client, display_name = budget_creator(get_random_name())
-        budget_id = f"autotest-cs-{secrets.token_hex(4)}"
+        budget_id = get_random_name()
         AdminBudgetUtils(user_client).create_budget(budget_id, "platform")
         request.getfixturevalue("manual_budgets").track(budget_id)
         return budget_id, display_name
@@ -299,8 +299,7 @@ def assigned_platform_budget(
     ).raise_for_status()
     initial_customer = lite_llm_budget_utils.wait_for_spending(email)
     initial_spend = float(initial_customer.get("spend", 0)) if initial_customer else 0.0
-    uid = secrets.token_hex(4)
-    budget_id = f"autotest-platform-{uid}"
+    budget_id = get_random_name()
     admin_budget_utils.create_budget(budget_id, "platform")
     admin_budget_utils.assign_user_budget(user_id, "platform", budget_id)
     yield budget_id, initial_spend
@@ -328,8 +327,7 @@ def assigned_cli_budget(
         f"{email}_{DEFAULT_CLI_BUDGET_ID}"
     )
     initial_spend = float(initial_customer.get("spend", 0)) if initial_customer else 0.0
-    uid = secrets.token_hex(4)
-    budget_id = f"autotest-cli-{uid}"
+    budget_id = get_random_name()
     admin_budget_utils.create_budget(budget_id, "cli")
     admin_budget_utils.assign_user_budget(user_id, "cli", budget_id)
     yield budget_id, initial_spend
@@ -351,8 +349,7 @@ def assigned_premium_budget(
         f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}"
     )
     initial_spend = float(initial_customer.get("spend", 0)) if initial_customer else 0.0
-    uid = secrets.token_hex(4)
-    budget_id = f"autotest-premium-{uid}"
+    budget_id = get_random_name()
     admin_budget_utils.create_budget(budget_id, "premium_models")
     admin_budget_utils.assign_user_budget(user_id, "premium_models", budget_id)
     yield budget_id, initial_spend

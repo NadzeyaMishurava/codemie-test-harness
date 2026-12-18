@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
+
 import pytest
 from hamcrest import assert_that, equal_to
 
@@ -22,6 +24,8 @@ from codemie_test_harness.tests.test_data.mcp_config_test_data import (
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     catalog_entry_create_request,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture
@@ -42,8 +46,8 @@ def mcp_config(client):
     yield created.id, data
     try:
         client.mcp_configs.delete(created.id)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {created.id}: {e}")
 
 
 @pytest.mark.sanity

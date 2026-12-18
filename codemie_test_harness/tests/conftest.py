@@ -1333,7 +1333,7 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
         try:
             user_utils.update_admin_user(user.user_id, is_maintainer=True)
             UserUtils(user.client).wait_until_user_management_effective()
-            budget_id = f"autotest-orphan-{uid}"
+            budget_id = get_random_name()
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
             manual_budgets.track(budget_id)
         finally:
@@ -3419,7 +3419,7 @@ def pytest_sessionfinish(session):
     missed. Every call is independently wrapped so one failure doesn't
     block the rest.
 
-    Assistants/datasources/workflows/integrations/projects are all scoped
+    Assistants/datasources/workflows/integrations/projects/MCP configs/budgets are all scoped
     to entities whose name contains THIS session's own random prefix
     (autotest_entity_prefix), so they can never touch another
     concurrently-running session's in-progress data — the project sweep
@@ -3517,6 +3517,12 @@ def pytest_sessionfinish(session):
 
     if has_full_platform:
         try:
+            # After the asset and project sweeps: a config an asset still links answers 409.
+            cleanup_utils.delete_mcp_configs(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up MCP configs: {e}")
+
+        try:
             cleanup_utils.delete_providers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup providers: {e}")
@@ -3525,6 +3531,11 @@ def pytest_sessionfinish(session):
             cleanup_utils.delete_cost_centers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup cost centers: {e}")
+
+        try:
+            cleanup_utils.delete_test_budgets(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up budgets: {e}")
 
     logger.info("Session cleanup completed.")
 
