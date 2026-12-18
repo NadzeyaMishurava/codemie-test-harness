@@ -495,11 +495,6 @@ def test_who_column_shows_the_actors_name_over_their_email(
 
 
 # @case project-audit-tab_TC_014
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Project Audit tab: Actor ID is shown in the Values column, duplicating the Who column",
-)
 @AS_PROJECT_ADMIN
 @pytest.mark.activity
 @pytest.mark.project
