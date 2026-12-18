@@ -738,11 +738,24 @@ class ProjectUtils(BaseUtils):
             get_name=lambda a: a.name,
             project_name=project_name,
         )
+
+        def _fetch_workflows(per_page):
+            # Same split as assistants: a workflow published to the marketplace is
+            # returned only with scope="marketplace", and the project still counts it,
+            # so DELETE /v1/projects/{name} 409s while it remains.
+            by_id = {}
+            for scope in (None, "marketplace"):
+                for w in self.client.workflows.list_page(
+                    filters={"project": [project_name]},
+                    scope=scope,
+                    per_page=per_page,
+                ).data:
+                    by_id[w.id] = w
+            return list(by_id.values())
+
         self._delete_matching(
             "workflow",
-            lambda per_page: self.client.workflows.list(
-                filters={"project": [project_name]}, per_page=per_page
-            ),
+            _fetch_workflows,
             lambda w: self.client.workflows.delete(workflow_id=w.id),
             get_id=lambda w: w.id,
             get_name=lambda w: w.name,
