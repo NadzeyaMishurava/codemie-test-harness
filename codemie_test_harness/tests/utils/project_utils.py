@@ -23,6 +23,7 @@ from typing import Callable, List, Optional
 from uuid import UUID
 
 import pytest
+import requests
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
 from codemie_sdk.services.project import ProjectService
@@ -457,17 +458,36 @@ class ProjectUtils(BaseUtils):
         Returns:
             ProjectUpdateResponse with updated project details
         """
-        return self.client.projects.update_project(
-            project_name=project_name,
-            name=name,
-            description=description,
-            clear_description=clear_description,
-            cost_center_id=cost_center_id,
-            clear_cost_center=clear_cost_center,
-            display_name=display_name,
-            chargeback_attribution=chargeback_attribution,
-            cli_analytics_enabled=cli_analytics_enabled,
-        )
+        try:
+            return self.client.projects.update_project(
+                project_name=project_name,
+                name=name,
+                description=description,
+                clear_description=clear_description,
+                cost_center_id=cost_center_id,
+                clear_cost_center=clear_cost_center,
+                display_name=display_name,
+                chargeback_attribution=chargeback_attribution,
+                cli_analytics_enabled=cli_analytics_enabled,
+            )
+        except requests.HTTPError as error:
+            message = self._error_message(error)
+            if not message:
+                raise
+            raise requests.HTTPError(
+                f"{error} - {message}", response=error.response
+            ) from error
+
+    @staticmethod
+    def _error_message(error: requests.HTTPError) -> Optional[str]:
+        """The message text of the API error body ({"error": {"message": ...}}), or None."""
+        try:
+            body = error.response.json()
+        except (AttributeError, ValueError):
+            return None
+        detail = body.get("error") if isinstance(body, dict) else None
+        message = detail.get("message") if isinstance(detail, dict) else None
+        return message if isinstance(message, str) and message else None
 
     def set_default_model(
         self, project_name: str, default_model: str
@@ -492,6 +512,22 @@ class ProjectUtils(BaseUtils):
     def reset_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
         """Remove the project's model restriction and default model."""
         return self.client.projects.reset_allowed_models(project_name)
+
+    def set_user_model_override(
+        self,
+        project_name: str,
+        user_id: str,
+        allowed_models: list[str],
+        default_model: Optional[str] = None,
+    ):
+        """Set (replace) the models one project member may use."""
+        return self.client.projects.set_user_model_override(
+            project_name, user_id, allowed_models, default_model
+        )
+
+    def delete_user_model_override(self, project_name: str, user_id: str) -> None:
+        """Remove the model override of one project member."""
+        self.client.projects.delete_user_model_override(project_name, user_id)
 
     def delete_project_with_all_members(self, project_name: str) -> None:
         """Remove every member, then delete the project.

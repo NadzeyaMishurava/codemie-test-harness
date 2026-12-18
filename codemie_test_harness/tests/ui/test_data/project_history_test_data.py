@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Test data for the project activity history modal UI tests."""
+"""Test data for the Audit tab of the project details page (UI tests)."""
 
+import re
 from datetime import datetime, timedelta, timezone
+from itertools import permutations
 
 import pytest
 
@@ -31,48 +33,124 @@ AS_PROJECT_ADMIN = pytest.mark.parametrize(
     "acting_credentials", ["project_admin"], indirect=True
 )
 
-HISTORY_COLUMNS = ["When", "Event", "Entity", "Actor"]
-HISTORY_FILTER_LABELS = [
-    "Category",
-    "From",
-    "To",
-    "Domain",
-    "Event type",
-    "Actor",
-    "Sort",
-]
-ALL_CATEGORIES_PLACEHOLDER = "All categories"
-ALL_DOMAINS_PLACEHOLDER = "All domains"
-ALL_EVENTS_PLACEHOLDER = "All events"
-ACTOR_FILTER_PLACEHOLDER = "Filter by actor"
-NEWEST_FIRST = "Newest first"
-OLDEST_FIRST = "Oldest first"
+AUDIT_COLUMNS = ["When", "Who", "Area", "Subject", "Action", "Values"]
+# Filter controls of the tab; there is no Domain filter (the tab sends no domain).
+AUDIT_FILTER_LABELS = ["Area", "Action", "Actor", "From", "To"]
+DOMAIN_FILTER_LABEL = "Domain"
+ANY_AREA_PLACEHOLDER = "Any area"
+ANY_ACTION_PLACEHOLDER = "Any action"
+ANYONE_PLACEHOLDER = "Anyone"
 
-SETTINGS_CATEGORY = "Settings"
-BUDGET_CATEGORY = "Budget"
+SETTINGS_AREA = "Settings"
+MEMBERS_AREA = "Members"
+BUDGET_AREA = "Budget"
 
-# The modal lists 50 events per page until a size is chosen; the per-page selector renders
-# only while the list spans several pages, so the trail must outgrow the default size.
-SMALLEST_PAGE_SIZE = 10
+# The Audit tab lists 50 events per page until another size is chosen.
 DEFAULT_PAGE_SIZE = 50
 # Events by which the trail exceeds the default page size, so a stray extra event
 # or two cannot bring it back to a single page.
 PAGE_OVERFLOW_MARGIN = 5
 
 # Budget limits the project budget is raised to (it is created with 100.00 / 50.00).
+BUDGET_CATEGORY = "platform"
+PREVIOUS_MAX_BUDGET_TEXT = "$100.00"
+PREVIOUS_SOFT_BUDGET_TEXT = "$50.00"
 RAISED_MAX_BUDGET = 1234.56
 RAISED_SOFT_BUDGET = 600.25
-PREVIOUS_MAX_BUDGET_TEXT = "$100.00"
 RAISED_MAX_BUDGET_TEXT = "$1,234.56"
-MAX_BUDGET_INCREASE_TEXT = "+$1,134.56"
-SOFT_BUDGET_INCREASE_TEXT = "+$550.25"
-PROJECT_BUDGET_UPDATED_LABEL = "Project Budget Updated"
+RAISED_SOFT_BUDGET_TEXT = "$600.25"
 
-EMPTY_STATE_TEXT = "No activity events for this project generation."
-NO_DETAIL_TEXT = "No additional detail"
+# One update of the budget group that changes its name, description, duration and limits.
+GROUP_UPDATE_MAX_BUDGET = 150.0
+GROUP_UPDATE_SOFT_BUDGET = 75.0
+GROUP_UPDATE_DURATION = "7d"
+GROUP_UPDATE_DESCRIPTION = "Group description changed by the audit test"
+
+# A budget group of two categories that split a total of 12 evenly, then the same
+# group at a total of 14, then at an uneven split of that total.
+SPLIT_GROUP_CATEGORIES = {
+    "cli": {"max_budget": 6.0, "soft_budget": 3.0},
+    "platform": {"max_budget": 6.0, "soft_budget": 3.0},
+}
+RAISED_GROUP_TOTAL = 14.0
+EVEN_SPLIT = {"cli": 50.0, "platform": 50.0}
+UNEVEN_SPLIT = {"cli": 40.0, "platform": 60.0}
+
+# Chargeback attribution modes of a project; a new project is attributed to itself.
+CHARGEBACK_PROJECT = "project"
+CHARGEBACK_COST_CENTER = "cost_center"
+
+# What the settings actions of one project set.
+PROJECT_DISPLAY_NAME = "Audit display name"
+PROJECT_DESCRIPTION = "Description changed by the audit actions test"
+
+# Allocation a project member gets from the budget override of the audit actions test.
+MEMBER_ALLOCATED_MAX_BUDGET = 20.0
+MEMBER_ALLOCATED_SOFT_BUDGET = 10.0
+# Allocation used only to wait until the override is accepted; it differs from the one above.
+WAIT_ALLOCATED_MAX_BUDGET = 30.0
+WAIT_ALLOCATED_SOFT_BUDGET = 15.0
+
+# Action labels of the events the tab shows with a concise label of its own.
+PROJECT_UPDATED_ACTION = "Project updated"
+BUDGET_UPDATED_ACTION = "Budget updated"
+ROLE_UPDATED_ACTION = "Role updated"
+GROUP_CREATED_ACTION = "Project Budget Group Created"
+GROUP_UPDATED_ACTION = "Project Budget Group Updated"
+ASSIGNED_ACTION = "User Project Assigned"
+REMOVED_ACTION = "User Project Removed"
+OVERRIDE_SET_ACTION = "User Model Override Set"
+OVERRIDE_REMOVED_ACTION = "User Model Override Removed"
+ENFORCEMENT_ACTION = "Member Spend Enforcement Updated"
+OWNERSHIP_ACTION = "Project Ownership Changed"
+
+# Backend event types the tests pick out of a trail.
+ASSIGNED_EVENT_TYPE = "user.project.assigned"
+BUDGET_UPDATED_EVENT_TYPE = "budget.project_budget.updated"
+BUDGET_REBALANCED_EVENT_TYPE = "budget.project_budget.rebalanced"
+BUDGET_RESET_EVENT_TYPE = "budget.project_budget.reset"
+GROUP_UPDATED_EVENT_TYPE = "budget.project_budget_group.updated"
+GROUP_REBALANCED_EVENT_TYPE = "budget.project_budget_group.rebalanced"
+GROUP_RESET_EVENT_TYPE = "budget.project_budget_group.reset"
+GROUP_DELETED_EVENT_TYPE = "budget.project_budget_group.deleted"
+MEMBER_OVERRIDDEN_EVENT_TYPE = "budget.member_allocation.overridden"
+MEMBER_OVERRIDE_CLEARED_EVENT_TYPE = "budget.member_allocation.override_cleared"
+
+# Lines the Values cell shows beside the field changes.
+DESCRIPTION_CHANGED_TEXT = "Description changed"
+CATEGORY_ALLOCATION_CHANGED_TEXT = "Category allocation changed"
+ACTOR_ID_LABEL = "Actor ID"
+# The label of a changed cost center on the stand (recon-report.md): the field change is not
+# upper-cased like the attribute rows ('Actor ID'; the member row reads 'User id').
+COST_CENTER_CHANGE_LABEL = "Cost center id"
+# Never shown in a Values cell: plumbing attributes and the domain of the event.
+HIDDEN_VALUES_TEXT = re.compile(r"Correlation|currency|Domain", re.IGNORECASE)
+
+# Rows of one Values cell shown before "+N more"; the leading Category row does not count.
+VALUES_ROW_LIMIT = 3
+
+EMPTY_STATE_TEXT = "No audit events match the selected filters."
+PERSONAL_PROJECT_MESSAGE = "This section is not available for personal projects."
 
 # Years ahead of today used as a date with no events.
 FUTURE_YEARS = 10
+
+# What the Values cell shows for a previous or new value the event holds none of: an em dash
+# for a value recorded as empty, "Unavailable" for one that was not recorded at all.
+NO_VALUE = re.compile(r"(?:—|Unavailable)")
+
+# The backend attributes the tab does not show as Values rows.
+SERVICE_ATTRIBUTE_KEYS = {"correlation_id", "currency"}
+
+# event_type -> the label the Action column shows instead of the backend label.
+CONCISE_ACTIONS = {
+    "budget.project_budget.updated": BUDGET_UPDATED_ACTION,
+    "user.project.role_updated": ROLE_UPDATED_ACTION,
+    "project.updated": PROJECT_UPDATED_ACTION,
+    "user.login": "Login",
+}
+
+_DATE_TIME = r"\d{2}/\d{2}/\d{4},?\s*\d{2}:\d{2}:\d{2}"
 
 
 def role_credential_keys(role: str) -> tuple[str, str]:
@@ -88,9 +166,9 @@ def local_midnight(days_from_today: int) -> datetime:
     return today + timedelta(days=days_from_today)
 
 
-def ui_date(moment: datetime) -> str:
-    """The MM/DD/YYYY text a date field of the modal accepts and shows."""
-    return moment.strftime("%m/%d/%Y")
+def ui_datetime(moment: datetime) -> str:
+    """The 'MM/DD/YYYY HH:mm' text a date filter of the tab accepts and shows."""
+    return moment.strftime("%m/%d/%Y %H:%M")
 
 
 def api_timestamp(moment: datetime) -> str:
@@ -98,19 +176,17 @@ def api_timestamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def far_future_date() -> str:
-    """A date, in the modal's input format, on which no event can exist."""
+def far_future_datetime() -> str:
+    """A date and time, in the filter's input format, on which no event can exist."""
     today = datetime.now()
-    return ui_date(today.replace(year=today.year + FUTURE_YEARS))
+    return ui_datetime(today.replace(year=today.year + FUTURE_YEARS))
 
 
-def total_events_text(total: int) -> str:
-    """The total line of the modal: singular for exactly one event."""
-    return f"{total} total event{'' if total == 1 else 's'}"
-
-
-def event_label(event) -> str:
-    """The Event cell text: the backend label, else the humanized event type."""
+def concise_action(event) -> str:
+    """The Action column text of an event: the concise label, else the backend label."""
+    mapped = CONCISE_ACTIONS.get(event.event_type)
+    if mapped:
+        return mapped
     label = (event.label or "").strip()
     if label:
         return label
@@ -118,8 +194,107 @@ def event_label(event) -> str:
     return words[:1].upper() + words[1:]
 
 
-def event_actor_text(event) -> str:
-    """The Actor cell text of an event: '<name> (<email>)', either part, else 'system'."""
-    if event.actor_name and event.actor_email:
-        return f"{event.actor_name} ({event.actor_email})"
-    return event.actor_name or event.actor_email or "system"
+def who_pattern(name, email) -> str:
+    """Regex of a Who cell: the name over the e-mail, or the one that exists, else 'system'."""
+    if name and email:
+        return rf"{re.escape(name)}\s*{re.escape(email)}"
+    return re.escape(name or email or "system")
+
+
+def description_update_count(events) -> int:
+    """Events of `events` that changed nothing but the description."""
+    return len(
+        [
+            event
+            for event in events
+            if (event.attributes or {}).get("updated_fields") == ["description"]
+        ]
+    )
+
+
+def event_row_pattern(event) -> re.Pattern:
+    """What the table row of `event` reads: When, Who (name over email), Area, Subject, Action."""
+    who = who_pattern(event.actor_name, event.actor_email)
+    area = re.escape(event.category) if event.category else "—"
+    subject = rf".*{re.escape(event.entity_label)}" if event.entity_label else ""
+    return re.compile(
+        rf"^\s*{_DATE_TIME}\s*{who}\s*{area}{subject}.*{re.escape(concise_action(event))}",
+        re.DOTALL,
+    )
+
+
+def usd(amount: float) -> str:
+    """An amount as the tab formats it: '$1,234.56'."""
+    return f"${amount:,.2f}"
+
+
+def first_event_of_type(events, event_type: str):
+    """The newest event of `event_type` in `events` (newest first)."""
+    return next(event for event in events if event.event_type == event_type)
+
+
+def group_amounts(group: dict) -> dict[str, tuple[float, float]]:
+    """{category: (max budget, soft budget)} of a budget group as the API returns it."""
+    return {
+        category["category"]: (category["max_budget"], category["soft_budget"])
+        for category in group["categories"]
+    }
+
+
+def values_row_count(event) -> int:
+    """Rows the Values cell holds for `event`, without the leading Category row and the
+    Actor ID row: one per updated field, then one per attribute that is not a field value."""
+    attributes = event.attributes or {}
+    fields = [
+        field
+        for field in attributes.get("updated_fields", [])
+        if isinstance(field, str)
+    ]
+    consumed = {"updated_fields", *SERVICE_ATTRIBUTE_KEYS}
+    for field in fields:
+        consumed.update({f"previous_{field}", f"new_{field}"})
+    if event.event_type.startswith("budget.project_budget."):
+        consumed.add("budget_category")
+    return len(fields) + len([key for key in attributes if key not in consumed])
+
+
+def _fragment(value) -> str:
+    """A value as a regex fragment: a compiled pattern as it is, anything else literal."""
+    if isinstance(value, re.Pattern):
+        return value.pattern
+    return re.escape(str(value))
+
+
+def _label(label: str) -> str:
+    """A field label as a regex that matches it as it is written, case included."""
+    return re.escape(label)
+
+
+def models_text(models: list[str]) -> re.Pattern:
+    """A model list as the Values cell shows it: names joined by ', ', in the stored order."""
+    orders = (re.escape(", ".join(order)) for order in permutations(models))
+    return re.compile("(?:" + "|".join(orders) + ")")
+
+
+def change_line(field: str, previous, new) -> re.Pattern:
+    """A field change as the Values cell reads it: '<field> previous value: <a> new value: <b>'."""
+    return re.compile(
+        rf"{_label(field)}\s*previous value:\s*{_fragment(previous)}"
+        rf"\s*new value:\s*{_fragment(new)}",
+        re.DOTALL,
+    )
+
+
+def attribute_line(label: str, value) -> re.Pattern:
+    """An attribute row of the Values cell: the label over its value."""
+    return re.compile(rf"{_label(label)}\s*{_fragment(value)}", re.DOTALL)
+
+
+def in_order(*lines: re.Pattern) -> re.Pattern:
+    """Lines that follow one another in this order within a Values cell."""
+    return re.compile(".*".join(line.pattern for line in lines), re.DOTALL)
+
+
+def text_line(text: str) -> re.Pattern:
+    """A line of the Values cell that is plain text, such as 'Description changed'."""
+    return re.compile(re.escape(text))
