@@ -28,7 +28,7 @@ from typing import List, Optional
 
 import pytest
 from filelock import FileLock, Timeout
-from hamcrest import assert_that, equal_to, has_item, not_none
+from hamcrest import assert_that, equal_to, has_item, is_not, not_none
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.assistant import (
     ToolKitDetails,
@@ -60,6 +60,17 @@ from codemie_test_harness.tests import (
     TEST_USER,
     VERIFY_SSL,
     autotest_entity_prefix,
+)
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    ERROR_STATUS,
+    empty_answer_retry,
+    empty_message_history,
+    failed_attachment_only_turn_history,
+    failed_earlier_turn_history,
+    failed_turn_after_success_history,
+    failed_turn_history,
+    failed_variant_after_answer_history,
+    failed_variant_before_answer_history,
 )
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
@@ -230,6 +241,10 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.webhook_utils import WebhookUtils
 from codemie_test_harness.tests.utils.vendor_runtime_utils import VendorRuntimeUtils
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
+from codemie_test_harness.tests.utils.workspace_script_utils import (
+    parse_file_token,
+    upload_text_file,
+)
 from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     AssistantModel,
@@ -1849,6 +1864,155 @@ def saved_global_default(llm_model_status_utils):
 @pytest.fixture(scope="session")
 def conversation_utils(client):
     return ConversationUtils(client)
+
+
+def _assert_seeded_turn_status(conversation_utils, conversation_id, history):
+    """Read the conversation back and check the seeded failed turn is stored as failed:
+    for each Assistant item seeded with ``ERROR_STATUS`` the turn holds a stored Assistant
+    item that carries it (a turn may hold several variants), and no User item carries it."""
+    stored = conversation_utils.get_conversation_by_id(conversation_id).history
+    stored_statuses = {}
+    for item in stored:
+        stored_statuses.setdefault((item.role, item.historyIndex), []).append(
+            item.status
+        )
+    for seeded in history:
+        statuses = stored_statuses[(seeded.role, seeded.historyIndex)]
+        if seeded.role == "Assistant" and seeded.status == ERROR_STATUS:
+            assert_that(
+                statuses,
+                has_item(ERROR_STATUS),
+                f"seeded Assistant turn {seeded.historyIndex} must be stored as failed",
+            )
+        elif seeded.role == "User":
+            assert_that(
+                statuses,
+                is_not(has_item(ERROR_STATUS)),
+                f"User item {seeded.historyIndex} must not be stored as failed",
+            )
+
+
+@pytest.fixture
+def seed_conversation_history(assistant, conversation_utils):
+    """Factory ``(history_builder) -> (assistant, conversation id, texts)``: a new
+    conversation whose stored history is ``history_builder(texts)``, written through the
+    history upsert (no LLM call), plus the assistant it belongs to.
+
+    A history that holds a turn with status ``error`` is read back after the upsert, and
+    the seed fails when that turn is not stored as failed.
+    The assistant is created once, on the first call, and every conversation seeded in the
+    same test belongs to it: the ``assistant`` factory deletes only the last assistant it
+    created, so one per call would leak the earlier ones.
+    Each conversation is deleted after the test, also when it fails.
+    """
+    created_ids = []
+    seeded_assistant = []
+
+    def _seed(history_builder):
+        if not seeded_assistant:
+            seeded_assistant.append(assistant())
+        assistant_obj = seeded_assistant[0]
+        texts = empty_answer_retry()
+        conversation_id = f"test_conv_{get_random_name()}"
+        created_ids.append(conversation_id)
+        history = history_builder(texts)
+        conversation_utils.upsert_history(
+            conversation_id, history, assistant_id=assistant_obj.id
+        )
+        if any(item.status == ERROR_STATUS for item in history):
+            _assert_seeded_turn_status(conversation_utils, conversation_id, history)
+        return assistant_obj, conversation_id, texts
+
+    yield _seed
+
+    for conversation_id in created_ids:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
+            )
+
+
+@pytest.fixture
+def failed_empty_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn failed with an empty answer, plus the assistant.
+
+    The turn is written through the history upsert (no LLM call): a User message and an
+    Assistant message with the empty-answer text and status ``error``, both at history
+    index 0. The conversation is deleted after the test, also when it fails.
+    """
+    return seed_conversation_history(failed_turn_history)
+
+
+@pytest.fixture
+def failed_turn_after_success_conversation(seed_conversation_history):
+    """A conversation with a successful turn at history index 0 and a failed empty-answer
+    turn (status ``error``) at index 1, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``; the earlier turn's texts are in the third item."""
+    return seed_conversation_history(failed_turn_after_success_history)
+
+
+@pytest.fixture
+def failed_earlier_turn_conversation(seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and a failed
+    empty-answer turn (status ``error``) at index 1 between them, plus the assistant. Same
+    shape as ``failed_empty_answer_conversation``; the later turn's texts are
+    ``later_question`` and ``later_answer``."""
+    return seed_conversation_history(failed_earlier_turn_history)
+
+
+@pytest.fixture
+def failed_variant_after_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    the answer ``earlier_answer``, then a failed empty-answer variant (status ``error``),
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_after_answer_history)
+
+
+@pytest.fixture
+def failed_variant_before_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    a failed empty-answer variant (status ``error``), then the answer ``earlier_answer``,
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_before_answer_history)
+
+
+# Fixed so every run overwrites one stored file: uploads cannot be deleted.
+RETRY_ATTACHMENT_FILE_NAME = "autotest-retry-attachment.txt"
+
+
+@pytest.fixture
+def failed_attachment_only_turn_conversation(client, seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and, between them,
+    a failed empty-answer turn whose question is an uploaded text file and no text, plus
+    the assistant and the file's name: ``(assistant, conversation id, texts, file name)``.
+
+    The backend has no delete route for uploaded files, so the file cannot be cleaned up.
+    It is uploaded under one fixed name, ``RETRY_ATTACHMENT_FILE_NAME``: the file
+    reference encodes the owner and the name, so every run overwrites the same stored
+    file and each test user keeps exactly one. The conversation is deleted after the
+    test, also when it fails.
+    """
+    file_reference = upload_text_file(
+        client, RETRY_ATTACHMENT_FILE_NAME, "attachment for a retried turn"
+    )
+    # The name the chat shows on the file chip is the one the reference carries.
+    _mime_type, _owner, file_name = parse_file_token(file_reference)
+    assistant_obj, conversation_id, texts = seed_conversation_history(
+        lambda seeded_texts: failed_attachment_only_turn_history(
+            seeded_texts, file_reference
+        )
+    )
+    return assistant_obj, conversation_id, texts, file_name
+
+
+@pytest.fixture
+def empty_message_conversation(seed_conversation_history):
+    """A conversation whose only turn has an Assistant message that is an empty string
+    and no stored status, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(empty_message_history)
 
 
 @pytest.fixture(scope="session")
