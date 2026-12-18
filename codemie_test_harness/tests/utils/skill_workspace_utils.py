@@ -16,12 +16,22 @@
 
 import hashlib
 import mimetypes
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Iterable
 
+from codemie_sdk.models.assistant import (
+    AssistantChatRequest,
+    ToolDetails,
+    ToolKitDetails,
+    VirtualAssistantChatRequest,
+)
 from requests import HTTPError
 
+from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool, Toolkit
 from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
+    BUNDLE_SKILL_MD_TEMPLATE,
     SEED_PROMPT,
     SKILL_FOLDER_ID_LENGTH,
     SKILL_FOLDER_PREFIX,
@@ -66,6 +76,52 @@ def send_message(assistant_utils, assistant, conversation_id: str) -> str:
     return assistant_utils.ask_assistant(
         assistant, SEED_PROMPT, conversation_id=conversation_id
     )
+
+
+def send_virtual_message(client, llm_model_type: str, skills, conversation_id: str):
+    """Send one message in a chat with no assistant record (an inline assistant definition).
+
+    The inline assistant carries ``skills`` and the workspace script tool, so its skill files are
+    placed in the conversation's workspace before it answers, as for a saved assistant."""
+    request = VirtualAssistantChatRequest(
+        llm_model_type=llm_model_type,
+        system_prompt="Answer briefly and never call a tool unless asked.",
+        toolkits=[
+            ToolKitDetails(
+                toolkit=Toolkit.AGENT_WORKSPACE,
+                tools=[
+                    ToolDetails(name=AgentWorkspaceTool.EXECUTE_WORKSPACE_SCRIPT.value)
+                ],
+            )
+        ],
+        skill_ids=[skill.id for skill in skills],
+        conversation_id=conversation_id,
+        text=SEED_PROMPT,
+    )
+    return client.assistants.ask_virtual(request)
+
+
+def send_message_with_chat_skills(client, assistant, skills, conversation_id: str):
+    """Send one message that adds ``skills`` at chat level (request ``skill_ids``), not on the assistant.
+
+    The server merges the request's skill ids into the assistant's own for this request only."""
+    request = AssistantChatRequest(
+        text=SEED_PROMPT,
+        content_raw=f"<p>{SEED_PROMPT}</p>",
+        conversation_id=conversation_id,
+        stream=False,
+        skill_ids=[skill.id for skill in skills],
+    )
+    return client.assistants.chat(assistant_id=assistant.id, request=request)
+
+
+def write_skill_bundle_zip(path: Path, name: str, bundle: Iterable[BundleFile]) -> Path:
+    """Write a skill bundle zip as the UI imports it: ``SKILL.md`` plus the bundle files at their paths."""
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("SKILL.md", BUNDLE_SKILL_MD_TEMPLATE.replace("__NAME__", name))
+        for bundle_file in bundle:
+            archive.writestr(bundle_file.path, bundle_file.content)
+    return path
 
 
 def is_turn_running_rejection(error: HTTPError) -> bool:

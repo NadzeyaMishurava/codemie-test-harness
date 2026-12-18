@@ -35,8 +35,8 @@ from urllib.parse import parse_qs, quote, urlparse
 from playwright.sync_api import expect
 from reportportal_client import step
 
-from codemie_test_harness.tests.ui.pageobject.administration.project_activity_history_modal import (
-    ProjectActivityHistoryModal,
+from codemie_test_harness.tests.ui.pageobject.administration.project_audit_section import (
+    ProjectAuditSection,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.unified_project_budget_modal_page import (
     CreateProjectBudgetModalPage,
@@ -52,6 +52,12 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
+from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
+    PERSONAL_PROJECT_MESSAGE,
+)
+
+# Request of the audit events list; the metadata request has no query string and is not matched.
+ACTIVITY_EVENTS_LIST_URL = re.compile(r"/activity-events\?")
 
 
 class ProjectDetailsPage(BasePage):
@@ -287,9 +293,14 @@ class ProjectDetailsPage(BasePage):
         return self.page.get_by_role("button", name="Edit Project", exact=True)
 
     @property
-    def history_button(self):
-        """'History' button in the page header, next to 'Edit Project' (ProjectDetailsPage.tsx:321)."""
-        return self.page.get_by_role("button", name="History", exact=True)
+    def audit_tab(self):
+        """'Audit' tab in the 'Project sections' tablist (ProjectDetailsNavigation.tsx)."""
+        return self.page.get_by_role("tab", name="Audit", exact=True)
+
+    @property
+    def personal_project_audit_message(self):
+        """Text that replaces the tab content of a personal project (ProjectDetailsPage.tsx)."""
+        return self.page.get_by_text(PERSONAL_PROJECT_MESSAGE, exact=True)
 
     @property
     def ai_attribution_label(self):
@@ -388,6 +399,33 @@ class ProjectDetailsPage(BasePage):
         """Navigate directly to the Members tab URL of a project."""
         self.page.goto(f"{self.BASE_PATH}/{quote(project_name, safe='')}/members")
         self.page.wait_for_load_state("networkidle", timeout=30000)
+        return self
+
+    @step
+    def navigate_to_audit(self, project_name: str) -> ProjectAuditSection:
+        """Open the Audit tab of a project directly by its URL (.../<project>/audit)."""
+        self.page.goto(f"{self.BASE_PATH}/{project_name}/audit")
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        return ProjectAuditSection(self.page)
+
+    @step
+    def open_audit_tab(self) -> ProjectAuditSection:
+        """Switch to the Audit tab (routes to .../audit) and return its page object."""
+        expect(self.audit_tab).to_be_visible(timeout=15000)
+        self.audit_tab.click()
+        expect(self.audit_tab).to_have_attribute("aria-selected", "true")
+        return ProjectAuditSection(self.page)
+
+    @step
+    def fail_event_requests(self):
+        """Abort every request of the audit events list made by the browser."""
+        self.page.route(ACTIVITY_EVENTS_LIST_URL, lambda route: route.abort())
+        return self
+
+    @step
+    def restore_event_requests(self):
+        """Let the audit events list requests through again."""
+        self.page.unroute(ACTIVITY_EVENTS_LIST_URL)
         return self
 
     @step
@@ -854,28 +892,42 @@ class ProjectDetailsPage(BasePage):
         return self
 
     @step
-    def open_history(self) -> ProjectActivityHistoryModal:
-        """Click 'History' and return the activity history modal."""
-        expect(self.history_button).to_be_visible(timeout=15000)
-        self.history_button.click()
-        return ProjectActivityHistoryModal(self.page)
+    def should_have_audit_tab(self):
+        """Verify the details page rendered and offers the 'Audit' tab."""
+        expect(self.audit_tab).to_be_visible(timeout=15000)
+        return self
 
     @step
-    def should_have_history_button(self):
-        """Verify the page rendered and offers the 'History' button."""
-        expect(self.history_button).to_be_visible(timeout=15000)
+    def should_not_have_audit_tab(self):
+        """Verify the details page rendered its tabs and there is no 'Audit' tab.
+
+        The page is first proven rendered by its 'Overview' tab, so a page that has not
+        loaded yet cannot pass for one without the tab.
+        """
+        expect(self.overview_tab).to_be_visible(timeout=15000)
+        expect(self.audit_tab).to_have_count(0)
         return self
 
     @step
     def should_not_have_history_button(self):
-        """Verify the details page rendered and there is no 'History' button.
-
-        The page is first proven rendered by its own 'Owned by' field. The 'Project not
-        found' message is not accepted: it would also have no 'History' button.
-        """
+        """Verify the details page rendered and has no 'History' button: the history moved
+        to the 'Audit' tab."""
         expect(self.owned_by_label).to_be_visible(timeout=15000)
         expect(self.project_not_found_message).to_have_count(0)
-        expect(self.history_button).to_have_count(0)
+        expect(
+            self.page.get_by_role("button", name="History", exact=True)
+        ).to_have_count(0)
+        return self
+
+    @step
+    def should_show_audit_not_available_for_personal_project(self):
+        """Verify a personal project's '/audit' URL shows the not-available message and
+        no Audit tab or table."""
+        expect(self.personal_project_audit_message).to_be_visible(timeout=15000)
+        expect(self.audit_tab).to_have_count(0)
+        expect(
+            self.page.get_by_role("table", name="Project audit events")
+        ).to_have_count(0)
         return self
 
     @step

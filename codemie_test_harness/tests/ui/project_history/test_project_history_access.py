@@ -11,11 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""UI tests for who is offered the project history and where.
+"""UI tests for who is offered the project Audit tab and where.
 
 Covers:
-    A maintainer and a project administrator see the same history of a project
-    The details page of a personal project offers no history entry point
+    A maintainer and a project administrator see the same Audit tab of a project
+    The details page of a personal project offers no Audit tab; its /audit URL says so
 """
 
 import pytest
@@ -29,7 +29,7 @@ from codemie_test_harness.tests.utils.marketplace_management_utils import (
 )
 
 
-# @case project-history-modal_TC_008
+# @case project-audit-tab_TC_001
 @pytest.mark.activity
 @pytest.mark.project
 @pytest.mark.parametrize(
@@ -43,30 +43,41 @@ def test_maintainer_and_project_admin_see_the_same_history(
     page, trail_outside_maintainer_membership, activity_utils
 ):
     project = trail_outside_maintainer_membership.project
-    events = activity_utils.list_all_project_events(project.instance_id)
+    events = activity_utils.list_all_project_events(
+        project.instance_id, sort_dir="desc"
+    )
     details_page = ProjectDetailsPage(page).navigate_to(project.name)
     details_page.should_be_on_project_details_page(project.name)
 
-    details_page.should_have_history_button()
-    modal = details_page.open_history()
+    details_page.should_have_audit_tab()
+    details_page.should_not_have_history_button()
+    audit = details_page.open_audit_tab()
 
-    modal.should_be_open_for(project.name)
-    modal.should_show_columns()
-    modal.should_show_all_filter_controls()
-    modal.should_show_total(len(events))
-    modal.should_list_events(events)
-    modal.should_show_readable_detail_for_every_row()
+    audit.should_be_open()
+    audit.should_show_columns()
+    audit.should_offer_filters()
+    audit.should_show_total(len(events))
+    audit.should_list_events(events)
+    audit.should_show_no_internal_values()
+    audit.should_show_no_raw_json()
 
 
-# @case project-history-modal_TC_009
+# @case project-audit-tab_TC_011
 @pytest.mark.activity
 @pytest.mark.project
 @pytest.mark.ui
-def test_personal_project_details_page_offers_no_history_entry_point(page, client):
+def test_personal_project_has_no_audit_tab_and_its_audit_url_is_not_available(
+    page, client
+):
     personal_project = personal_project_of(client.users.about_me())
     assert_that(personal_project, not_none(), "the maintainer has a personal project")
 
     details_page = ProjectDetailsPage(page).navigate_to(personal_project)
 
     details_page.should_be_on_project_details_page(personal_project)
+    details_page.should_not_have_audit_tab()
     details_page.should_not_have_history_button()
+
+    details_page.navigate_to_audit(personal_project)
+
+    details_page.should_show_audit_not_available_for_personal_project()
