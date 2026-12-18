@@ -32,6 +32,10 @@ The Retry Policy Attempts input of the Assistant, Custom, Tool and Sub-workflow 
 the workflow-level Max Attempts (or 10) as its placeholder while empty, shows an explicit
 node value, and saving the node writes no inherited value into the node.
 
+Clearing a saved Retry Policy value with Backspace (the workflow Max Attempts, a node's
+Attempts) leaves the input empty with its placeholder, also after the save and a reload;
+the stored workflow keeps the other Retry Policy keys and drops only the cleared one.
+
 The Transform "Constant Value" field shows a saved list or object as 2-space-indented
 JSON and keeps its type through a save; invalid JSON blocks the node save; a scalar keeps
 the single-line input and an edit there is stored as text.
@@ -42,7 +46,15 @@ the test that checks them is gated on it, the rest run on every stand.
 
 import pytest
 import yaml
-from hamcrest import assert_that, equal_to, instance_of, not_none
+from hamcrest import (
+    assert_that,
+    equal_to,
+    has_entries,
+    has_key,
+    instance_of,
+    not_,
+    not_none,
+)
 
 from codemie_test_harness.tests.ui.pageobject.workflows.edit_workflow_page import (
     EditWorkflowPage,
@@ -63,13 +75,17 @@ from codemie_test_harness.tests.ui.test_data.workflow_node_state_settings_test_d
     NON_CUSTOM_NODE_VISIBILITY_CASES,
     RENAMED_NODE_STATE_ID,
     RETRY_POLICY_ATTEMPTS_CASES,
+    RETRY_POLICY_MAX_ATTEMPTS_KEY,
     SEEDED_CONSTANT_LIST,
     SEEDED_CONSTANT_SCALAR,
+    SEEDED_NODE_RETRY_POLICY,
     SEEDED_OUTPUT_SCHEMA,
     SEEDED_TASK,
+    SEEDED_WORKFLOW_RETRY_POLICY,
     TRANSFORM_CONSTANT_FIELD,
     UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS,
     WORKFLOW_RETRY_MAX_ATTEMPTS,
+    DEFAULT_RETRY_MAX_ATTEMPTS,
     CustomNodeType,
     NodeKind,
     find_transform_constant_mapping,
@@ -98,6 +114,31 @@ def _stored_constant_mapping(workflow_utils, workflow_id):
         f"Transform mapping '{TRANSFORM_CONSTANT_FIELD}' not found in the workflow YAML",
     )
     return mapping
+
+
+def _without_max_attempts(retry_policy):
+    """The seeded Retry Policy keys that stay after Max Attempts is cleared."""
+    return {k: v for k, v in retry_policy.items() if k != RETRY_POLICY_MAX_ATTEMPTS_KEY}
+
+
+def _assert_max_attempts_dropped_and_others_kept(retry_policy, seeded, where):
+    """The stored ``retry_policy`` is a mapping without ``max_attempts`` (neither null, an
+    empty string nor the placeholder) that still holds the other seeded keys."""
+    assert_that(
+        retry_policy,
+        instance_of(dict),
+        f"{where} retry_policy must stay a mapping, not null or absent",
+    )
+    assert_that(
+        retry_policy,
+        not_(has_key(RETRY_POLICY_MAX_ATTEMPTS_KEY)),
+        f"{where} retry_policy.max_attempts must be absent after the clear",
+    )
+    assert_that(
+        retry_policy,
+        has_entries(_without_max_attempts(seeded)),
+        f"{where} retry_policy must keep the other seeded keys",
+    )
 
 
 @pytest.mark.workflow
@@ -408,6 +449,131 @@ def test_node_retry_attempts_placeholder_follows_applied_workflow_max_attempts(
         (state.get("retry_policy") or {}).get("max_attempts"),
         equal_to(None),
         "node retry_policy.max_attempts must stay unset after saving the node",
+    )
+
+
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_workflow_retry_max_attempts_cleared_with_backspace_stays_cleared_after_save_and_refresh(
+    page, create_node_workflow, workflow_utils
+):
+    # @case workflow-editor-retry-policy-clear_TC_001
+    """Backspace on the saved workflow Max Attempts empties the input (placeholder 10); after
+    the Workflow Config save, the editor save and a reload it is still empty, the other
+    Retry Policy values are kept and the stored workflow has no max_attempts key."""
+    workflow = create_node_workflow(
+        NodeKind.ASSISTANT, workflow_retry_policy=SEEDED_WORKFLOW_RETRY_POLICY
+    )
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.open_retry_policy_settings()
+    config_panel.should_have_retry_max_attempts(
+        SEEDED_WORKFLOW_RETRY_POLICY["max_attempts"]
+    )
+    config_panel.should_have_retry_interval_settings(
+        SEEDED_WORKFLOW_RETRY_POLICY["initial_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["max_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["backoff_factor"],
+    )
+
+    config_panel.clear_retry_max_attempts_with_backspace()
+    config_panel.should_have_retry_max_attempts_empty(DEFAULT_RETRY_MAX_ATTEMPTS)
+    config_panel.should_have_retry_interval_settings(
+        SEEDED_WORKFLOW_RETRY_POLICY["initial_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["max_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["backoff_factor"],
+    )
+
+    config_panel.save_configuration()
+    edit_page.click_save()
+    edit_page.wait_for_save_redirect()
+
+    edit_page.navigate_to(workflow.id)
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.open_retry_policy_settings()
+    config_panel.should_have_retry_max_attempts_empty(DEFAULT_RETRY_MAX_ATTEMPTS)
+    config_panel.should_have_retry_interval_settings(
+        SEEDED_WORKFLOW_RETRY_POLICY["initial_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["max_interval"],
+        SEEDED_WORKFLOW_RETRY_POLICY["backoff_factor"],
+    )
+
+    saved = workflow_utils.get_workflow(workflow.id)
+    assert_that(saved.yaml_config, not_none(), "yaml_config missing after save")
+    _assert_max_attempts_dropped_and_others_kept(
+        yaml.safe_load(saved.yaml_config).get("retry_policy"),
+        SEEDED_WORKFLOW_RETRY_POLICY,
+        "workflow",
+    )
+
+
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_node_retry_attempts_cleared_with_backspace_stays_cleared_after_save_and_refresh(
+    page, create_node_workflow, workflow_utils
+):
+    # @case workflow-editor-retry-policy-clear_TC_001
+    """Backspace on a node's saved Attempts empties the input (placeholder: the workflow Max
+    Attempts); after the node save, the editor save and a reload it is still empty, the
+    node's other Retry Policy values are kept and its stored retry_policy has no
+    max_attempts key."""
+    workflow = create_node_workflow(
+        NodeKind.ASSISTANT,
+        workflow_retry_policy=SEEDED_WORKFLOW_RETRY_POLICY,
+        node_retry_policy=SEEDED_NODE_RETRY_POLICY,
+    )
+    inherited_placeholder = str(SEEDED_WORKFLOW_RETRY_POLICY["max_attempts"])
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    panel = edit_page.open_node_config_panel(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts(
+        str(SEEDED_NODE_RETRY_POLICY["max_attempts"]), inherited_placeholder
+    )
+    panel.should_have_retry_interval_settings(
+        SEEDED_NODE_RETRY_POLICY["initial_interval"],
+        SEEDED_NODE_RETRY_POLICY["backoff_factor"],
+        SEEDED_NODE_RETRY_POLICY["max_interval"],
+    )
+
+    panel.clear_retry_attempts_with_backspace()
+    panel.should_have_retry_attempts("", inherited_placeholder)
+    panel.should_have_retry_interval_settings(
+        SEEDED_NODE_RETRY_POLICY["initial_interval"],
+        SEEDED_NODE_RETRY_POLICY["backoff_factor"],
+        SEEDED_NODE_RETRY_POLICY["max_interval"],
+    )
+
+    panel.click_save()
+    edit_page.click_save()
+    edit_page.wait_for_save_redirect()
+
+    edit_page.navigate_to(workflow.id)
+    panel = edit_page.open_node_config_panel(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts("", inherited_placeholder)
+    panel.should_have_retry_interval_settings(
+        SEEDED_NODE_RETRY_POLICY["initial_interval"],
+        SEEDED_NODE_RETRY_POLICY["backoff_factor"],
+        SEEDED_NODE_RETRY_POLICY["max_interval"],
+    )
+
+    saved = workflow_utils.get_workflow(workflow.id)
+    assert_that(saved.yaml_config, not_none(), "yaml_config missing after save")
+    states = yaml.safe_load(saved.yaml_config).get("states", [])
+    state = next((s for s in states if s.get("id") == NODE_STATE_ID), None)
+    assert_that(
+        state,
+        not_none(),
+        f"State '{NODE_STATE_ID}' not found in the workflow YAML after save",
+    )
+    _assert_max_attempts_dropped_and_others_kept(
+        state.get("retry_policy"), SEEDED_NODE_RETRY_POLICY, "node"
     )
 
 

@@ -177,6 +177,21 @@ class NodeStateSettingsPanel(BasePage):
         return self.config_panel.locator('input[name="retry_policy.max_attempts"]')
 
     @property
+    def retry_initial_interval_input(self) -> Locator:
+        """'Initial (s)' number input of the Retry Policy accordion."""
+        return self.config_panel.locator('input[name="retry_policy.initial_interval"]')
+
+    @property
+    def retry_backoff_factor_input(self) -> Locator:
+        """'Backoff' number input of the Retry Policy accordion."""
+        return self.config_panel.locator('input[name="retry_policy.backoff_factor"]')
+
+    @property
+    def retry_max_interval_input(self) -> Locator:
+        """'Max (s)' number input of the Retry Policy accordion."""
+        return self.config_panel.locator('input[name="retry_policy.max_interval"]')
+
+    @property
     def save_button(self) -> Locator:
         """Save button in the footer of the node configuration panel."""
         return self.config_panel.get_by_role("button", name="Save")
@@ -240,6 +255,17 @@ class NodeStateSettingsPanel(BasePage):
         """Expand the collapsed 'Retry Policy' accordion and wait for its Attempts input."""
         self.retry_policy_header.click()
         expect(self.retry_attempts_input).to_be_visible()
+        return self
+
+    @step
+    def clear_retry_attempts_with_backspace(self):
+        """Clear the Retry Policy Attempts the way a user does: focus the input, move the
+        caret to the end and press Backspace until the saved value is gone."""
+        value = self.retry_attempts_input.input_value()
+        self.retry_attempts_input.focus()
+        self.retry_attempts_input.press("End")
+        for _ in value:
+            self.retry_attempts_input.press("Backspace")
         return self
 
     @step
@@ -331,6 +357,16 @@ class NodeStateSettingsPanel(BasePage):
         ``placeholder``."""
         expect(self.retry_attempts_input).to_have_value(value)
         expect(self.retry_attempts_input).to_have_attribute("placeholder", placeholder)
+        return self
+
+    @step
+    def should_have_retry_interval_settings(
+        self, initial_interval: int, backoff_factor: int, max_interval: int
+    ):
+        """Verify the Retry Policy Initial, Backoff and Max inputs show the given values."""
+        expect(self.retry_initial_interval_input).to_have_value(str(initial_interval))
+        expect(self.retry_backoff_factor_input).to_have_value(str(backoff_factor))
+        expect(self.retry_max_interval_input).to_have_value(str(max_interval))
         return self
 
     @step
