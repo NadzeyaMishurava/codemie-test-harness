@@ -552,6 +552,20 @@ class AssistantUtils(BaseUtils):
         }
         return self._raw_api().get("/v1/assistants", params=params)
 
+    def list_assistants_in_scope_response(
+        self, scope: str, filters: Optional[str] = None, per_page: int = 12
+    ):
+        """Raw ``GET /v1/assistants`` response for a scope, first page.
+
+        ``filters`` is sent exactly as given (``"{}"``, ``"null"``) and left out of the query
+        when ``None``: ``assistants.list`` drops an empty filter object and cannot send
+        ``null``, so a test that compares those requests reads the route itself.
+        """
+        params = {"scope": scope, "page": 0, "per_page": per_page}
+        if filters is not None:
+            params["filters"] = filters
+        return self._raw_api().get("/v1/assistants", params=params)
+
     def ask_assistant_with_disable_cache(
         self,
         assistant,
