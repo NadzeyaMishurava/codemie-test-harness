@@ -15,12 +15,12 @@
 """Manual platform budgets a test creates, and their cleanup in CodeMie and LiteLLM."""
 
 import contextlib
-import secrets
 
 from requests import HTTPError
 
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.lite_llm_budget_utils import LiteLLMBudgetUtils
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 CATEGORY = "platform"
 
@@ -44,9 +44,7 @@ class ManualBudgets:
     def create(self, *user_ids: str) -> dict:
         """Create one manual platform budget and assign the given users to it as their
         platform budget. Returns the created budget (`budget_id`, `name`, ...)."""
-        budget = self._budget_utils.create_budget(
-            f"autotest-mbud-{secrets.token_hex(4)}", CATEGORY
-        )
+        budget = self._budget_utils.create_budget(get_random_name(), CATEGORY)
         self._budget_ids.append(budget["budget_id"])
         for user_id in user_ids:
             self.assign(budget["budget_id"], user_id)

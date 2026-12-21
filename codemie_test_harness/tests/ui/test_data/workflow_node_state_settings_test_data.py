@@ -74,6 +74,24 @@ NODE_RETRY_MAX_ATTEMPTS = 5
 UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS = 7
 DEFAULT_RETRY_MAX_ATTEMPTS = 10
 
+# Saved Retry Policy of the "clear a value with Backspace" tests. Every key holds a saved
+# value; the test clears Max Attempts / Attempts and expects the other three to stay.
+# The node's Attempts differs from the workflow's, so the placeholder after the clear
+# (the workflow Max Attempts) cannot be mistaken for the cleared node value.
+SEEDED_WORKFLOW_RETRY_POLICY = {
+    "initial_interval": 2,
+    "backoff_factor": 3,
+    "max_interval": 30,
+    "max_attempts": 7,
+}
+SEEDED_NODE_RETRY_POLICY = {
+    "initial_interval": 4,
+    "backoff_factor": 2,
+    "max_interval": 40,
+    "max_attempts": 5,
+}
+RETRY_POLICY_MAX_ATTEMPTS_KEY = "max_attempts"
+
 # Output field of the Transform constant mapping seeded through
 # ``build_node_workflow_yaml(transform_constant_value=...)``; its row toggle is labelled
 # "Toggle <field>" (MappingRow.tsx).
@@ -328,6 +346,8 @@ def build_node_workflow_yaml(
     workflow_max_attempts: Optional[int] = None,
     node_max_attempts: Optional[int] = None,
     transform_constant_value: Any = None,
+    workflow_retry_policy: Optional[dict] = None,
+    node_retry_policy: Optional[dict] = None,
 ) -> str:
     """Build workflow YAML holding one node of ``node_kind`` in the state ``NODE_STATE_ID``.
 
@@ -345,6 +365,10 @@ def build_node_workflow_yaml(
         transform_constant_value: For ``NodeKind.TRANSFORM``, replace the default
             ``static_value`` mapping with a constant mapping of ``TRANSFORM_CONSTANT_FIELD``
             holding this value as is (a list, an object or a scalar).
+        workflow_retry_policy: Set the whole workflow-level ``retry_policy`` (replaces
+            ``workflow_max_attempts``).
+        node_retry_policy: Set the whole ``retry_policy`` of the state (replaces
+            ``node_max_attempts``).
     """
     state = StateModel(id=NODE_STATE_ID)
     if with_hidden_values:
@@ -352,10 +376,14 @@ def build_node_workflow_yaml(
         state.output_schema = SEEDED_OUTPUT_SCHEMA
     if node_max_attempts is not None:
         state.retry_policy = {"max_attempts": node_max_attempts}
+    if node_retry_policy is not None:
+        state.retry_policy = dict(node_retry_policy)
 
     workflow = WorkflowYamlModel(enable_summarization_node=False, states=[state])
     if workflow_max_attempts is not None:
         workflow.retry_policy = {"max_attempts": workflow_max_attempts}
+    if workflow_retry_policy is not None:
+        workflow.retry_policy = dict(workflow_retry_policy)
 
     if node_kind == NodeKind.TOOL:
         state.tool_id = _TOOL_ID

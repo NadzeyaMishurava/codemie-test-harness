@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""UI fixtures for the project activity history tests.
+"""UI fixtures for the project Audit tab tests.
 
 `login` is overridden so a test chooses who the browser signs in as through the
 `acting_credentials` fixture (indirect parametrization): the maintainer by default,
@@ -26,22 +26,53 @@ trail the browser shows from the SDK.
 """
 
 import contextlib
+from collections import Counter
 from dataclasses import dataclass
-from typing import List
+from types import SimpleNamespace
+from typing import Dict, List
 
 import pytest
 from codemie_sdk.models.activity_event import ActivityEventListItem
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, empty, equal_to, not_
 
 from codemie_test_harness.tests.test_data.project_activity_test_data import (
     ADMIN_UPDATES,
+    ENFORCEMENT_EVENT,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
+    ASSIGNED_EVENT_TYPE,
+    BUDGET_CATEGORY,
+    BUDGET_REBALANCED_EVENT_TYPE,
+    BUDGET_RESET_EVENT_TYPE,
+    BUDGET_UPDATED_EVENT_TYPE,
+    CHARGEBACK_COST_CENTER,
+    CHARGEBACK_PROJECT,
     DEFAULT_PAGE_SIZE,
+    EVEN_SPLIT,
+    GROUP_DELETED_EVENT_TYPE,
+    GROUP_REBALANCED_EVENT_TYPE,
+    GROUP_RESET_EVENT_TYPE,
+    GROUP_UPDATE_DESCRIPTION,
+    GROUP_UPDATE_DURATION,
+    GROUP_UPDATE_MAX_BUDGET,
+    GROUP_UPDATE_SOFT_BUDGET,
+    GROUP_UPDATED_EVENT_TYPE,
+    MEMBER_ALLOCATED_MAX_BUDGET,
+    MEMBER_ALLOCATED_SOFT_BUDGET,
+    MEMBER_OVERRIDDEN_EVENT_TYPE,
+    MEMBER_OVERRIDE_CLEARED_EVENT_TYPE,
     PAGE_OVERFLOW_MARGIN,
+    PROJECT_DESCRIPTION,
+    PROJECT_DISPLAY_NAME,
+    RAISED_GROUP_TOTAL,
     RAISED_MAX_BUDGET,
     RAISED_SOFT_BUDGET,
+    SPLIT_GROUP_CATEGORIES,
+    UNEVEN_SPLIT,
+    WAIT_ALLOCATED_MAX_BUDGET,
+    WAIT_ALLOCATED_SOFT_BUDGET,
+    group_amounts,
     role_credential_keys,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
@@ -49,9 +80,14 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name, poll_un
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
+from codemie_test_harness.tests.utils.user_model_override_utils import (
+    pick_override_models,
+)
 
 # Seconds the persona may need before every instance serves its new membership.
 MEMBERSHIP_WAIT = 90
+# Seconds an action may need before the event it records can be read.
+EVENT_RECORD_WAIT = 20
 
 
 @dataclass(frozen=True)
@@ -199,9 +235,8 @@ def history_trail(
 @pytest.fixture
 def long_history_trail(history_trail, project_utils, activity_utils):
     """history_trail plus description updates (one event each) until the whole trail
-    exceeds the default page size (50) by PAGE_OVERFLOW_MARGIN events, so the modal
-    spans several pages and renders its per-page selector; the extra events are
-    Settings events, far more than the smallest page size (10)."""
+    exceeds the default page size (50) by PAGE_OVERFLOW_MARGIN events, so the Audit tab
+    spans several pages; the extra events are the maintainer's, Settings events."""
     paged_updates = (
         DEFAULT_PAGE_SIZE + PAGE_OVERFLOW_MARGIN + 1 - len(history_trail.events)
     )
@@ -235,6 +270,25 @@ def raised_budget_trail(
         "platform",
         max_budget=RAISED_MAX_BUDGET,
         soft_budget=RAISED_SOFT_BUDGET,
+    )
+    return read_trail(activity_utils, trail.project, trail.admin_user_id)
+
+
+@pytest.fixture
+def group_update_trail(
+    budget_history_trail, admin_project_budget_utils, activity_utils
+):
+    """budget_history_trail plus one update of the budget group that changes its name,
+    description, duration and limits in a single call (one group-updated event)."""
+    trail, budget = budget_history_trail
+    admin_project_budget_utils.update_budget_group_category(
+        budget.group_id,
+        BUDGET_CATEGORY,
+        max_budget=GROUP_UPDATE_MAX_BUDGET,
+        soft_budget=GROUP_UPDATE_SOFT_BUDGET,
+        budget_duration=GROUP_UPDATE_DURATION,
+        name=get_random_name(),
+        description=GROUP_UPDATE_DESCRIPTION,
     )
     return read_trail(activity_utils, trail.project, trail.admin_user_id)
 
@@ -297,3 +351,370 @@ def deleted_actor_trail(history_project, platform_user, project_utils, activity_
     )
     with contextlib.suppress(Exception):
         project_utils.remove_user_from_project(name, platform_user.user_id)
+
+
+# -- Trails of one action per call (TC-015 to TC-019) ---------------------------
+
+
+@dataclass(frozen=True)
+class ActionTrail:
+    """A project whose actions were made one call at a time, each call recorded."""
+
+    project_name: str
+    """The name of the project."""
+    instance_id: str
+    events: List[ActivityEventListItem]
+    """The whole trail read as maintainer, newest first."""
+    steps: Dict[str, List[ActivityEventListItem]]
+    """Step name -> the events that call recorded, newest first."""
+    facts: SimpleNamespace
+    """What the calls set, for the test to expect."""
+
+
+class TrailRecorder:
+    """Runs the calls of an action trail one by one and keeps the events each one recorded."""
+
+    def __init__(self, activity_utils, project_instance_id: str):
+        self._activity_utils = activity_utils
+        self._instance_id = project_instance_id
+        self.steps: Dict[str, List[ActivityEventListItem]] = {}
+
+    def _read(self) -> List[ActivityEventListItem]:
+        return self._activity_utils.list_all_project_events(
+            self._instance_id, sort_dir="desc"
+        )
+
+    def run(self, step_name: str, call, *args, expect_types=(), **kwargs):
+        """Make `call`, wait for its events and keep them under `step_name`.
+
+        `expect_types` are the event types the call records, one entry per event (a type listed
+        twice must appear twice). The recorder waits until every one of them has been read,
+        and fails naming the missing types once `EVENT_RECORD_WAIT` seconds have passed. With
+        no `expect_types` it waits for at least one new event.
+        """
+        expected = Counter(expect_types)
+        known = {event.id for event in self._read()}
+        result = call(*args, **kwargs)
+
+        def missing(events) -> Counter:
+            return expected - Counter(event.event_type for event in events)
+
+        recorded = poll_until(
+            lambda: [event for event in self._read() if event.id not in known],
+            lambda events: bool(events) and not missing(events),
+            timeout=EVENT_RECORD_WAIT,
+            interval=1.0,
+        )
+        assert_that(recorded, not_(empty()), f"step {step_name!r} records an event")
+        still_missing = sorted(missing(recorded).elements())
+        assert_that(
+            still_missing,
+            empty(),
+            f"step {step_name!r} records every expected event within "
+            f"{EVENT_RECORD_WAIT}s; missing {still_missing}, "
+            f"recorded {sorted(event.event_type for event in recorded)}",
+        )
+        self.steps[step_name] = recorded
+        return result
+
+    def trail(self, project_name: str, **facts) -> ActionTrail:
+        """The recorded steps and the whole trail as it is now."""
+        return ActionTrail(
+            project_name=project_name,
+            instance_id=self._instance_id,
+            events=self._read(),
+            steps=dict(self.steps),
+            facts=SimpleNamespace(**facts),
+        )
+
+
+@pytest.fixture
+def settings_trail(project_utils, cost_center, platform_user, client, activity_utils):
+    """One project changed through every settings call: display name, description,
+    cost center added and changed, chargeback attribution set and set back, cost center
+    removed, CLI analytics, ownership transfer last.
+
+    There is no rename: creating a project assigns its creator to it, and the backend
+    rejects a rename while any user is assigned (409, "Project name cannot be changed while
+    users are assigned to it"). The new owner is `platform_user`; ownership goes back to the
+    maintainer on teardown, which the project cascade delete needs.
+    """
+    original_name = get_random_name()
+    project_utils.create_project(
+        original_name, description="Project audit actions test"
+    )
+    instance_id = str(
+        project_utils.get_project_detail(original_name).project_instance_id
+    )
+    maintainer = client.users.about_me()
+    new_owner = platform_user.client.users.about_me()
+    cost_center_a = cost_center()
+    cost_center_b = cost_center()
+    current_name = original_name
+    recorder = TrailRecorder(activity_utils, instance_id)
+    try:
+        recorder.run(
+            "display_name",
+            project_utils.update_project,
+            current_name,
+            display_name=PROJECT_DISPLAY_NAME,
+        )
+        recorder.run(
+            "description",
+            project_utils.update_project,
+            current_name,
+            description=PROJECT_DESCRIPTION,
+        )
+        recorder.run(
+            "cost_center_added",
+            project_utils.update_project,
+            current_name,
+            cost_center_id=cost_center_a,
+        )
+        recorder.run(
+            "cost_center_changed",
+            project_utils.update_project,
+            current_name,
+            cost_center_id=cost_center_b,
+        )
+        recorder.run(
+            "chargeback_cost_center",
+            project_utils.update_project,
+            current_name,
+            chargeback_attribution=CHARGEBACK_COST_CENTER,
+        )
+        recorder.run(
+            "chargeback_project",
+            project_utils.update_project,
+            current_name,
+            chargeback_attribution=CHARGEBACK_PROJECT,
+        )
+        recorder.run(
+            "cost_center_removed",
+            project_utils.update_project,
+            current_name,
+            clear_cost_center=True,
+        )
+        recorder.run(
+            "cli_analytics",
+            project_utils.update_project,
+            current_name,
+            cli_analytics_enabled=True,
+        )
+        recorder.run(
+            "ownership",
+            project_utils.transfer_ownership,
+            current_name,
+            platform_user.user_id,
+        )
+        yield recorder.trail(
+            current_name,
+            display_name=PROJECT_DISPLAY_NAME,
+            cost_center_a=str(cost_center_a),
+            cost_center_b=str(cost_center_b),
+            previous_owner_username=maintainer.username,
+            new_owner_username=new_owner.username,
+        )
+    finally:
+        with contextlib.suppress(Exception):
+            project_utils.transfer_ownership(current_name, maintainer.user_id)
+        with contextlib.suppress(Exception):
+            project_utils.delete_project_cascade(current_name)
+
+
+@pytest.fixture
+def model_settings_trail(history_project, project_utils, client, activity_utils):
+    """A project limited to two models, given the second one as default, then reset."""
+    models = pick_override_models(2, client)
+    if len(models) < 2:
+        pytest.skip("Fewer than two regular enabled chat models on this stand")
+    first, second = models
+    name = history_project.name
+    recorder = TrailRecorder(activity_utils, history_project.instance_id)
+    recorder.run(
+        "restrict", project_utils.restrict_models, name, [first, second], first
+    )
+    recorder.run("default", project_utils.set_default_model, name, second)
+    recorder.run("reset", project_utils.reset_model_settings, name)
+    return recorder.trail(name, allowed_models=[first, second], default_model=second)
+
+
+@pytest.fixture
+def member_trail(history_project, platform_user, project_utils, client, activity_utils):
+    """A second user assigned to a project, made project admin, given a model override that
+    is then removed, and removed from the project."""
+    models = pick_override_models(2, client, platform_user.client)
+    if len(models) < 2:
+        pytest.skip("Fewer than two regular enabled chat models on this stand")
+    first, second = models
+    name = history_project.name
+    user_id = platform_user.user_id
+    recorder = TrailRecorder(activity_utils, history_project.instance_id)
+    recorder.run(
+        "assign",
+        project_utils.assign_user_to_project,
+        name,
+        user_id,
+        is_project_admin=False,
+        expect_types=[ASSIGNED_EVENT_TYPE],
+    )
+    recorder.run(
+        "role",
+        project_utils.update_user_project_assignment,
+        name,
+        user_id,
+        is_project_admin=True,
+    )
+    recorder.run(
+        "override_set",
+        project_utils.set_user_model_override,
+        name,
+        user_id,
+        [first, second],
+        first,
+    )
+    recorder.run(
+        "override_removed", project_utils.delete_user_model_override, name, user_id
+    )
+    recorder.run("removed", project_utils.remove_user_from_project, name, user_id)
+    return recorder.trail(
+        name, user_id=user_id, allowed_models=[first, second], default_model=first
+    )
+
+
+@pytest.fixture
+def budget_switch_trail(
+    history_project,
+    project_budget_groups,
+    admin_project_budget_utils,
+    project_utils,
+    activity_utils,
+):
+    """A budget group of two categories (cli and platform, 50% each, total 12), then member
+    spend enforcement on, the total raised to 14, the split changed, enforcement off.
+
+    `amounts` holds {category: (max, soft)} as the API reports it before the total change
+    ("initial"), after it ("raised") and after the split change ("split").
+    """
+    name = history_project.name
+    budget = project_budget_groups.create(name, categories=SPLIT_GROUP_CATEGORIES)
+    group_id = budget.group_id
+    recorder = TrailRecorder(activity_utils, history_project.instance_id)
+    initial = group_amounts(admin_project_budget_utils.get_group(group_id))
+    recorder.run(
+        "enforcement_on",
+        project_utils.set_enforce_member_spend_limits,
+        name,
+        True,
+        expect_types=[ENFORCEMENT_EVENT],
+    )
+    recorder.run(
+        "total_change",
+        admin_project_budget_utils.update_group_total,
+        group_id,
+        RAISED_GROUP_TOTAL,
+        EVEN_SPLIT,
+        expect_types=[GROUP_UPDATED_EVENT_TYPE, BUDGET_UPDATED_EVENT_TYPE],
+    )
+    raised = group_amounts(admin_project_budget_utils.get_group(group_id))
+    recorder.run(
+        "split_change",
+        admin_project_budget_utils.update_group_split,
+        group_id,
+        UNEVEN_SPLIT,
+        expect_types=[GROUP_UPDATED_EVENT_TYPE, BUDGET_UPDATED_EVENT_TYPE],
+    )
+    split = group_amounts(admin_project_budget_utils.get_group(group_id))
+    recorder.run(
+        "enforcement_off",
+        project_utils.set_enforce_member_spend_limits,
+        name,
+        False,
+        expect_types=[ENFORCEMENT_EVENT],
+    )
+    return recorder.trail(
+        name,
+        amounts={"initial": initial, "raised": raised, "split": split},
+    )
+
+
+@pytest.fixture
+def budget_actions_trail(
+    history_project,
+    platform_user,
+    project_budget_groups,
+    admin_project_budget_utils,
+    project_utils,
+    activity_utils,
+):
+    """A budget group and a member with a budget allocation, then rebalance of the budget and
+    of the group, the allocation of the member overridden and cleared, reset of the budget and
+    of the group, the member removed, and the group deleted last."""
+    name = history_project.name
+    member_id = platform_user.user_id
+    budget = project_budget_groups.create(name)
+    budget_id = budget.budget_ids[BUDGET_CATEGORY]
+    group = admin_project_budget_utils.get_group(budget.group_id)
+    project_utils.enable_member_budget_tracking(name)
+    project_utils.assign_user_to_project(name, member_id, is_project_admin=False)
+    permitted = admin_project_budget_utils.wait_until_member_override_permitted(
+        budget_id, member_id, WAIT_ALLOCATED_MAX_BUDGET, WAIT_ALLOCATED_SOFT_BUDGET
+    )
+    assert_that(permitted, equal_to(True), "the member allocation accepts an override")
+    recorder = TrailRecorder(activity_utils, history_project.instance_id)
+    recorder.run(
+        "rebalance_budget",
+        admin_project_budget_utils.rebalance_budget,
+        budget_id,
+        expect_types=[BUDGET_REBALANCED_EVENT_TYPE],
+    )
+    recorder.run(
+        "rebalance_group",
+        admin_project_budget_utils.rebalance_budget_group,
+        budget.group_id,
+        expect_types=[GROUP_REBALANCED_EVENT_TYPE],
+    )
+    recorder.run(
+        "override",
+        admin_project_budget_utils.override_member,
+        budget_id,
+        member_id,
+        MEMBER_ALLOCATED_MAX_BUDGET,
+        MEMBER_ALLOCATED_SOFT_BUDGET,
+        expect_types=[MEMBER_OVERRIDDEN_EVENT_TYPE],
+    )
+    recorder.run(
+        "clear_override",
+        admin_project_budget_utils.clear_member_override,
+        budget_id,
+        member_id,
+        expect_types=[MEMBER_OVERRIDE_CLEARED_EVENT_TYPE],
+    )
+    recorder.run(
+        "reset_budget",
+        admin_project_budget_utils.reset_budget,
+        budget_id,
+        expect_types=[BUDGET_RESET_EVENT_TYPE],
+    )
+    recorder.run(
+        "reset_group",
+        admin_project_budget_utils.reset_budget_group,
+        budget.group_id,
+        expect_types=[GROUP_RESET_EVENT_TYPE],
+    )
+    recorder.run(
+        "remove_member", project_utils.remove_user_from_project, name, member_id
+    )
+    recorder.run(
+        "delete_group",
+        project_budget_groups.delete,
+        budget,
+        expect_types=[GROUP_DELETED_EVENT_TYPE],
+    )
+    return recorder.trail(
+        name,
+        member_id=member_id,
+        group_name=group["name"],
+        budget_duration=group["budget_duration"],
+        category_count=len(group["categories"]),
+    )

@@ -9,6 +9,7 @@ env_file: codemie_test_harness/.env
 | Label | URL | Auth mechanism | Credential env var | Destructive testing |
 |---|---|---|---|---|
 | preview (default) | from `$CODEMIE_API_DOMAIN` (UI: `$FRONTEND_URL`) | Keycloak password grant | `AUTH_SERVER_URL`, `AUTH_REALM_NAME`, `AUTH_CLIENT_ID`, `AUTH_USERNAME`, `AUTH_PASSWORD` | yes |
+| oss_standalone | from `$CODEMIE_API_DOMAIN` (UI: `$FRONTEND_URL`); settings in the Parameter Store `.env` parameter for this stand (set `AWS_PS_DOTENV_PATH` to it) | Local auth (no Keycloak): platform login with `AUTH_USERNAME` / `AUTH_PASSWORD` | `AUTH_USERNAME`, `AUTH_PASSWORD` | yes |
 | production | from `$CODEMIE_API_DOMAIN` (UI: `$FRONTEND_URL`) | Keycloak password grant (same vars as preview) | `AUTH_SERVER_URL`, `AUTH_REALM_NAME`, `AUTH_CLIENT_ID`, `AUTH_USERNAME`, `AUTH_PASSWORD` | no — factory never runs tests here |
 
 The target is selected by the value of `CODEMIE_API_DOMAIN`; `EnvironmentResolver` (`tests/utils/env_resolver.py`) derives the environment from it. The resolver also recognises other domains (a local stand, `oss_preview`, and Azure, GCP and AWS sandboxes). They are deliberately not listed here, so a flow must treat them as unsafe until they are added.
@@ -21,7 +22,7 @@ Env file: `codemie_test_harness/.env` — git-ignored; values are never written 
 
 | Environment | Role | Username var | Password var |
 |---|---|---|---|
-| preview, production | admin | `AUTH_USERNAME` | `AUTH_PASSWORD` |
+| preview, production, oss_standalone | admin | `AUTH_USERNAME` | `AUTH_PASSWORD` |
 
 The role fixtures (`platform_user`, `admin_user`, `maintainer_user`, …) create their own users per test and delete them afterwards, so no other account is stored.
 
@@ -57,5 +58,6 @@ Stand prerequisites, none of which the harness can set up:
 
 - Environments not marked as permitting destructive testing (production, and any domain not listed above) must be treated as unsafe — read-only use.
 - **Production is run by a person or the CI pipeline only.** The `prod_regression` suite does create and delete its own autotest data there; that is why no factory flow (recon, manual agents, test runs, repair rounds) may run against production, read-only or not. A flow that finds `CODEMIE_API_DOMAIN` pointing at production stops and asks the user to switch to preview.
-- `preview` permits destructive testing.
+- `preview` and `oss_standalone` permit destructive testing.
+- `oss_standalone` is the only shared stand with local auth: the self-registration (Sign Up) page and other local-auth flows are tested there.
 - Credentials are referenced by variable name only. No secret value appears in this file or any artifact this factory produces.

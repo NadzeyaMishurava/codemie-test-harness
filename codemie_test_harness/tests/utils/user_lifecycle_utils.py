@@ -21,11 +21,16 @@ block; a factory fixture enters one per created user on a contextlib.ExitStack.
 
 import secrets
 from contextlib import contextmanager
+from functools import cache
 from typing import Iterator, NamedTuple, Optional
 
+import requests
 from codemie_sdk import CodeMieClient
 from hamcrest import assert_that, equal_to
 
+from codemie_test_harness.tests.enums.environment import Environment
+from codemie_test_harness.tests.test_data.budget_test_data import AUTOTESTS_BUDGET_IDS
+from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.keycloak_utils import KeycloakUtils
@@ -58,6 +63,33 @@ class LoggedInUser(NamedTuple):
     password: str
     user_id: str
     client: CodeMieClient
+
+
+@cache
+def _budget_admin_client() -> CodeMieClient:
+    return get_client()
+
+
+def assign_test_budgets(user_id: str) -> None:
+    """Assign the user the shared autotests-* budgets (platform, cli, premium_models).
+
+    Preview only (not OSS preview, production or any other stand): there the default budgets
+    are too small (0.1 USD) for tests that call an LLM. Goes through the admin of the
+    environment settings, since the user itself cannot assign budgets. The budgets are
+    stand-level seeds: a missing one fails here with a message that names it.
+    """
+    if EnvironmentResolver.get_environment() != Environment.PREVIEW:
+        return
+    try:
+        AdminBudgetUtils(_budget_admin_client()).assign_user_budgets(
+            user_id, AUTOTESTS_BUDGET_IDS
+        )
+    except requests.HTTPError as error:
+        body = error.response.text if error.response is not None else ""
+        raise RuntimeError(
+            f"Could not assign budgets {sorted(AUTOTESTS_BUDGET_IDS.values())} to user "
+            f"{user_id}; they must exist on the stand: {body}"
+        ) from error
 
 
 @contextmanager
@@ -143,8 +175,12 @@ def new_logged_in_user(
     project_name: Optional[str] = None,
     strict: bool = False,
     admin_users=None,
+    test_budgets: bool = True,
 ) -> Iterator[LoggedInUser]:
     """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails.
+
+    `test_budgets` assigns the autotests-* budgets (see assign_test_budgets) right after the
+    login. Pass False where the test is about the default or its own budgets.
 
     The sign-in creates a backend record that `delete_user` does not remove on an auth-server
     stand. Pass `admin_users` (the UserUtils of a platform admin) to delete that record by id
@@ -158,6 +194,8 @@ def new_logged_in_user(
         try:
             user_client = get_client(username=email, password=password)
             user_id = user_client.users.about_me().user_id
+            if test_budgets:
+                assign_test_budgets(user_id)
             yield LoggedInUser(email, password, user_id, user_client)
         finally:
             # Inside new_user's block, so new_user's own identity delete still runs after it.
@@ -180,6 +218,7 @@ def new_service_account(
     *,
     strict: bool = False,
     personal_project: bool = False,
+    test_budgets: bool = True,
 ) -> Iterator[LoggedInUser]:
     """Create a service account, sign it in once, yield a LoggedInUser, delete it on leaving.
 
@@ -210,6 +249,8 @@ def new_service_account(
             equal_to("service_account"),
             f"{email} must be stored as a service account",
         )
+        if test_budgets:
+            assign_test_budgets(user_id)
         yield LoggedInUser(email, password, user_id, user_client)
     finally:
         delete_user_records(

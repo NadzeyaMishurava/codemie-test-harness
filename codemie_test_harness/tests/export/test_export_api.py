@@ -23,6 +23,7 @@ integration and category.
 """
 
 import copy
+import logging
 import uuid
 
 import pytest
@@ -84,6 +85,8 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     prepare_yaml_content,
 )
+
+logger = logging.getLogger(__name__)
 
 # A random id of a kind/entity that never exists, for the "missing entity" negative case.
 _MISSING_ASSISTANT_ID = str(uuid.uuid4())
@@ -1224,8 +1227,8 @@ def global_mcp_config(client):
     yield response
     try:
         client.mcp_configs.delete(response.id)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {response.id}: {e}")
 
 
 @pytest.mark.export

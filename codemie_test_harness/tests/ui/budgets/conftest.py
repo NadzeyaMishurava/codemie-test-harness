@@ -386,7 +386,9 @@ def personal_budget_user(keycloak_utils, user_utils, lite_llm_budget_utils):
     deleted, the LiteLLM customers that spending on them created are removed, in the order of
     ``_budget_user`` of tests/budgets/conftest.py. Best effort: never fails the test.
     """
-    with new_logged_in_user(keycloak_utils, user_email("admin"), admin=True) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("admin"), admin=True, test_budgets=False
+    ) as user:
         user_utils.update_admin_user(user.user_id, is_admin=True)
         email = user.email
         yield user
