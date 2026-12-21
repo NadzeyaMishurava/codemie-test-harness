@@ -50,6 +50,13 @@ CLI_CLIENT_HEADER = {"X-CodeMie-Client": "codemie-cli"}
 DEFAULT_PLATFORM_BUDGET_ID = "default"
 DEFAULT_CLI_BUDGET_ID = "codemie_cli"
 DEFAULT_PREMIUM_BUDGET_ID = "codemie_premium_models"
+# Shared budgets every test user is assigned on creation: the default budgets are too small
+# (0.1 USD) for a test that calls an LLM. They must already exist on the stand.
+AUTOTESTS_BUDGET_IDS = {
+    "platform": "autotests-platform",
+    "cli": "autotests-cli",
+    "premium_models": "autotests-premium",
+}
 PROJECT_KEY_ALIAS_TEMPLATE = "codemie:project:{project_name}:category:{category}"
 MEMBER_OVERRIDE_CUSTOMER_ID_TEMPLATE = (
     "codemie:project:{project_name}:category:{category}:user:{user_id}"

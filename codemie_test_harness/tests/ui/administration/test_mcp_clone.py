@@ -18,6 +18,8 @@ Pattern: the source MCP is created and removed through the API; the clone flow
 is driven and asserted through the browser.
 """
 
+import logging
+
 import pytest
 from codemie_sdk.models.mcp_config import MCPConfigCreateRequest, MCPServerConfigData
 
@@ -30,6 +32,8 @@ from codemie_test_harness.tests.ui.pageobject.administration.mcp_management_page
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture
@@ -51,8 +55,8 @@ def mcp_source(client):
     yield data
     try:
         client.mcp_configs.delete(created.id)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {created.id}: {e}")
 
 
 @pytest.fixture
@@ -62,8 +66,8 @@ def clone_name(client):
     yield name
     try:
         McpConfigUtils(client).delete_by_name(name)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {name}: {e}")
 
 
 @pytest.fixture

@@ -546,6 +546,11 @@ def test_stop_generation_button_css_state_and_halt_flow(
 
     chat_page.should_not_have_stop_button_visible()
 
+    # The reply goes to the server, but the page holds it before its first text, so
+    # Stop is clicked before any reply text has streamed, on every run.
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure("hold_first_text")
+
     long_prompt = get_long_running_prompt_message()
     chat_page.send_message(long_prompt.content)
 
@@ -556,13 +561,70 @@ def test_stop_generation_button_css_state_and_halt_flow(
     chat_page.should_have_stop_button_row_full_opacity()
     chat_page.should_have_stop_button_row_pointer_events_auto()
 
-    chat_page.click_stop_generation()
+    chat_page.should_not_have_forwarded_reply_text()
+    chat_page.click_stop_generation_and_wait_for_backend_stop()
 
     chat_page.wait_for_idle_state()
     # An assistant chat has no step to resume after Stop: the workflow
     # "Continue" mode is limited to workflow chats, so "Send" comes back.
     chat_page.should_have_send_button_visible()
     chat_page.should_not_have_stop_button_visible()
+
+    # @case empty-ai-replies-active-chat_TC_011
+    # A deliberate stop before the first token is not a failed turn: the turn shows no
+    # error text, in the chat right away and after a reload. The Retry button is checked
+    # in test_stop_before_first_token_offers_no_retry.
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+    chat_page.refresh_page()
+
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.sanity
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "The UI offers Retry on a turn the user stopped before the first token, "
+        "although a deliberate stop is not a failed turn."
+    ),
+)
+def test_stop_before_first_token_offers_no_retry(page, navigate_to_new_chat_page):
+    chat_page = navigate_to_new_chat_page(page)
+
+    # The reply goes to the server, but the page holds it before its first text, so
+    # Stop is clicked before any reply text has streamed, on every run.
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure("hold_first_text")
+
+    long_prompt = get_long_running_prompt_message()
+    chat_page.send_message(long_prompt.content)
+
+    chat_page.wait_for_generation_to_start()
+    chat_page.should_have_stop_button_visible()
+    chat_page.should_not_have_forwarded_reply_text()
+    chat_page.click_stop_generation_and_wait_for_backend_stop()
+
+    chat_page.wait_for_idle_state()
+    chat_page.should_have_send_button_visible()
+    chat_page.should_not_have_stop_button_visible()
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+    # @case empty-ai-replies-active-chat_TC_011
+    # The stop happened before the first token (checked above), so the turn offers no
+    # Retry, in the chat right away and after a reload.
+    chat_page.should_not_have_retry_button_in_turn(1)
+
+    chat_page.refresh_page()
+
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_have_retry_button_in_turn(1)
 
 
 @pytest.mark.chat
@@ -748,6 +810,7 @@ def test_recent_assistants_keeps_full_name_and_icon_of_prebuilt_assistants(
 
 
 # @case safari-chat-composer-remains-disabled_TC_001
+# @case offer-retry-on-earlier-failed_TC_006
 @pytest.mark.chat
 @pytest.mark.ui_login_as("isolated_user")
 @pytest.mark.ui
@@ -774,6 +837,10 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     has succeeded, so the reopen is the check of the failed turn. The mid-reply failure
     first shows its partial reply in the turn, then the held stream is made to fail, so
     the recovery is checked after a partial reply was on screen.
+
+    Once the second turn has its reply, the failed first turn is an earlier failed turn:
+    Retry is offered on it, answers it in place (the server never stored that turn), and
+    the second turn keeps its reply, also after the chat is reopened.
     """
     chat_id = isolated_user_new_conversation.get("id")
     chat_page = ChatPage(page)
@@ -808,3 +875,23 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     # not only in a render from before the refetch was applied.
     chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
     chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    second_reply = chat_page.get_answer_text_in_turn(2)
+    chat_page.should_have_retry_button_only_in_turn(1)
+
+    chat_page.click_retry_in_turn(1)
+
+    chat_page.should_have_answered_retry_in_turn(1, turns=2)
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_have_turn_count(2)
+    chat_page.should_show_answer_in_turn(1)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )

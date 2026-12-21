@@ -22,6 +22,7 @@ Clone, update and lookup by name go through ``McpConfigUtils``; a rejected clone
 is read from the ``HTTPError`` response so the exact status and body are pinned.
 """
 
+import logging
 import uuid
 
 import pytest
@@ -56,6 +57,8 @@ from codemie_test_harness.tests.test_data.mcp_config_clone_test_data import (
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
 
+logger = logging.getLogger(__name__)
+
 
 @pytest.fixture
 def mcp_config_utils(client):
@@ -89,8 +92,8 @@ def private_source(client, source_data):
     yield created
     try:
         client.mcp_configs.delete(created.id)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {created.id}: {e}")
 
 
 @pytest.fixture
@@ -99,8 +102,8 @@ def public_source(client, source_data):
     yield created
     try:
         client.mcp_configs.delete(created.id)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Failed to delete MCP config {created.id}: {e}")
 
 
 @pytest.fixture
@@ -111,8 +114,8 @@ def created_clone_ids(client):
     for clone_id in ids:
         try:
             client.mcp_configs.delete(clone_id)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Failed to delete MCP config {clone_id}: {e}")
 
 
 @pytest.fixture

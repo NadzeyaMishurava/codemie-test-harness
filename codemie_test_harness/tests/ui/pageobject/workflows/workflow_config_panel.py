@@ -322,6 +322,21 @@ class WorkflowConfigPanel:
         """Workflow-level 'Max Attempts' input of the Retry Policy accordion."""
         return self.config_panel.locator("#retry_policy_max_attempts")
 
+    @property
+    def retry_initial_interval_input(self) -> Locator:
+        """Workflow-level 'Initial Interval (sec)' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_initial_interval")
+
+    @property
+    def retry_max_interval_input(self) -> Locator:
+        """Workflow-level 'Max Interval (sec)' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_max_interval")
+
+    @property
+    def retry_backoff_factor_input(self) -> Locator:
+        """Workflow-level 'Backoff Factor' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_backoff_factor")
+
     # ------ Footer Buttons (in Config Panel) ------
     @property
     def save_button(self) -> Locator:
@@ -649,6 +664,37 @@ class WorkflowConfigPanel:
     def should_have_retry_max_attempts(self, value: int):
         """Verify the workflow-level Max Attempts input shows ``value``."""
         expect(self.retry_max_attempts_input).to_have_value(str(value))
+        return self
+
+    @step
+    def clear_retry_max_attempts_with_backspace(self):
+        """Clear the workflow-level Max Attempts the way a user does: focus the input,
+        move the caret to the end and press Backspace until the saved value is gone."""
+        value = self.retry_max_attempts_input.input_value()
+        self.retry_max_attempts_input.focus()
+        self.retry_max_attempts_input.press("End")
+        for _ in value:
+            self.retry_max_attempts_input.press("Backspace")
+        return self
+
+    @step
+    def should_have_retry_max_attempts_empty(self, placeholder: int):
+        """Verify the workflow-level Max Attempts input is empty and shows ``placeholder``."""
+        expect(self.retry_max_attempts_input).to_have_value("")
+        expect(self.retry_max_attempts_input).to_have_attribute(
+            "placeholder", str(placeholder)
+        )
+        return self
+
+    @step
+    def should_have_retry_interval_settings(
+        self, initial_interval: int, max_interval: int, backoff_factor: int
+    ):
+        """Verify the workflow-level Initial Interval, Max Interval and Backoff Factor
+        inputs show the given values."""
+        expect(self.retry_initial_interval_input).to_have_value(str(initial_interval))
+        expect(self.retry_max_interval_input).to_have_value(str(max_interval))
+        expect(self.retry_backoff_factor_input).to_have_value(str(backoff_factor))
         return self
 
     @step

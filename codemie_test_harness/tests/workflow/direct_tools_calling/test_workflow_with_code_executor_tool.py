@@ -26,10 +26,17 @@ from hamcrest import (
     has_entry,
     has_length,
     is_not,
+    matches_regexp,
 )
 
 from codemie_test_harness.tests.enums.environment import Environment
 from codemie_test_harness.tests.enums.tools import FileManagementTool, ResearchToolName
+from codemie_test_harness.tests.test_data.code_executor_security_test_data import (
+    SECURITY_VALIDATION_ERROR,
+    TOJSON_SCRIPT,
+    injected_data,
+    located_violation_pattern,
+)
 from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
     CLASSIFY_SCRIPT,
     CLASSIFY_STATE,
@@ -385,3 +392,118 @@ def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
         "The failure says the tool does not support pass_user_input",
     )
     assert_that(error, is_not(contains_string(marker)), "The prompt is never echoed")
+
+
+# @case code-executor-security-validation-scans_TC_001
+@pytest.mark.parametrize(
+    "payload, author_code",
+    [
+        pytest.param('subprocess.run("ls")', "", id="injected-subprocess-run"),
+        pytest.param("eval(", "", id="injected-eval"),
+        pytest.param("exec(", "", id="injected-exec"),
+        pytest.param("os.environ[", "", id="injected-os-environ"),
+        pytest.param("requests.get", "", id="injected-requests-get"),
+        pytest.param("__builtins__", "", id="injected-builtins"),
+        # A double-quoted docstring is not stripped like a ''' block or a # comment, so
+        # its text reached the regexes and blocked the run before string content was masked.
+        pytest.param(
+            "",
+            '"""subprocess.run(["ls"])"""\n',
+            id="author-docstring-restricted-text",
+        ),
+    ],
+)
+@pytest.mark.workflow
+@pytest.mark.direct_tool
+@pytest.mark.code_executor
+@pytest.mark.api
+def test_workflow_code_executor_runs_restricted_text_injected_through_tojson(
+    workflow_utils, yaml_workflow, payload, author_code
+):
+    """Restricted-policy text inside a string literal or a docstring is not a violation: the state runs."""
+    data = injected_data(payload)
+    workflow_yaml, state_id = _single_tool_state_workflow(
+        FileManagementTool.CODE_EXECUTOR.value,
+        {"code": TOJSON_SCRIPT + author_code},
+        retry_policy={"max_attempts": 1},
+    )
+    workflow = yaml_workflow(workflow_yaml)
+
+    execution_id = workflow_utils.start_execution(workflow.id, data.prompt)
+    execution = workflow_utils.wait_for_execution_to_stop(
+        workflow.id, execution_id, timeout=CODE_EXECUTOR_RUN_TIMEOUT
+    )
+
+    assert_that(execution.status, equal_to(ExecutionStatus.SUCCEEDED))
+    rows = workflow_utils.get_state_rows(workflow.id, execution_id, state_id)
+    assert_that(rows, has_length(1))
+    assert_that(rows[0].status, equal_to(WorkflowExecutionStatusEnum.SUCCEEDED))
+    assert_that(
+        workflow_utils.get_state_row_output(workflow.id, execution_id, rows[0].id),
+        contains_string(data.text),
+        "The script printed the injected text it parsed from the rendered literal",
+    )
+
+
+# @case code-executor-security-validation-scans_TC_001
+@pytest.mark.parametrize(
+    "author_code, fragment_pattern",
+    [
+        pytest.param(
+            'subprocess.run(["ls"])\n',
+            r"subprocess\.run",
+            id="real-subprocess-run-blocked",
+        ),
+        pytest.param('exec("1")\n', r"exec\(", id="real-exec-blocked"),
+        pytest.param(
+            "import pickle\n", r"import pickle", id="real-import-pickle-blocked"
+        ),
+        pytest.param(
+            'x = "#"; os.system("ls")\n',
+            r"os\.system\(",
+            id="hash-in-string-hides-call",
+        ),
+    ],
+)
+@pytest.mark.workflow
+@pytest.mark.direct_tool
+@pytest.mark.code_executor
+@pytest.mark.api
+def test_workflow_code_executor_blocks_real_call_after_tojson_literal(
+    workflow_utils, yaml_workflow, author_code, fragment_pattern
+):
+    """A real restricted call after the injected literal fails the state with a located violation."""
+    data = injected_data()
+    workflow_yaml, state_id = _single_tool_state_workflow(
+        FileManagementTool.CODE_EXECUTOR.value,
+        {"code": TOJSON_SCRIPT + author_code},
+        # A deterministic policy denial should not be retried: one attempt fails the run at once.
+        retry_policy={"max_attempts": 1},
+    )
+    workflow = yaml_workflow(workflow_yaml)
+
+    execution_id = workflow_utils.start_execution(workflow.id, data.prompt)
+    execution = workflow_utils.wait_for_execution_to_stop_or_describe(
+        workflow.id, execution_id
+    )
+
+    assert_that(execution.status, equal_to(ExecutionStatus.FAILED))
+    rows = workflow_utils.get_state_rows(workflow.id, execution_id, state_id)
+    assert_that(rows, has_length(1))
+    assert_that(rows[0].status, equal_to(WorkflowExecutionStatusEnum.FAILED))
+    error = workflow_utils.get_state_row_output(workflow.id, execution_id, rows[0].id)
+    assert_that(
+        error,
+        contains_string(SECURITY_VALIDATION_ERROR),
+        "The failure is a security policy denial",
+    )
+    assert_that(
+        error,
+        matches_regexp(located_violation_pattern(fragment_pattern)),
+        "The violation names the line, column and fragment of the author's call",
+    )
+    assert_that(
+        error,
+        is_not(contains_string(data.text)),
+        "The script never ran, so the injected text was never printed",
+    )
