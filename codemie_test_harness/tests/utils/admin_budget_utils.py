@@ -135,9 +135,13 @@ class AdminBudgetUtils(BaseUtils):
         return resp.json()
 
     def assign_user_budget(self, user_id: str, category: str, budget_id: str) -> None:
+        self.assign_user_budgets(user_id, {category: budget_id})
+
+    def assign_user_budgets(self, user_id: str, assignments: dict[str, str]) -> None:
+        """Assign the user a budget per category ({category: budget_id}) in one request."""
         resp = requests.put(
             f"{API_DOMAIN}/v1/admin/users/{user_id}/budgets",
-            json={"assignments": {category: budget_id}},
+            json={"assignments": assignments},
             headers=self._headers,
             verify=VERIFY_SSL,
         )

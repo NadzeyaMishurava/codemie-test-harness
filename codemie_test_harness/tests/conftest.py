@@ -1343,7 +1343,10 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """
     uid = secrets.token_hex(4)
     with new_logged_in_user(
-        keycloak_utils, f"autotest_orphan_{uid}@email.com", admin=False
+        keycloak_utils,
+        f"autotest_orphan_{uid}@email.com",
+        admin=False,
+        test_budgets=False,
     ) as user:
         try:
             user_utils.update_admin_user(user.user_id, is_maintainer=True)

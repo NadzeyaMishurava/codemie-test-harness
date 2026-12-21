@@ -511,7 +511,9 @@ def regular_budget_user(keycloak_utils, lite_llm_budget_utils):
     After the user is deleted, the LiteLLM customers the budgets created for it are removed.
     """
     email = user_email("budget")
-    with new_logged_in_user(keycloak_utils, email, admin=False, strict=True) as user:
+    with new_logged_in_user(
+        keycloak_utils, email, admin=False, strict=True, test_budgets=False
+    ) as user:
         yield user
     for customer_id in (
         email,
@@ -1778,7 +1780,11 @@ def budget_service_account(keycloak_utils, user_utils, lite_llm_budget_utils):
     email = user_email("budgetsvc")
     try:
         with new_service_account(
-            keycloak_utils, email, user_utils, personal_project=True
+            keycloak_utils,
+            email,
+            user_utils,
+            personal_project=True,
+            test_budgets=False,
         ) as account:
             assert_that(
                 user_utils.get_user_project_names(account.user_id),
