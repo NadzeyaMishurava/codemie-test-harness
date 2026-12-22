@@ -68,6 +68,8 @@ class ModelTypes(str, Enum):
     # CLAUDE_FABLE_5_1 = "claude-fable-5-1"
     CLAUDE_5_5_SONNET = "claude-sonnet-5-5"
     CLAUDE_5_5_HAIKU = "claude-haiku-5-5"
+    CLAUDE_5_6_OPUS = "claude-opus-5-6"
+    CLAUDE_5_6_SONNET = "claude-sonnet-5-6"
 
     # Other
     DEEPSEEK_V4_PRO = "deepseek-v4-pro"
