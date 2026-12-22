@@ -169,7 +169,7 @@ def test_reopen_requests_failed_category_once_save_follows_loading_and_late_fail
 @pytest.mark.budget
 @pytest.mark.ui
 @pytest.mark.xfail(
-    reason="EPMCDME-19756: Budget ID displayed instead of name during loading or error",
+    reason="Budget ID displayed instead of name during loading or error",
     strict=True,
 )
 def test_group1_current_budget_name_stays_visible_while_pending_or_failed(
