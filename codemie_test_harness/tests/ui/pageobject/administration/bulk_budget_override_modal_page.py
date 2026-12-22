@@ -65,6 +65,14 @@ class BulkBudgetOverrideModalPage(BasePage):
         heading = self.dialog.get_by_role("heading", name=label, exact=True)
         return heading.locator("xpath=ancestor::div[contains(@class, 'grid')][1]")
 
+    def hard_limit_input_for(self, label: str):
+        """Hard limit input of one category's card."""
+        return self.category_card(label).get_by_role("textbox", name="Hard Limit")
+
+    def soft_limit_input_for(self, label: str):
+        """Soft limit input of one category's card."""
+        return self.category_card(label).get_by_role("textbox", name="Soft Limit")
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -155,6 +163,21 @@ class BulkBudgetOverrideModalPage(BasePage):
         expect(
             self.category_card(label).get_by_role("textbox", name="Hard Limit")
         ).to_have_value(value)
+        return self
+
+    @step
+    def should_show_limits_for(self, label: str, hard: float, soft: float):
+        """Verify, retrying, one category's card shows the given hard and soft limits."""
+        expect(self.hard_limit_input_for(label)).to_have_value(f"{hard:g}")
+        expect(self.soft_limit_input_for(label)).to_have_value(f"{soft:g}")
+        return self
+
+    @step
+    def should_show_mixed_limits_for(self, label: str):
+        """Verify one category's card shows 'Mixed' as hard and soft limit: the selected
+        members hold different values in both fields."""
+        expect(self.hard_limit_input_for(label)).to_have_value("Mixed")
+        expect(self.soft_limit_input_for(label)).to_have_value("Mixed")
         return self
 
     @step

@@ -27,9 +27,10 @@ Fixture hierarchy:
 
 import logging
 import secrets
+from dataclasses import dataclass
 
 import pytest
-from hamcrest import assert_that, is_, not_none
+from hamcrest import assert_that, close_to, equal_to, has_item, is_, is_not, not_none
 
 from codemie_test_harness.tests.test_data.budget_member_override_test_data import (
     MEMBER_OVERRIDE_MAX,
@@ -47,6 +48,9 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     project_key_alias,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    ALLOCATION_PROJECT_LIMITS,
+)
 from codemie_test_harness.tests.ui.test_data.personal_spending_test_data import (
     SPENT_CATEGORY,
     TWO_CATEGORY_DISTRIBUTION,
@@ -58,6 +62,7 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
     AdminProjectBudgetUtils,
 )
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
+from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
@@ -86,55 +91,27 @@ def project_admin_setup(
     keycloak_utils,
     lite_llm_budget_utils,
 ):
-    """Create an isolated project + budget group + project-admin user.
-
-    Creates the project, then creates a budget group via
-    ``POST /v1/admin/project-budget-groups``, then creates a Keycloak user
-    and assigns them as project admin.
-
-    Yields:
-        tuple: (project_name, group_id, email, password) where ``group_id`` is
-        the UUID of the budget group entity and ``email``/``password`` are the
-        credentials of the freshly created project-admin user.
-
-    Teardown removes the user from the project, deletes the Keycloak user,
-    removes LiteLLM customer records and the project's LiteLLM key for all 3
-    categories (tests can redistribute the group to cli/premium_models mid-test,
-    creating keys beyond the "platform" one this fixture directly created),
-    deletes the budget group, and deletes the project.
-    """
+    """Create an isolated project owned by its test project administrator."""
     uid = secrets.token_hex(4)
     project_name = f"autotest-pa-ui-{uid}"
     email = f"autotest_pa_ui_{uid}@email.com"
-    # Create the budget group directly via the budget-groups endpoint.
     group_utils = AdminProjectBudgetGroupUtils(get_client())
+    group_id = None
 
-    # Teardown — best-effort, never fail the test on cleanup errors.
-    try:
-        admin_project_utils.create_project(
-            name=project_name, description="Autotest PA UI budget group project"
-        )
-        group_id = group_utils.create_budget_group(
-            project_name=project_name,
-            total_amount=100.0,
-            budget_duration="30d",
-            categories={"platform": 100.0},
-        )["group_id"]
+    with new_logged_in_user(keycloak_utils, email, admin=False) as user:
         try:
-            # Create a project-admin user and assign them to the project.
-            with new_logged_in_user(
-                keycloak_utils, email, admin=True, project_name=project_name
-            ) as user:
-                admin_project_utils.assign_user_to_project(
-                    project_name, user.user_id, is_project_admin=True
-                )
-                yield project_name, group_id, email, user.password
-                try:
-                    admin_project_utils.remove_user_from_project(
-                        project_name, user.user_id
-                    )
-                except Exception:
-                    pass
+            ProjectUtils(user.client).create_project(
+                name=project_name,
+                description="Autotest PA UI budget group project",
+            )
+            group_id = group_utils.create_budget_group(
+                project_name=project_name,
+                total_amount=100.0,
+                budget_duration="30d",
+                categories={"platform": 100.0},
+            )["group_id"]
+            yield project_name, group_id, email, user.password
+        finally:
             for customer_id in (
                 email,
                 f"{email}_{DEFAULT_CLI_BUDGET_ID}",
@@ -150,17 +127,12 @@ def project_admin_setup(
                         project_key_alias(project_name, category)
                     )
                 except Exception as e:
-                    logger.warning(
-                        f"Failed to delete LiteLLM key for project {project_name} "
-                        f"category {category}: {e}"
-                    )
-        finally:
+                    logger.warning(f"LiteLLM key cleanup failed: {e}")
             try:
-                group_utils.delete_budget_group(group_id)
-            except Exception:
-                pass
-    finally:
-        admin_project_utils.delete_project_cascade_quietly(project_name)
+                if group_id is not None:
+                    group_utils.delete_budget_group(group_id)
+            finally:
+                admin_project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.fixture(scope="function")
@@ -460,3 +432,163 @@ def two_member_override_ui_ready(
         admin_project_utils.remove_user_from_project(project_name, user_id)
     except Exception:
         pass
+
+
+# How long the enforcement flag may take to show on every backend instance (the default
+# of ``AdminProjectBudgetUtils.wait_until_member_override_permitted``).
+ENFORCEMENT_PROPAGATION_TIMEOUT = 90.0
+
+
+@dataclass
+class AllocationDataset:
+    """Project of the allocation tests: the project admin and two plain members share every
+    category budget, set to ``ALLOCATION_PROJECT_LIMITS``, and nobody holds an override."""
+
+    budget_ids: dict
+    budget_utils: AdminProjectBudgetUtils
+    admin_id: str
+    first_email: str
+    first_id: str
+    second_email: str
+    second_id: str
+
+
+@pytest.fixture(scope="function")
+def project_admin_id(project_admin_setup_client):
+    """User id of the project admin of ``project_admin_setup``, who is also a project member."""
+    return project_admin_setup_client.users.about_me().user_id
+
+
+@pytest.fixture(scope="function")
+def set_budget_group_limits(project_admin_setup, project_admin_setup_client):
+    """Factory ``(limits, member_ids) -> {category: budget_id}``: gives the budget group
+    explicit hard and soft limits and checks them, and who shares each budget, through the API.
+
+    ``limits`` maps a category to ``(hard, soft)``; the group total becomes the sum of the
+    hard limits. ``update_group`` adds the categories the group lacks (as the other tests of
+    this folder do); one PUT then sends the body that
+    ``AdminProjectBudgetUtils.update_budget_group_category`` builds: ``total_amount`` and, per
+    category, ``pct`` and an absolute ``soft_budget``, every category resent so none falls back
+    to a default soft percentage. ``member_ids`` are the exact members, the project admin
+    included, that must hold an allocation in every category, none of them fixed.
+    """
+    _, group_id, _, _ = project_admin_setup
+    group_utils = AdminProjectBudgetGroupUtils(project_admin_setup_client)
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+
+    def _set(limits: dict, member_ids: list) -> dict:
+        total = sum(hard for hard, _ in limits.values())
+        percentages = {
+            category: round(hard / total * 100, 6)
+            for category, (hard, _) in limits.items()
+        }
+        AdminProjectBudgetGroupUtils(get_client()).update_raw(
+            group_id,
+            {
+                "total_amount": total,
+                "categories": {
+                    category: {"pct": percentages[category], "soft_budget": soft}
+                    for category, (_, soft) in limits.items()
+                },
+            },
+        )
+        budget_ids = AdminProjectBudgetUtils.budget_ids_by_category(
+            group_utils.get_group(group_id)
+        )
+        for category, (hard, soft) in limits.items():
+            budget = budget_utils.get_budget(budget_ids[category])
+            assert_that(
+                budget["max_budget"],
+                close_to(hard, 0.001),
+                f"Precondition: the {category} hard limit",
+            )
+            assert_that(
+                budget["soft_budget"],
+                close_to(soft, 0.001),
+                f"Precondition: the {category} soft limit",
+            )
+            allocations = budget["member_allocations"]
+            assert_that(
+                sorted(allocation["user_id"] for allocation in allocations),
+                equal_to(sorted(member_ids)),
+                f"Precondition: the members sharing the {category} budget",
+            )
+            assert_that(
+                [allocation["allocation_mode"] for allocation in allocations],
+                is_not(has_item("fixed")),
+                f"Precondition: no {category} allocation may be fixed",
+            )
+        return budget_ids
+
+    return _set
+
+
+@pytest.fixture(scope="function")
+def set_enforcement(
+    project_admin_setup, admin_project_utils, project_admin_setup_client
+):
+    """Factory ``(enabled, budget_id, user_id)``: switches 'Enforce member spend limits' of the
+    project and waits until the API shows the new state.
+
+    ``member_override_ui_setup`` leaves it on, so switch it after the overrides are seeded and
+    before the page is opened. The backend instances may see the flag at different times, so
+    the factory polls (3 consecutive reads) the displayed hard limit of ``user_id``, a member
+    without an override in the ``budget_id`` budget, which at least two members share: with
+    enforcement on it is below the project hard limit, with it off it equals it.
+    """
+    project_name = project_admin_setup[0]
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+
+    def _shows_state(budget_id, user_id, enabled):
+        for _ in range(3):
+            budget = budget_utils.get_budget(budget_id)
+            allocations = {a["user_id"]: a for a in budget["member_allocations"]}
+            at_project_limit = (
+                abs(allocations[user_id]["allocated_max_budget"] - budget["max_budget"])
+                < 0.005
+            )
+            if at_project_limit == enabled:
+                return False
+        return True
+
+    def _set(enabled: bool, budget_id: str, user_id: str) -> None:
+        admin_project_utils.set_enforce_member_spend_limits(project_name, enabled)
+        shown = poll_until(
+            lambda: _shows_state(budget_id, user_id, enabled),
+            bool,
+            timeout=ENFORCEMENT_PROPAGATION_TIMEOUT,
+            interval=2.0,
+        )
+        assert_that(
+            shown,
+            is_(True),
+            f"The API did not show 'Enforce member spend limits' = {enabled}",
+        )
+
+    return _set
+
+
+@pytest.fixture(scope="function")
+def allocation_dataset(
+    project_admin_id,
+    project_admin_setup_client,
+    two_member_override_ui_ready,
+    set_budget_group_limits,
+):
+    """The project admin and two members sharing Platform, CLI and Premium Models budgets with
+    explicit limits (``ALLOCATION_PROJECT_LIMITS``) and no override; enforcement is on."""
+    (first_email, _, first_id), (second_email, _, second_id) = (
+        two_member_override_ui_ready
+    )
+    budget_ids = set_budget_group_limits(
+        ALLOCATION_PROJECT_LIMITS, [project_admin_id, first_id, second_id]
+    )
+    return AllocationDataset(
+        budget_ids=budget_ids,
+        budget_utils=AdminProjectBudgetUtils(project_admin_setup_client),
+        admin_id=project_admin_id,
+        first_email=first_email,
+        first_id=first_id,
+        second_email=second_email,
+        second_id=second_id,
+    )

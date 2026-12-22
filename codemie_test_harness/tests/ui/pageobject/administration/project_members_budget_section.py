@@ -268,6 +268,27 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
+    def should_not_show_fixed_allocation_marker_for(
+        self, email: str, category_label: str
+    ):
+        """Verify one category's allocation control of the member has no 'Overridden' badge."""
+        expect(self.category_allocation(email, category_label)).not_to_contain_text(
+            "Overridden"
+        )
+        return self
+
+    @step
+    def should_show_category_allocated_limit(
+        self, email: str, category_label: str, allocated: float
+    ):
+        """Verify one category's allocation control of the member shows the allocated limit
+        ('$100.00'); the spend part of the button text can change on its own."""
+        expect(self.category_allocation(email, category_label)).to_contain_text(
+            re.compile(rf"/\s*{re.escape(f'${allocated:,.2f}')}")
+        )
+        return self
+
+    @step
     def should_not_show_fixed_allocation_marker(self, email: str):
         """Verify the member's allocation does not carry the 'Overridden' badge."""
         expect(self.allocation_button(email)).not_to_contain_text("Overridden")

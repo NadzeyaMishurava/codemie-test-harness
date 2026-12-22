@@ -14,8 +14,6 @@
 
 """Test data for the bulk 'Budget Override — N users' UI tests."""
 
-import re
-
 # Category split of the budget group for the two-category bulk scenario.
 BULK_TWO_CATEGORY_DISTRIBUTION = {"platform": 60.0, "cli": 40.0}
 
@@ -31,9 +29,23 @@ BULK_PLATFORM_MEMBER_SOFT = 15.0
 BULK_CLI_MEMBER_MAX = 15.0
 BULK_CLI_MEMBER_SOFT = 7.5
 
-# Hard limit the Platform card shows after 'Use project allocation': the platform amount of
-# the single-category group of the project fixture (100.0), with or without decimals.
-PROJECT_PLATFORM_HARD_LIMIT = re.compile(r"^100(\.0+)?$")
+# Undo/Cancel scenario: the project admin and the two selected members share a Platform
+# budget of 100/80 (hard/soft). Both selected members hold a Platform override
+# (MEMBER_OVERRIDE_*) and the project admin none, so after 'Use project allocation' all
+# three share it equally: 100 / 3 = 33.33 and 80 / 3 = 26.66 (floored to cents, not
+# rounded to 26.67).
+BULK_UNDO_PROJECT_LIMITS = {"platform": (100.0, 80.0)}
+BULK_UNDO_PREVIEW = (33.33, 26.66)
+
+# Share scenario (project limits are ALLOCATION_PROJECT_LIMITS: Platform 300/240, CLI 600/480).
+# The project admin is not selected and keeps a fixed Platform override. The two selected
+# members hold different Platform and CLI overrides, so both categories read 'Mixed'.
+BULK_SHARE_ADMIN_OVERRIDES = {"platform": (60.0, 48.0)}
+BULK_SHARE_FIRST_OVERRIDES = {"platform": (50.0, 40.0), "cli": (100.0, 80.0)}
+BULK_SHARE_SECOND_OVERRIDES = {"platform": (40.0, 30.0), "cli": (80.0, 60.0)}
+# Enforcement on: the two reset members split what the project admin's override leaves,
+# (300 - 60) / 2 and (240 - 48) / 2.
+BULK_SHARE_ENFORCED_PLATFORM_PREVIEW = (120.0, 96.0)
 
 
 def bulk_saved_toast(user_count: int) -> str:

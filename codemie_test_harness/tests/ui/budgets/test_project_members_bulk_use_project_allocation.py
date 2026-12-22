@@ -20,7 +20,7 @@ that category; the change takes effect on 'Save Override'.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to, is_not
+from hamcrest import assert_that, close_to, equal_to, is_not
 
 from codemie_test_harness.tests.test_data.budget_member_override_test_data import (
     MEMBER_OVERRIDE_MAX,
@@ -38,9 +38,19 @@ from codemie_test_harness.tests.ui.test_data.budget_bulk_override_test_data impo
     BULK_CLI_TYPED_HARD_LIMIT,
     BULK_PLATFORM_MEMBER_MAX,
     BULK_PLATFORM_MEMBER_SOFT,
+    BULK_SHARE_ADMIN_OVERRIDES,
+    BULK_SHARE_ENFORCED_PLATFORM_PREVIEW,
+    BULK_SHARE_FIRST_OVERRIDES,
+    BULK_SHARE_SECOND_OVERRIDES,
     BULK_TWO_CATEGORY_DISTRIBUTION,
-    PROJECT_PLATFORM_HARD_LIMIT,
+    BULK_UNDO_PREVIEW,
+    BULK_UNDO_PROJECT_LIMITS,
     bulk_saved_toast,
+)
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    ENFORCEMENT_STATE_IDS,
+    ENFORCEMENT_STATES,
+    NOT_ENFORCED_PREVIEW,
 )
 from codemie_test_harness.tests.utils.admin_project_budget_group_utils import (
     AdminProjectBudgetGroupUtils,
@@ -351,12 +361,19 @@ def test_bulk_undo_cancels_pending_use_project_allocation(
     project_admin_setup,
     project_admin_setup_client,
     two_member_override_ui_ready,
-    platform_budget_id,
+    set_budget_group_limits,
 ):
     project_name, _, _, _ = project_admin_setup
     (first_email, _, first_id), (second_email, _, second_id) = (
         two_member_override_ui_ready
     )
+    # The project admin and the two members share the budget: the share after a reset is a
+    # third of the limits. The fixture checks the members and that nobody is fixed yet.
+    admin_id = project_admin_setup_client.users.about_me().user_id
+    budget_ids = set_budget_group_limits(
+        BULK_UNDO_PROJECT_LIMITS, [admin_id, first_id, second_id]
+    )
+    platform_budget_id = budget_ids["platform"]
     budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
     budget_utils.override_member(
         platform_budget_id, first_id, MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT
@@ -388,7 +405,173 @@ def test_bulk_undo_cancels_pending_use_project_allocation(
     bulk_modal.use_project_allocation_for("Platform")
 
     bulk_modal.should_show_undo_for("Platform")
-    bulk_modal.should_show_hard_limit_for("Platform", PROJECT_PLATFORM_HARD_LIMIT)
+    bulk_modal.should_show_limits_for("Platform", *BULK_UNDO_PREVIEW)
     bulk_modal.undo_for("Platform")
     bulk_modal.should_disable_save_override()
     bulk_modal.should_offer_use_project_allocation_for("Platform")
+    bulk_modal.should_show_limits_for(
+        "Platform", MEMBER_OVERRIDE_MAX, MEMBER_OVERRIDE_SOFT
+    )
+
+    # Reset again and Cancel: the overrides stay stored. This reads stored state only; it
+    # cannot show that no write request was sent.
+    bulk_modal.use_project_allocation_for("Platform")
+    bulk_modal.should_show_limits_for("Platform", *BULK_UNDO_PREVIEW)
+    bulk_modal.cancel()
+    bulk_modal.should_be_closed()
+    for user_id in (first_id, second_id):
+        stored = budget_utils.get_member_allocation(platform_budget_id, user_id)
+        assert_that(
+            stored["allocation_mode"],
+            equal_to("fixed"),
+            "Cancel must leave the member's Platform override stored",
+        )
+        assert_that(stored["allocated_max_budget"], equal_to(MEMBER_OVERRIDE_MAX))
+        assert_that(stored["allocated_soft_budget"], equal_to(MEMBER_OVERRIDE_SOFT))
+
+
+def _assert_modes(dataset, user_id, categories, fixed):
+    """Check through the API that the user's stored allocation in each category is, or is
+    not, fixed. This reads stored state only: it cannot show that no write request was sent.
+    """
+    expected = equal_to("fixed") if fixed else is_not(equal_to("fixed"))
+    for category in categories:
+        mode = dataset.budget_utils.get_member_allocation(
+            dataset.budget_ids[category], user_id
+        )["allocation_mode"]
+        assert_that(mode, expected, f"Stored allocation mode in the {category} budget")
+
+
+def _assert_amounts(dataset, user_id, category, hard, soft):
+    """Check through the API the user's stored hard and soft limit in one category."""
+    allocation = dataset.budget_utils.get_member_allocation(
+        dataset.budget_ids[category], user_id
+    )
+    assert_that(
+        allocation["allocated_max_budget"],
+        close_to(hard, 0.001),
+        f"Stored {category} hard limit",
+    )
+    assert_that(
+        allocation["allocated_soft_budget"],
+        close_to(soft, 0.001),
+        f"Stored {category} soft limit",
+    )
+
+
+def _seed_overrides(dataset, user_id, overrides):
+    """Give the user a fixed override in each category of ``overrides``; check it is stored."""
+    for category, (hard, soft) in overrides.items():
+        dataset.budget_utils.override_member(
+            dataset.budget_ids[category], user_id, hard, soft
+        )
+    _assert_modes(dataset, user_id, overrides, fixed=True)
+
+
+# Manual cases BT-02, BT-04, BT-05 and the Undo part of BT-03 (Stage 1 matrix N-B1..N-B4).
+# The soft limit the popup shows after reopening with enforcement off is a known baseline
+# behavior and is not asserted; with enforcement off only the Members-page hard limit, the
+# removed markers and the stored modes are checked after Save.
+@pytest.mark.budget
+@pytest.mark.ui
+@pytest.mark.parametrize("enforced", ENFORCEMENT_STATES, ids=ENFORCEMENT_STATE_IDS)
+def test_bulk_use_project_allocation_previews_and_saves_the_share_of_every_selected_member(
+    page,
+    project_admin_setup,
+    allocation_dataset,
+    set_enforcement,
+    enforced,
+):
+    # Steps:
+    # 1. The project admin (not selected) holds a fixed Platform override; the two members
+    #    to be selected hold different fixed Platform and CLI overrides.
+    # 2. Select both members and open the bulk popup: Platform and CLI read 'Mixed'.
+    # 3. 'Use project allocation' on Platform: both members share one value (the share with
+    #    enforcement on, the project limits with it off); CLI still reads 'Mixed'.
+    # 4. Undo: Platform reads 'Mixed' again and Save is disabled. Reset again.
+    # 5. Save Override: the Platform overrides of the two members are cleared; their CLI
+    #    overrides and the project admin's Platform override stay.
+    # 6. Enforcement on only: the stored allocations and the reopened popup show the share.
+    project_name, _, admin_email, _ = project_admin_setup
+    dataset = allocation_dataset
+    hard, soft = (
+        BULK_SHARE_ENFORCED_PLATFORM_PREVIEW
+        if enforced
+        else NOT_ENFORCED_PREVIEW["platform"]
+    )
+    selected = (dataset.first_id, dataset.second_id)
+
+    # Step 1: overrides, then the enforcement state
+    _seed_overrides(dataset, dataset.admin_id, BULK_SHARE_ADMIN_OVERRIDES)
+    _seed_overrides(dataset, dataset.first_id, BULK_SHARE_FIRST_OVERRIDES)
+    _seed_overrides(dataset, dataset.second_id, BULK_SHARE_SECOND_OVERRIDES)
+    set_enforcement(enforced, dataset.budget_ids["premium_models"], dataset.admin_id)
+    _assert_modes(dataset, dataset.admin_id, BULK_SHARE_ADMIN_OVERRIDES, fixed=True)
+    for user_id in selected:
+        _assert_modes(dataset, user_id, ["platform", "cli"], fixed=True)
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    # Step 2: select both members and open the bulk popup
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    members.should_show_fixed_allocation_marker_for(dataset.first_email, "Platform")
+    members.should_show_fixed_allocation_marker_for(dataset.second_email, "Platform")
+    members.select_members(dataset.first_email, dataset.second_email)
+    bulk_modal = members.open_bulk_override_modal(2)
+    bulk_modal.should_show_mixed_limits_for("Platform")
+    bulk_modal.should_show_mixed_limits_for("CLI")
+
+    # Step 3: reset Platform only
+    bulk_modal.use_project_allocation_for("Platform")
+
+    bulk_modal.should_show_undo_for("Platform")
+    bulk_modal.should_show_limits_for("Platform", hard, soft)
+    bulk_modal.should_show_mixed_limits_for("CLI")
+    for user_id in selected:
+        _assert_modes(dataset, user_id, ["platform"], fixed=True)
+
+    # Step 4: Undo, then reset again
+    bulk_modal.undo_for("Platform")
+    bulk_modal.should_disable_save_override()
+    bulk_modal.should_offer_use_project_allocation_for("Platform")
+    bulk_modal.should_show_mixed_limits_for("Platform")
+    bulk_modal.use_project_allocation_for("Platform")
+    bulk_modal.should_show_limits_for("Platform", hard, soft)
+
+    # Step 5: save
+    bulk_modal.save_override()
+
+    bulk_modal.should_show_saved_toast(bulk_saved_toast(2))
+    bulk_modal.should_be_closed()
+    members.should_not_show_error_notification()
+    for email in (dataset.first_email, dataset.second_email):
+        members.should_not_show_fixed_allocation_marker_for(email, "Platform")
+        members.should_show_category_allocated_limit(email, "Platform", hard)
+        members.should_show_fixed_allocation_marker_for(email, "CLI")
+    admin_hard, _ = BULK_SHARE_ADMIN_OVERRIDES["platform"]
+    members.should_show_fixed_allocation_marker_for(admin_email, "Platform")
+    members.should_show_category_allocated_limit(admin_email, "Platform", admin_hard)
+    for user_id in selected:
+        _assert_modes(dataset, user_id, ["platform"], fixed=False)
+        _assert_modes(dataset, user_id, ["cli"], fixed=True)
+    _assert_modes(dataset, dataset.admin_id, ["platform"], fixed=True)
+    for user_id, overrides in (
+        (dataset.first_id, BULK_SHARE_FIRST_OVERRIDES),
+        (dataset.second_id, BULK_SHARE_SECOND_OVERRIDES),
+    ):
+        _assert_amounts(dataset, user_id, "cli", *overrides["cli"])
+    _assert_amounts(
+        dataset, dataset.admin_id, "platform", *BULK_SHARE_ADMIN_OVERRIDES["platform"]
+    )
+
+    # Step 6: persisted values and reopened popup (enforcement on only)
+    if enforced:
+        for user_id in selected:
+            _assert_amounts(dataset, user_id, "platform", hard, soft)
+        reopened = members.open_override_modal_from_category(
+            dataset.first_email, "Platform"
+        )
+        reopened.should_show_category_limits("platform", hard, soft)
+        reopened.cancel()
+        reopened.should_be_closed()

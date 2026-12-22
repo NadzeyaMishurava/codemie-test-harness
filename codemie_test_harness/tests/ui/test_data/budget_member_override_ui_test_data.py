@@ -43,3 +43,48 @@ RESETS_ON_SAVE_NOTE_PATTERN = re.compile(
 
 # Hard limit typed into a reset category to keep it overridden.
 MEMBER_OVERRIDE_EDITED_MAX = 35.0
+
+# 'Enforce member spend limits' states the 'Use project allocation' previews are run in.
+ENFORCEMENT_STATES = [True, False]
+ENFORCEMENT_STATE_IDS = ["enforced", "not_enforced"]
+
+# Project limits (hard, soft) per category of the three-member scenarios: the project admin
+# and two members share every category. The group total is the sum of the hard limits.
+ALLOCATION_PROJECT_LIMITS = {
+    "platform": (300.0, 240.0),
+    "cli": (600.0, 480.0),
+    "premium_models": (100.0, 80.0),
+}
+
+# Text a category's allocation button on the Members page starts with. 'Premium' is matched
+# as a word, so it also matches a 'Premium Models' label.
+MEMBERS_PAGE_CATEGORY_LABELS = {
+    "platform": "Platform",
+    "cli": "CLI",
+    "premium_models": "Premium",
+}
+
+# Ticket scenario with a discriminating override: the first member holds Platform 50/40, so
+# the other two members hold (300 - 50) / 2 = 125 and (240 - 40) / 2 = 100 before the reset,
+# and 300 / 3 = 100, 240 / 3 = 80 after it (enforcement on).
+TICKET_FIRST_OVERRIDES = {"platform": (50.0, 40.0)}
+TICKET_OTHER_MEMBERS_BEFORE_RESET = (125.0, 100.0)
+TICKET_PLATFORM_SHARE = (100.0, 80.0)
+
+# Every category: the first member overrides all three, the second member only Platform.
+ALL_CATEGORIES_FIRST_OVERRIDES = {
+    "platform": (50.0, 40.0),
+    "cli": (100.0, 80.0),
+    "premium_models": (30.0, 24.0),
+}
+ALL_CATEGORIES_SECOND_OVERRIDES = {"platform": (40.0, 30.0)}
+# Enforcement on, for the first member: (limit - overrides that stay) / members of the pool,
+# floored to cents. Platform (300 - 40) / 2 and (240 - 30) / 2; CLI 600 / 3 and 480 / 3;
+# Premium Models 100 / 3 = 33.33 and 80 / 3 = 26.66 (floored, not rounded to 26.67).
+ENFORCED_PREVIEW = {
+    "platform": (130.0, 105.0),
+    "cli": (200.0, 160.0),
+    "premium_models": (33.33, 26.66),
+}
+# Enforcement off: the project's own hard and soft limits.
+NOT_ENFORCED_PREVIEW = ALLOCATION_PROJECT_LIMITS
