@@ -322,6 +322,22 @@ class UserManagementPage(BasePage):
         return self
 
     @step
+    def choose_row_action(self, email: str, title: str):
+        """Search for the user and pick the item of the row menu ('View details', 'Assign
+        budgets', 'Reset budget', ...)."""
+        # The unfiltered list can still show the row while the debounced search reloads it; a menu
+        # opened then is placed at the top of the page (over the filter bar, which intercepts the
+        # click) and stays there. So the menu is opened only once the list holds just this user.
+        self.search_input.fill(email)
+        expect(self.user_rows).to_have_count(1, timeout=15000)
+        expect(self._user_row(email)).to_have_count(1, timeout=15000)
+        self.open_row_menu(email)
+        item = self._row_menu_item(title)
+        expect(item).to_be_visible(timeout=5000)
+        item.click(timeout=10000)
+        return self
+
+    @step
     def choose_status_action(self, email: str, action: str):
         """Pick 'Deactivate user' / 'Reactivate user' from the row menu; wait for the dialog."""
         self.open_row_menu(email)

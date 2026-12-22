@@ -475,3 +475,62 @@ class BudgetsManagementPage(BasePage):
         else:
             expect(self.users_badges).to_have_count(0)
         return self
+
+
+class BudgetsManagementCreateAndFilter(BudgetsManagementPage):
+    """Budgets management with the Create Budget dialog and the Category filter."""
+
+    @property
+    def _create_button(self):
+        """The 'Create' button above the table."""
+        return self.page.get_by_role("main").get_by_role(
+            "button", name="Create", exact=True
+        )
+
+    @property
+    def _create_dialog(self):
+        return self.page.get_by_role("dialog", name="Create Budget", exact=True)
+
+    def _cell(self, budget_name: str, header: str):
+        return (
+            self.budget_row(budget_name)
+            .get_by_role("cell")
+            .nth(self._column_index(header))
+        )
+
+    @step
+    def create_budget_in_dialog(self, name: str, category_label: str):
+        """Create: replace the pre-filled Name, set the Category explicitly, click Create."""
+        self._create_button.click()
+        dialog = self._create_dialog
+        expect(dialog).to_be_visible(timeout=10000)
+        dialog.get_by_role("textbox", name="Name", exact=True).fill(name)
+        # CSS: the PrimeReact category select has no role or accessible name of its own.
+        dialog.locator("#budget_category").click()
+        self.page.get_by_role("option", name=category_label, exact=True).click()
+        dialog.get_by_role("button", name="Create", exact=True).click()
+        expect(dialog).to_be_hidden(timeout=15000)
+        return self
+
+    @step
+    def filter_by_category(self, category_label: str):
+        """Set the Category filter ('All categories', 'Platform', 'CLI', 'Premium models')."""
+        # CSS: the filter select has no role or accessible name of its own.
+        self.page.get_by_role("main").locator('[data-pc-name="dropdown"]').first.click()
+        self.page.get_by_role("option", name=category_label, exact=True).click()
+        return self
+
+    @step
+    def should_show_budget_row(self, name: str, budget_id: str, category_label: str):
+        """The table shows a row with this Name, Budget ID and Category."""
+        expect(self._cell(name, "Name")).to_have_text(name, timeout=15000)
+        expect(self._cell(name, "Budget ID")).to_have_text(budget_id)
+        expect(self._cell(name, "Category")).to_have_text(category_label)
+        return self
+
+    @step
+    def should_list_rows_but_not(self, listed_name: str, absent_name: str):
+        """The filtered table is loaded (shows `listed_name`) and has no row `absent_name`."""
+        expect(self.budget_row(listed_name)).to_have_count(1, timeout=15000)
+        expect(self.budget_row(absent_name)).to_have_count(0)
+        return self

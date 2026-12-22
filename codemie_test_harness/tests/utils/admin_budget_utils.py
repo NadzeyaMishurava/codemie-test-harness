@@ -166,3 +166,14 @@ class AdminBudgetUtils(BaseUtils):
         if resp.status_code == 404:
             return
         resp.raise_for_status()
+
+    def list_budgets_by_category(self, category: str) -> list[dict]:
+        """Budgets the admin API lists for one category (first 100, as the dialog asks)."""
+        resp = requests.get(
+            f"{API_DOMAIN}/v1/admin/budgets",
+            params={"page": 0, "per_page": 100, "category": category},
+            headers=self._headers,
+            verify=VERIFY_SSL,
+        )
+        resp.raise_for_status()
+        return resp.json().get("data", [])

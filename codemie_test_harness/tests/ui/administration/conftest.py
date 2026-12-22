@@ -38,6 +38,12 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     DEFAULT_PREMIUM_BUDGET_ID,
     project_key_alias,
 )
+from codemie_test_harness.tests.ui.pageobject.administration.assign_budgets_dialog import (
+    AssignBudgetsDialog,
+    AssignBudgetsDialogListChecks,
+    AssignUserBudgetsDialog,
+    UserBudgetsEditor,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
     ModelsManagementPage,
 )
@@ -48,8 +54,10 @@ from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data i
 from codemie_test_harness.tests.utils.admin_project_budget_group_utils import (
     AdminProjectBudgetGroupUtils,
 )
+from codemie_test_harness.tests.utils.assign_budgets_scene import AssignBudgetsScene
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.masked_user import MaskedUser
 from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_principal_is,
     assert_roles_are_real,
@@ -582,3 +590,60 @@ def discard_staged_model_changes(page):
     """Discard the status edits a Model management test staged but never applied."""
     yield
     ModelsManagementPage(page).discard_staged_changes()
+
+
+@pytest.fixture
+def assign_budgets_scene(
+    keycloak_utils, user_utils, maintainer_client, lite_llm_budget_utils
+):
+    """Disposable users and budgets for the Assign Budgets dialog (`AssignBudgetsScene`).
+
+    The users' budgets are cleared and the users removed first, then the budgets are deleted.
+    """
+    scene = AssignBudgetsScene(
+        keycloak_utils, user_utils, maintainer_client, lite_llm_budget_utils
+    )
+    yield scene
+    scene.cleanup()
+
+
+@pytest.fixture
+def assign_budgets_dialog(page):
+    """The bulk 'Assign Budgets' dialog page object; its budgets-request interception is
+    removed after the test, held requests are sent on."""
+    dialog = AssignBudgetsDialog(page)
+    yield dialog
+    dialog.stop_intercepting()
+
+
+@pytest.fixture
+def assign_user_budgets_dialog(page):
+    """The single-user 'Assign budgets' dialog page object (Users management row action);
+    its budgets-request interception, when set, is removed after the test."""
+    dialog = AssignUserBudgetsDialog(page)
+    yield dialog
+    dialog.stop_intercepting()
+
+
+@pytest.fixture
+def user_budgets_editor(page):
+    """The 'Budget assignments' section of the User Details dialog; its budgets-request
+    interception, when set, is removed after the test."""
+    editor = UserBudgetsEditor(page)
+    yield editor
+    editor.stop_intercepting()
+
+
+@pytest.fixture
+def assign_budgets_dialog_list_checks(page):
+    """The bulk dialog with list checks and interception cleanup."""
+    dialog = AssignBudgetsDialogListChecks(page)
+    yield dialog
+    dialog.stop_intercepting()
+
+
+@pytest.fixture
+def plain_ui_user(platform_user):
+    """The fresh no-role user a `acting_credentials` = "platform_user" test is signed in as,
+    with a representation that hides the credentials (a failing test prints its arguments)."""
+    return MaskedUser(platform_user)
