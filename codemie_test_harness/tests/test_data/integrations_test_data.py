@@ -468,7 +468,7 @@ invalid_integrations = [
     pytest.param(
         CredentialTypes.KUBERNETES,
         CredentialsManager.invalid_kubernetes_credentials(),
-        "Kubernetes API call failed: (401)\nReason: Unauthorized",
+        "Kubernetes API call failed: (401) Reason: Unauthorized",
         marks=[
             pytest.mark.kubernetes,
             pytest.mark.cloud,
@@ -478,7 +478,7 @@ invalid_integrations = [
     pytest.param(
         CredentialTypes.REPORT_PORTAL,
         CredentialsManager.invalid_report_portal_credentials(),
-        'HTTP 401: {\n  "error_description" : "Invalid access token",\n  "error" : "invalid_token"\n}',
+        'HTTP 401: { "error_description" : "Invalid access token", "error" : "invalid_token" }',
         marks=pytest.mark.report_portal,
         id=CredentialTypes.REPORT_PORTAL,
     ),
