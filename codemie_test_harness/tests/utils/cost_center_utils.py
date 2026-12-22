@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from codemie_sdk.models.cost_center import (
         CostCenterAssignedBudgetSummary,
         CostCenterBudgetSummary,
+        CostCenterDetailResponse,
         LinkedProjectBudgetSummary,
     )
 
@@ -65,6 +66,11 @@ def get_random_cost_center_name() -> str:
     """
     suffix = "".join(random.choice(string.ascii_lowercase) for _ in range(10))
     return f"{_session_letters(autotest_entity_prefix)}-{suffix}"
+
+
+def creator_display_name(user) -> str:
+    """The name the backend resolves for a creator: the user's name, else the username."""
+    return user.name or user.username
 
 
 class CostCenterUtils(BaseUtils):
@@ -110,6 +116,41 @@ class CostCenterUtils(BaseUtils):
                 break
             page += 1
         return items
+
+    def find_cost_center_in_list(
+        self, cost_center_id: UUID
+    ) -> CostCenterResponse | None:
+        """The cost center with this id in the admin list, or None when it is not listed."""
+        return next(
+            (c for c in self.list_cost_centers() if c.id == cost_center_id), None
+        )
+
+    def get_cost_center(self, cost_center_id: UUID) -> "CostCenterDetailResponse":
+        """Get a cost center with its linked projects (creator names included).
+
+        Args:
+            cost_center_id: UUID of the cost center
+
+        Returns:
+            CostCenterDetailResponse with the cost center and its projects
+        """
+        return self.client.cost_centers.get_cost_center(cost_center_id=cost_center_id)
+
+    def update_cost_center(
+        self, cost_center_id: UUID, description: str
+    ) -> CostCenterResponse:
+        """Update a cost center's description via the admin API.
+
+        Args:
+            cost_center_id: UUID of the cost center
+            description: New description
+
+        Returns:
+            CostCenterResponse of the updated cost center
+        """
+        return self.client.cost_centers.update_cost_center(
+            cost_center_id=cost_center_id, description=description
+        )
 
     def get_budget_rollup(self, cost_center_id: UUID) -> "CostCenterBudgetSummary":
         """Get the budget rollup across the projects linked to a cost center.

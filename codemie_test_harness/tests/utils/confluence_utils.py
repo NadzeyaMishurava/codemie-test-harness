@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 SEED_SEARCH_TIMEOUT_SECONDS = 60
 SEED_SEARCH_POLL_SECONDS = 3
 CQL_SEARCH_TIMEOUT_SECONDS = 180
+CQL_SEARCH_CONSECUTIVE = 3
 CQL_SEARCH_POLL_SECONDS = 5
 
 
@@ -208,8 +209,12 @@ class ConfluenceUtils:
         """Poll a CQL search until it returns every page, each carrying its expected labels.
 
         A just-created page reaches the Confluence search index with a delay; a datasource
-        created over it before then imports no pages. Transient errors (connection errors,
-        timeouts, HTTP 429 and 5xx) are retried until the deadline.
+        created over it before then imports no pages. Search results can differ between
+        consecutive requests, so one full result does not mean the backend's own CQL check will
+        see the pages (it then
+        rejects the datasource with 422 "Based on CQL expression empty result returned."):
+        the search must return them CQL_SEARCH_CONSECUTIVE times in a row. Transient errors
+        (connection errors, timeouts, HTTP 429 and 5xx) are retried until the deadline.
         """
         endpoint = f"{self.confluence_url}{self.search_api_path}/search"
         params = {
@@ -218,8 +223,9 @@ class ConfluenceUtils:
             "expand": "metadata.labels",
         }
         last = {"found": [], "error": None}
+        streak = [0]
 
-        def all_pages_found() -> bool:
+        def all_pages_found_now() -> bool:
             try:
                 response = self._get(endpoint, params=params)
             except requests.exceptions.RequestException as error:
@@ -242,6 +248,10 @@ class ConfluenceUtils:
                 page_id in found and set(labels) <= found[page_id]
                 for page_id, labels in labels_by_page_id.items()
             )
+
+        def all_pages_found() -> bool:
+            streak[0] = streak[0] + 1 if all_pages_found_now() else 0
+            return streak[0] >= CQL_SEARCH_CONSECUTIVE
 
         if not _poll_until(all_pages_found, timeout_seconds, CQL_SEARCH_POLL_SECONDS):
             raise TimeoutError(

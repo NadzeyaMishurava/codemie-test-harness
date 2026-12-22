@@ -120,14 +120,16 @@ def test_budget_deleted_audit_record_stored(activity_utils):
 @pytest.mark.activity
 @pytest.mark.api
 def test_budget_user_assignment_created_and_deleted_audit_records_stored(
-    activity_utils, admin_budget_utils, disposable_budget, admin_user
+    activity_utils, admin_budget_utils, disposable_budget, manual_budgets, admin_user
 ):
     """TC-014: budget.user_assignment.created and budget.user_assignment.deleted events
     are stored when a budget is assigned to and unassigned from a user."""
     budget_id = disposable_budget
     user_id = admin_user.user_id
 
-    admin_budget_utils.assign_user_budget(user_id, "platform", budget_id)
+    # Through manual_budgets, so its teardown unassigns the user even when the test fails
+    # before its own unassign; otherwise the budget delete answers 409 and the budget stays.
+    manual_budgets.assign(budget_id, user_id)
 
     assigned_response = activity_utils.list_activity_events(
         entity_id=user_id,

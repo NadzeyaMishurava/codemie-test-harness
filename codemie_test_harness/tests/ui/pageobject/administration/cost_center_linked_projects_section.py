@@ -92,6 +92,13 @@ class CostCenterLinkedProjectsSection(BasePage):
         """The row that follows a project's row and holds its expanded content."""
         return self.project_row(project_name).locator("xpath=following-sibling::tr[1]")
 
+    def creator_cell(self, project_name: str):
+        """The 'Created by' cell of a project's row, found by the position of its column header."""
+        return self.project_row(project_name).locator(
+            "xpath=td[count(ancestor::table[1]/thead//th"
+            "[normalize-space()='Created by']/preceding-sibling::th) + 1]"
+        )
+
     def budgets_cell(self, project_name: str):
         """The 'Budgets' cell of a project's row, found by the position of its column header."""
         return self.project_row(project_name).locator(
@@ -160,6 +167,18 @@ class CostCenterLinkedProjectsSection(BasePage):
         return ProjectDetailsPage(self.page)
 
     # ── Assertions ────────────────────────────────────────────────────────────
+
+    @step
+    def should_show_creator_name(
+        self, project_name: str, creator_name: str, creator_id: str
+    ):
+        """Verify a project's 'Created by' cell shows the creator's name, and its row holds no
+        trace of the creator's user id."""
+        expect(self.creator_cell(project_name)).to_have_text(
+            creator_name, timeout=15000
+        )
+        expect(self.project_row(project_name)).not_to_contain_text(str(creator_id))
+        return self
 
     @step
     def should_show_budgets_column(self):

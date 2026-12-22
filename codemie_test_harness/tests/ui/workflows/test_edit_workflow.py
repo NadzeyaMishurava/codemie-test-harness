@@ -15,7 +15,7 @@
 import copy
 
 import pytest
-from hamcrest import assert_that, contains_string
+from hamcrest import assert_that, contains_string, equal_to
 from playwright.sync_api import expect
 
 from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool
@@ -26,6 +26,9 @@ from codemie_test_harness.tests.test_data.workspace_script_test_data import (
 from codemie_test_harness.tests.ui.pageobject.components import UnsavedChangesDialog
 from codemie_test_harness.tests.ui.pageobject.workflows.edit_workflow_page import (
     EditWorkflowPage,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_details_page import (
+    WorkflowDetailsPage,
 )
 from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
     WorkflowsPage,
@@ -39,6 +42,14 @@ from codemie_test_harness.tests.ui.test_data.workflow_contracts_test_data import
     contract_warning_assistants_and_states,
 )
 from codemie_test_harness.tests.ui.test_data.workflows_test_data import (
+    BLANK_CONVERSATION_STARTERS_NOTE,
+    CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG,
+    CONVERSATION_STARTER_TOO_LONG_ERROR,
+    CONVERSATION_STARTERS_HINT,
+    CONVERSATION_STARTERS_LIMIT_NOTE,
+    MAX_UI_CONVERSATION_STARTERS,
+    TOO_LONG_CONVERSATION_STARTER,
+    WorkflowStartersUiDataFactory,
     OWNER_INTEGRATION_RAW_MESSAGE,
     OWNER_INTEGRATION_TOAST,
     OWNER_INTEGRATION_TOAST_MAX_OPEN_MS,
@@ -508,3 +519,116 @@ def test_save_global_workflow_with_contract_warning_keeps_owner_integration_toas
     edit_page.toast.should_have_recorded_none_with(REMOVED_KEY_MESSAGE)
     edit_page.toast.should_have_recorded_none_with(OWNER_INTEGRATION_RAW_MESSAGE)
     edit_page.toast.should_have_recorded_one("warn")
+
+
+# @case add-configurable-conversation-starters-to_TC_007
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_edit_workflow_conversation_starters_in_basic_tab_and_configure_form(
+    page, test_workflow, workflow_utils
+):
+    """Starters added in the editor's Basic tab are stored in entry order, show in the
+    details page Configure form, can be edited there, and an unchanged Update keeps them."""
+    starters = WorkflowStartersUiDataFactory.starters("Authored", 2)
+    edited_starters = [f"{starters[0]} edited", starters[1]]
+
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(test_workflow.id)
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.conversation_starters.should_be_visible()
+    config_panel.conversation_starters.should_have_hint(CONVERSATION_STARTERS_HINT)
+
+    config_panel.conversation_starters.fill_starters(starters)
+    config_panel.save_basic_configuration()
+    edit_page.save_workflow()
+    assert_that(
+        workflow_utils.get_workflow(test_workflow.id).conversation_starters,
+        equal_to(starters),
+        "Starters saved from the Basic tab must be stored in the order entered.",
+    )
+
+    details_page = WorkflowDetailsPage(page)
+    details_page.navigate_to(test_workflow.id)
+    details_page.open_configure_form()
+    details_page.configure_form_starters.should_have_starters(starters)
+    details_page.configure_form_starters.fill_row(1, edited_starters[0])
+    details_page.update_configuration(test_workflow.id)
+    assert_that(
+        workflow_utils.get_workflow(test_workflow.id).conversation_starters,
+        equal_to(edited_starters),
+        "Starters edited in the Configure form must be stored.",
+    )
+
+    details_page.navigate_to(test_workflow.id)
+    details_page.open_configure_form()
+    details_page.configure_form_starters.should_have_starters(edited_starters)
+    details_page.update_configuration(test_workflow.id)
+    assert_that(
+        workflow_utils.get_workflow(test_workflow.id).conversation_starters,
+        equal_to(edited_starters),
+        "An Update without starter changes must keep the stored starters.",
+    )
+
+
+# @case add-configurable-conversation-starters-to_TC_008
+@pytest.mark.workflow
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_edit_workflow_conversation_starters_limits_in_configure_form(
+    page, create_starters_workflow, workflow_utils
+):
+    """The Configure form adds no fifth starter, refuses one over 200 characters and says a
+    blank row is not saved; the blank row is dropped from the stored list."""
+    workflow, data = create_starters_workflow(MAX_UI_CONVERSATION_STARTERS)
+    details_page = WorkflowDetailsPage(page)
+    details_page.navigate_to(workflow.id)
+    details_page.open_configure_form()
+    starters_field = details_page.configure_form_starters
+    starters_field.should_have_starters(data.starters)
+
+    starters_field.click_add()
+    starters_field.should_have_starters(data.starters)
+    starters_field.should_show_note(CONVERSATION_STARTERS_LIMIT_NOTE)
+
+    starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, TOO_LONG_CONVERSATION_STARTER)
+    details_page.submit_configuration(workflow.id)
+    starters_field.should_show_row_error(CONVERSATION_STARTER_TOO_LONG_ERROR)
+    assert_that(
+        workflow_utils.get_workflow(workflow.id).conversation_starters,
+        equal_to(data.starters),
+        "A starter over 200 characters must not be saved.",
+    )
+    # The form still sends the refused save (covered by
+    # test_configure_form_does_not_send_a_starter_over_the_limit); submit_configuration has
+    # waited for its answer, and its error toasts, which can cover the Update button and stay
+    # open while hovered, are let go before the next save.
+    details_page.toast.should_disappear()
+
+    starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, "")
+    starters_field.should_show_note(BLANK_CONVERSATION_STARTERS_NOTE)
+    details_page.update_configuration(workflow.id)
+    assert_that(
+        workflow_utils.get_workflow(workflow.id).conversation_starters,
+        equal_to(data.starters[:-1]),
+        "A blank starter row must be dropped from the stored list.",
+    )
+
+
+@pytest.mark.xfail(strict=True, reason=CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG)
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_configure_form_does_not_send_a_starter_over_the_limit(
+    page, create_starters_workflow
+):
+    """A starter over 200 characters is refused in the Configure form itself: Update sends
+    no save and opens no error toast, only the inline row error shows."""
+    workflow, _ = create_starters_workflow(MAX_UI_CONVERSATION_STARTERS)
+    details_page = WorkflowDetailsPage(page)
+    details_page.navigate_to(workflow.id)
+    details_page.open_configure_form()
+    starters_field = details_page.configure_form_starters
+    starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, TOO_LONG_CONVERSATION_STARTER)
+
+    details_page.should_send_no_save_on_update(workflow.id)
+    starters_field.should_show_row_error(CONVERSATION_STARTER_TOO_LONG_ERROR)
+    details_page.toast.should_not_show(variants=("error",))

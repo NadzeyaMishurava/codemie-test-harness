@@ -96,6 +96,7 @@ from codemie_test_harness.tests.utils.cli_classification_utils import (
     unique_organization,
     wait_for_policy,
     wait_for_session_row,
+    wait_until_profile,
 )
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
@@ -104,7 +105,9 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
-from codemie_test_harness.tests.utils.user_utils import UserUtils
+from codemie_test_harness.tests.utils.user_utils import (
+    UserUtils,
+)
 
 logger = setup_logger(__name__)
 
@@ -174,7 +177,10 @@ def gate_projects(
         member_id = gate_member_client.users.about_me().user_id
         for name in names:
             user_utils.assign_user_to_project(member_id, name)
-        wait_until_accessible(gate_member_client, names)
+        # A streak of reads cannot prove that no pod still caches the member without the
+        # projects; such a pod answers project_context_required for an enabled project.
+        assigned_at = time.monotonic()
+        wait_until_accessible(gate_member_client, names, changed_at=assigned_at)
         wait_until_ingest_ready(gate_member_client, {names[0]: "", names[1]: DISABLED})
         yield GateProjects(p_on=names[0], p_off=names[1])
     finally:
@@ -409,6 +415,10 @@ def ingest_cli_sessions(
             return
         user_utils.assign_user_to_project(user.user_id, project)
         members.add((user.user_id, project))
+        # Ingest checks the sender's projects against the user each pod caches by token: a pod
+        # that still caches the token without the project routes the session to its default
+        # project (project_origin default_project, not profile). No pod has a new token cached.
+        user.analytics_utils.client.refresh_token()
         wait_until_accessible(user.analytics_utils.client, [project])
 
     def _ingest(seeds: list[CliSessionSeed], project_name: str | None = None) -> None:
@@ -685,6 +695,15 @@ def _stranded_sender(provisioner: Provisioner, user_utils) -> ClassifiedSender:
         if project_name.lower() != sender.email.lower():
             user_utils.remove_user_from_project(sender.user_id, project_name)
     user_utils.update_admin_user(sender.user_id, user_type=EXTERNAL)
+    changed_at = time.monotonic()
+    # Ingest classifies the sender by its cached profile: a pod that still caches the regular
+    # user accepts the session (200) instead of answering 503 default_project_unavailable.
+    wait_until_profile(
+        sender.client,
+        lambda profile: profile["user_type"] == EXTERNAL,
+        "the external type of the stranded sender",
+        changed_at=changed_at,
+    )
     assert_that(
         [name.lower() for name in user_utils.get_user_project_names(sender.user_id)],
         equal_to([sender.email.lower()]),

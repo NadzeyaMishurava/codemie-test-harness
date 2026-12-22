@@ -25,6 +25,7 @@ from codemie_test_harness.tests.utils.auditor_write_check_utils import (
 )
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_utils import UserUtils
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 
 # ── Utility fixtures ──────────────────────────────────────────────────────────
@@ -48,16 +49,33 @@ def auditor_user_utils(auditor_client):
     return UserUtils(auditor_client)
 
 
-@pytest.fixture(scope="session")
-def auditor_write_check_utils(auditor_client):
-    """AuditorWriteCheckUtils wrapping the auditor client (write-denial assertions)."""
-    return AuditorWriteCheckUtils(auditor_client)
+def _delete_created_budgets(write_check_utils, client):
+    """Delete the budgets a regressed write denial let through."""
+    admin_budget_utils = AdminBudgetUtils(client)
+    for budget_id in write_check_utils.created_budget_ids:
+        admin_budget_utils.delete_budget_quietly(budget_id)
 
 
 @pytest.fixture(scope="session")
-def regular_write_check_utils(regular_client):
-    """AuditorWriteCheckUtils wrapping the regular client (write-denial baseline)."""
-    return AuditorWriteCheckUtils(regular_client)
+def auditor_write_check_utils(auditor_client, client):
+    """AuditorWriteCheckUtils wrapping the auditor client (write-denial assertions).
+
+    A budget the auditor managed to create is deleted when the session ends.
+    """
+    utils = AuditorWriteCheckUtils(auditor_client)
+    yield utils
+    _delete_created_budgets(utils, client)
+
+
+@pytest.fixture(scope="session")
+def regular_write_check_utils(regular_client, client):
+    """AuditorWriteCheckUtils wrapping the regular client (write-denial baseline).
+
+    A budget the regular user managed to create is deleted when the session ends.
+    """
+    utils = AuditorWriteCheckUtils(regular_client)
+    yield utils
+    _delete_created_budgets(utils, client)
 
 
 # ── Setup fixtures ───────────────────────────────────────────────────────────
@@ -94,7 +112,7 @@ def auditor_test_budget_id(client):
     when the session ends.
     """
     admin_budget_utils = AdminBudgetUtils(client)
-    budget_id = f"autotest-test-{uuid.uuid4().hex[:8]}"
+    budget_id = get_random_name()
     admin_budget_utils.create_budget(budget_id=budget_id, category="platform")
     yield budget_id
     admin_budget_utils.delete_budget_quietly(budget_id)

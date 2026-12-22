@@ -486,19 +486,6 @@ class UnifiedProjectBudgetModalPage(BasePage):
         return self
 
     @step
-    def get_budget_name_once_populated(self) -> str:
-        """Return the Name input value, waiting up to 10 s for the form to fill it.
-
-        Returns "" when the input stays empty, so a caller can tell an unfilled form from a
-        wrong value; a missing input still fails (the read waits for it).
-        """
-        try:
-            expect(self.budget_name_field).not_to_have_value("", timeout=10000)
-        except AssertionError:
-            pass  # still empty after the wait; the read below reports it
-        return self.budget_name_field.input_value()
-
-    @step
     def should_have_editable_budget_name(self):
         """Assert the Name input accepts typing (visible, enabled, not read-only)."""
         expect(self.budget_name_field).to_be_editable(timeout=5000)

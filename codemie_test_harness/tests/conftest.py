@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -27,7 +28,7 @@ from typing import List, Optional
 
 import pytest
 from filelock import FileLock, Timeout
-from hamcrest import assert_that, equal_to, has_item, not_none
+from hamcrest import assert_that, equal_to, has_item, is_not, not_none
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.assistant import (
     ToolKitDetails,
@@ -48,6 +49,9 @@ from codemie_sdk.models.integration import (
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode, Workflow
 from codemie_test_harness import capability_gate
 from codemie_test_harness.tests.utils.categories_utils import CategoriesUtils
+from codemie_test_harness.tests.utils.category_usage_utils import (
+    CategoryUsageSeeder,
+)
 from requests import HTTPError
 
 from codemie_test_harness.tests import (
@@ -56,6 +60,17 @@ from codemie_test_harness.tests import (
     TEST_USER,
     VERIFY_SSL,
     autotest_entity_prefix,
+)
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    ERROR_STATUS,
+    empty_answer_retry,
+    empty_message_history,
+    failed_attachment_only_turn_history,
+    failed_earlier_turn_history,
+    failed_turn_after_success_history,
+    failed_turn_history,
+    failed_variant_after_answer_history,
+    failed_variant_before_answer_history,
 )
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
@@ -226,6 +241,10 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.webhook_utils import WebhookUtils
 from codemie_test_harness.tests.utils.vendor_runtime_utils import VendorRuntimeUtils
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
+from codemie_test_harness.tests.utils.workspace_script_utils import (
+    parse_file_token,
+    upload_text_file,
+)
 from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     AssistantModel,
@@ -1046,6 +1065,23 @@ def hosted_temp_category(categories_utils):
             logger.warning(f"Failed to delete category {category_id}: {error}")
 
 
+@pytest.fixture
+def category_usage(
+    categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+):
+    """Categories created for the test and the items that use them; see ``CategoryUsageSeeder``.
+
+    After the test the items are unpublished and deleted, then the categories. Category creation
+    and deletion need an administrator, which the session client is; hosted apps belong to a
+    fresh plain user from ``hosted_people``, removed after this fixture's cleanup.
+    """
+    seeder = CategoryUsageSeeder(
+        categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+    )
+    yield seeder
+    seeder.cleanup()
+
+
 # Role fixtures. Each yields a LoggedInUser (email, password, user_id, client) of a fresh
 # user, created through keycloak_utils (local IdP or Keycloak, by domain) and deleted after
 # the test. A test that needs two users of one role takes the second_* fixture as well.
@@ -1307,12 +1343,15 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """
     uid = secrets.token_hex(4)
     with new_logged_in_user(
-        keycloak_utils, f"autotest_orphan_{uid}@email.com", admin=False
+        keycloak_utils,
+        f"autotest_orphan_{uid}@email.com",
+        admin=False,
+        test_budgets=False,
     ) as user:
         try:
             user_utils.update_admin_user(user.user_id, is_maintainer=True)
             UserUtils(user.client).wait_until_user_management_effective()
-            budget_id = f"autotest-orphan-{uid}"
+            budget_id = get_random_name()
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
             manual_budgets.track(budget_id)
         finally:
@@ -1388,7 +1427,9 @@ def _module_user_client(keycloak_utils, user_utils, label, **role):
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
             user_utils.update_admin_user(user.user_id, **role)
-            UserUtils(user.client).wait_until_user_management_effective()
+            UserUtils(user.client).wait_until_user_management_effective(
+                changed_at=time.monotonic()
+            )
         yield user.client
 
 
@@ -1625,6 +1666,13 @@ def cost_center_utils(client):
     return CostCenterUtils(client)
 
 
+@pytest.fixture(scope="session")
+def cost_center_creator(client):
+    """The harness account's profile: it creates the cost centers and projects of a test, so
+    its `user_id` is their `created_by` and its display name is their `created_by_name`."""
+    return client.users.about_me()
+
+
 @pytest.fixture(scope="function")
 def cost_center(cost_center_utils):
     """Factory fixture that creates a cost center and yields its id, with auto-cleanup.
@@ -1821,6 +1869,155 @@ def conversation_utils(client):
     return ConversationUtils(client)
 
 
+def _assert_seeded_turn_status(conversation_utils, conversation_id, history):
+    """Read the conversation back and check the seeded failed turn is stored as failed:
+    for each Assistant item seeded with ``ERROR_STATUS`` the turn holds a stored Assistant
+    item that carries it (a turn may hold several variants), and no User item carries it."""
+    stored = conversation_utils.get_conversation_by_id(conversation_id).history
+    stored_statuses = {}
+    for item in stored:
+        stored_statuses.setdefault((item.role, item.historyIndex), []).append(
+            item.status
+        )
+    for seeded in history:
+        statuses = stored_statuses[(seeded.role, seeded.historyIndex)]
+        if seeded.role == "Assistant" and seeded.status == ERROR_STATUS:
+            assert_that(
+                statuses,
+                has_item(ERROR_STATUS),
+                f"seeded Assistant turn {seeded.historyIndex} must be stored as failed",
+            )
+        elif seeded.role == "User":
+            assert_that(
+                statuses,
+                is_not(has_item(ERROR_STATUS)),
+                f"User item {seeded.historyIndex} must not be stored as failed",
+            )
+
+
+@pytest.fixture
+def seed_conversation_history(assistant, conversation_utils):
+    """Factory ``(history_builder) -> (assistant, conversation id, texts)``: a new
+    conversation whose stored history is ``history_builder(texts)``, written through the
+    history upsert (no LLM call), plus the assistant it belongs to.
+
+    A history that holds a turn with status ``error`` is read back after the upsert, and
+    the seed fails when that turn is not stored as failed.
+    The assistant is created once, on the first call, and every conversation seeded in the
+    same test belongs to it: the ``assistant`` factory deletes only the last assistant it
+    created, so one per call would leak the earlier ones.
+    Each conversation is deleted after the test, also when it fails.
+    """
+    created_ids = []
+    seeded_assistant = []
+
+    def _seed(history_builder):
+        if not seeded_assistant:
+            seeded_assistant.append(assistant())
+        assistant_obj = seeded_assistant[0]
+        texts = empty_answer_retry()
+        conversation_id = f"test_conv_{get_random_name()}"
+        created_ids.append(conversation_id)
+        history = history_builder(texts)
+        conversation_utils.upsert_history(
+            conversation_id, history, assistant_id=assistant_obj.id
+        )
+        if any(item.status == ERROR_STATUS for item in history):
+            _assert_seeded_turn_status(conversation_utils, conversation_id, history)
+        return assistant_obj, conversation_id, texts
+
+    yield _seed
+
+    for conversation_id in created_ids:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
+            )
+
+
+@pytest.fixture
+def failed_empty_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn failed with an empty answer, plus the assistant.
+
+    The turn is written through the history upsert (no LLM call): a User message and an
+    Assistant message with the empty-answer text and status ``error``, both at history
+    index 0. The conversation is deleted after the test, also when it fails.
+    """
+    return seed_conversation_history(failed_turn_history)
+
+
+@pytest.fixture
+def failed_turn_after_success_conversation(seed_conversation_history):
+    """A conversation with a successful turn at history index 0 and a failed empty-answer
+    turn (status ``error``) at index 1, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``; the earlier turn's texts are in the third item."""
+    return seed_conversation_history(failed_turn_after_success_history)
+
+
+@pytest.fixture
+def failed_earlier_turn_conversation(seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and a failed
+    empty-answer turn (status ``error``) at index 1 between them, plus the assistant. Same
+    shape as ``failed_empty_answer_conversation``; the later turn's texts are
+    ``later_question`` and ``later_answer``."""
+    return seed_conversation_history(failed_earlier_turn_history)
+
+
+@pytest.fixture
+def failed_variant_after_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    the answer ``earlier_answer``, then a failed empty-answer variant (status ``error``),
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_after_answer_history)
+
+
+@pytest.fixture
+def failed_variant_before_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    a failed empty-answer variant (status ``error``), then the answer ``earlier_answer``,
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_before_answer_history)
+
+
+# Fixed so every run overwrites one stored file: uploads cannot be deleted.
+RETRY_ATTACHMENT_FILE_NAME = "autotest-retry-attachment.txt"
+
+
+@pytest.fixture
+def failed_attachment_only_turn_conversation(client, seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and, between them,
+    a failed empty-answer turn whose question is an uploaded text file and no text, plus
+    the assistant and the file's name: ``(assistant, conversation id, texts, file name)``.
+
+    The backend has no delete route for uploaded files, so the file cannot be cleaned up.
+    It is uploaded under one fixed name, ``RETRY_ATTACHMENT_FILE_NAME``: the file
+    reference encodes the owner and the name, so every run overwrites the same stored
+    file and each test user keeps exactly one. The conversation is deleted after the
+    test, also when it fails.
+    """
+    file_reference = upload_text_file(
+        client, RETRY_ATTACHMENT_FILE_NAME, "attachment for a retried turn"
+    )
+    # The name the chat shows on the file chip is the one the reference carries.
+    _mime_type, _owner, file_name = parse_file_token(file_reference)
+    assistant_obj, conversation_id, texts = seed_conversation_history(
+        lambda seeded_texts: failed_attachment_only_turn_history(
+            seeded_texts, file_reference
+        )
+    )
+    return assistant_obj, conversation_id, texts, file_name
+
+
+@pytest.fixture
+def empty_message_conversation(seed_conversation_history):
+    """A conversation whose only turn has an Assistant message that is an empty string
+    and no stored status, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(empty_message_history)
+
+
 @pytest.fixture(scope="session")
 def skill_utils(client):
     """Skill utilities fixture."""
@@ -1878,6 +2075,18 @@ def gitlab_integration(
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture(scope="session")
+def gitlab_repo_link():
+    """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def gitlab_server_url():
+    """Scheme and host of the GitLab server the `gitlab_integration` points at, without a trailing slash."""
+    return CredentialsManager.get_parameter("GITLAB_URL").rstrip("/")
 
 
 @pytest.fixture(scope="session")
@@ -3377,7 +3586,7 @@ def pytest_sessionfinish(session):
     missed. Every call is independently wrapped so one failure doesn't
     block the rest.
 
-    Assistants/datasources/workflows/integrations/projects are all scoped
+    Assistants/datasources/workflows/integrations/projects/MCP configs/budgets are all scoped
     to entities whose name contains THIS session's own random prefix
     (autotest_entity_prefix), so they can never touch another
     concurrently-running session's in-progress data — the project sweep
@@ -3475,6 +3684,12 @@ def pytest_sessionfinish(session):
 
     if has_full_platform:
         try:
+            # After the asset and project sweeps: a config an asset still links answers 409.
+            cleanup_utils.delete_mcp_configs(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up MCP configs: {e}")
+
+        try:
             cleanup_utils.delete_providers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup providers: {e}")
@@ -3483,6 +3698,11 @@ def pytest_sessionfinish(session):
             cleanup_utils.delete_cost_centers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup cost centers: {e}")
+
+        try:
+            cleanup_utils.delete_test_budgets(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up budgets: {e}")
 
     logger.info("Session cleanup completed.")
 

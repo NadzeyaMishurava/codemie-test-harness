@@ -16,6 +16,8 @@
 
 from dataclasses import dataclass
 
+import pytest
+
 from codemie_test_harness.tests.test_data.workspace_script_test_data import JIRA_TOOL
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
@@ -101,3 +103,95 @@ OWNER_INTEGRATION_RAW_MESSAGE = "runs under the workflow author's integration ("
 # for a slow runner and the closing animation.
 OWNER_INTEGRATION_TOAST_MIN_OPEN_MS = 6_500
 OWNER_INTEGRATION_TOAST_MAX_OPEN_MS = 11_000
+
+
+# Conversation starters field of the workflow forms (WorkflowConversationStartersField.tsx,
+# workflowSchema.ts) and the refusal shown when a user without WRITE saves a workflow.
+MAX_UI_CONVERSATION_STARTERS = 4
+CONVERSATION_STARTERS_HINT = "These will appear as suggestions to the user when they start a new chat with this workflow."
+CONVERSATION_STARTERS_LIMIT_NOTE = "You can add up to 4 conversation starters."
+BLANK_CONVERSATION_STARTERS_NOTE = "Empty conversation starters are not saved."
+CONVERSATION_STARTER_TOO_LONG_ERROR = (
+    "Conversation starter must be at most 200 characters"
+)
+TOO_LONG_CONVERSATION_STARTER = "a" * 201
+# The Configure form of the workflow details page saves without running the form validation:
+# a starter over 200 characters shows the inline error and is still sent, and the backend's
+# 422 opens error toasts (WorkflowExecutionConfigForm.tsx; the Edit page validates first).
+CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG = (
+    "known bug: workflow-configure-form-sends-a-save-its-validation-refuses"
+)
+WORKFLOW_UPDATE_ACCESS_DENIED_ERROR = (
+    "Access denied: You do not have the necessary permissions to update this entity."
+)
+NON_WRITER_STARTER_EDIT = "Non-writer edit"
+
+
+@dataclass
+class WorkflowStartersUiData:
+    """Per-run name, description, start hint and starters of a workflow seeded for UI tests."""
+
+    name: str
+    description: str
+    start_hint: str
+    starters: list[str]
+
+
+class WorkflowStartersUiDataFactory:
+    """Factory producing unique workflow data and starter strings for starters UI tests."""
+
+    @staticmethod
+    def starters(label: str, count: int) -> list[str]:
+        suffix = get_random_name()
+        return [f"{label} starter {index} {suffix}" for index in range(1, count + 1)]
+
+    @staticmethod
+    def create(starters_count: int = 3) -> WorkflowStartersUiData:
+        suffix = get_random_name()
+        return WorkflowStartersUiData(
+            name=get_random_name(),
+            description=f"Workflow with conversation starters {suffix}",
+            start_hint=f"Start hint {suffix}",
+            starters=WorkflowStartersUiDataFactory.starters("Seeded", starters_count),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Uses label on a global (marketplace) workflow card
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class WorkflowUsesLabelScenario:
+    """How often the test account runs a published workflow and what its card shows.
+
+    ``unique_users`` is the count the card renders: every run here is by the same
+    account, which counts once. ``caption`` is the visible text of the uses label,
+    ``exact_label`` its aria-label and tooltip.
+    """
+
+    executions: int
+    unique_users: int
+    caption: str
+    exact_label: str
+
+
+WORKFLOW_USES_LABEL_SCENARIOS = [
+    pytest.param(
+        WorkflowUsesLabelScenario(
+            executions=0, unique_users=0, caption="0 uses", exact_label="0 total uses"
+        ),
+        id="zero-uses",
+    ),
+    pytest.param(
+        WorkflowUsesLabelScenario(
+            executions=1, unique_users=1, caption="1 use", exact_label="1 total use"
+        ),
+        id="one-use",
+    ),
+]
+
+# A count the stand cannot reach: the marketplace list response is rewritten to serve it
+COMPACT_USES_COUNT = 1200
+COMPACT_USES_CAPTION = "1.2K uses"
+COMPACT_USES_EXACT_LABEL = "1,200 total uses"

@@ -27,6 +27,9 @@ from codemie_test_harness.tests.ui.pageobject.components.headroom_settings impor
     HeadroomSettings,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
+from codemie_test_harness.tests.ui.pageobject.workflows.conversation_starters_field import (
+    ConversationStartersField,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
     expect_runtime_validation_hint,
 )
@@ -174,6 +177,17 @@ class WorkflowConfigPanel:
         return self.page.get_by_role("alert").filter(
             has_text="You can select maximum 3 categories"
         )
+
+    # ------ Start Hint and Conversation Starters (in Basic Tab) ------
+    @property
+    def start_hint_textarea(self) -> Locator:
+        """Start Hint textarea (GeneralConfigTab.tsx, id=start_hint)."""
+        return self.config_panel.locator("#start_hint")
+
+    @property
+    def conversation_starters(self) -> ConversationStartersField:
+        """Conversation starters field of the Basic tab."""
+        return ConversationStartersField(self.page, self.config_panel)
 
     # ------ YAML Configuration Elements (in YAML Tab) ------
     @property
@@ -331,6 +345,21 @@ class WorkflowConfigPanel:
     def retry_max_attempts_input(self) -> Locator:
         """Workflow-level 'Max Attempts' input of the Retry Policy accordion."""
         return self.config_panel.locator("#retry_policy_max_attempts")
+
+    @property
+    def retry_initial_interval_input(self) -> Locator:
+        """Workflow-level 'Initial Interval (sec)' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_initial_interval")
+
+    @property
+    def retry_max_interval_input(self) -> Locator:
+        """Workflow-level 'Max Interval (sec)' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_max_interval")
+
+    @property
+    def retry_backoff_factor_input(self) -> Locator:
+        """Workflow-level 'Backoff Factor' input of the Retry Policy accordion."""
+        return self.config_panel.locator("#retry_policy_backoff_factor")
 
     # ------ Footer Buttons (in Config Panel) ------
     @property
@@ -701,6 +730,37 @@ class WorkflowConfigPanel:
         return self
 
     @step
+    def clear_retry_max_attempts_with_backspace(self):
+        """Clear the workflow-level Max Attempts the way a user does: focus the input,
+        move the caret to the end and press Backspace until the saved value is gone."""
+        value = self.retry_max_attempts_input.input_value()
+        self.retry_max_attempts_input.focus()
+        self.retry_max_attempts_input.press("End")
+        for _ in value:
+            self.retry_max_attempts_input.press("Backspace")
+        return self
+
+    @step
+    def should_have_retry_max_attempts_empty(self, placeholder: int):
+        """Verify the workflow-level Max Attempts input is empty and shows ``placeholder``."""
+        expect(self.retry_max_attempts_input).to_have_value("")
+        expect(self.retry_max_attempts_input).to_have_attribute(
+            "placeholder", str(placeholder)
+        )
+        return self
+
+    @step
+    def should_have_retry_interval_settings(
+        self, initial_interval: int, max_interval: int, backoff_factor: int
+    ):
+        """Verify the workflow-level Initial Interval, Max Interval and Backoff Factor
+        inputs show the given values."""
+        expect(self.retry_initial_interval_input).to_have_value(str(initial_interval))
+        expect(self.retry_max_interval_input).to_have_value(str(max_interval))
+        expect(self.retry_backoff_factor_input).to_have_value(str(backoff_factor))
+        return self
+
+    @step
     def select_workflow_save_validation(self, label: str):
         """Choose a workflow-level 'Save validation' option."""
         self.workflow_save_validation_select.click()
@@ -712,6 +772,15 @@ class WorkflowConfigPanel:
         """Save the panel and wait for its confirmation; the panel closes."""
         self.save_button.click()
         Toast(self.page).should_show("Workflow configuration has been saved", ("info",))
+        self.wait_for_closed()
+
+    @step
+    def save_basic_configuration(self):
+        """Save the Basic tab; it shows no toast and only closes the panel.
+
+        The change is stored by the edit page's own Save afterwards.
+        """
+        self.save_button.click()
         self.wait_for_closed()
 
     # ------ Footer Button Actions ------
@@ -773,6 +842,11 @@ class WorkflowConfigPanel:
     def should_have_description_field_value(self, expected_value: str):
         """Verify that the description field has the expected value."""
         expect(self.description_textarea).to_have_value(expected_value)
+
+    @step
+    def should_have_start_hint_value(self, expected_value: str):
+        """Verify that the Start Hint box holds the expected text."""
+        expect(self.start_hint_textarea).to_have_value(expected_value)
 
     @step
     def should_have_empty_description_field(self):

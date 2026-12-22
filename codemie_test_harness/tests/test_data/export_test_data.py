@@ -44,3 +44,7 @@ TRANSFORM_NODE_CONFIG = {
         {"output_field": "greeting", "type": "constant", "value": "hello"},
     ],
 }
+
+# Conversation starters of a workflow the export carries in spec.conversation_starters, in order
+# (null in the spec when the workflow has none).
+EXPORT_CONVERSATION_STARTERS = ["Summarize release notes", "Draft a test plan"]

@@ -198,3 +198,18 @@ class MissingIntegrationsValidationDialog:
         self.should_display_tool_entry()
         self.should_have_all_action_buttons()
         return self
+
+    @step
+    def should_list_missing_toolkit_tool(self, credential_type: str, tool_label: str):
+        """Verify the dialog lists a tool under a missing integration of the given type.
+
+        Args:
+            credential_type: The integration type named after "Integration Type:" (e.g. "Git")
+            tool_label: The label of the tool that needs the integration
+        """
+        expect(self.integration_type_section).to_be_visible()
+        expect(
+            self.dialog.get_by_text(credential_type, exact=True).first
+        ).to_be_visible()
+        expect(self.dialog.get_by_text(tool_label, exact=True)).to_be_visible()
+        return self

@@ -124,7 +124,10 @@ class WorkflowUtils(BaseUtils):
         project=None,
         categories=None,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
+        """Create a workflow; ``conversation_starters=None`` sends no starters (stored as [])."""
         workflow_name = get_random_name() if not workflow_name else workflow_name
 
         request = WorkflowCreateRequest(
@@ -136,6 +139,8 @@ class WorkflowUtils(BaseUtils):
             shared=shared,
             categories=categories or [],
             icon_url=icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
 
         response = self.client.workflows.create_workflow(request)
@@ -152,6 +157,8 @@ class WorkflowUtils(BaseUtils):
         project_name=None,
         categories=None,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
         """
         Sends request to workflow creation endpoint and waits for workflow created.
@@ -165,6 +172,8 @@ class WorkflowUtils(BaseUtils):
             project_name,
             categories,
             icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
 
         return wait_for_entity(
@@ -572,11 +581,16 @@ class WorkflowUtils(BaseUtils):
         categories=None,
         wait=True,
         icon_url=None,
+        start_hint=None,
+        conversation_starters=None,
     ):
         """Update a workflow; ``categories=None`` leaves the stored categories untouched.
 
         ``icon_url=None`` omits the field from the request and ``icon_url=""`` clears the
         icon; a test that keeps an icon passes the stored ``icon_url`` again.
+
+        ``start_hint=None`` omits the start hint from the request. ``conversation_starters=None``
+        omits the starters, which keeps the stored ones; ``[]`` clears them.
 
         With ``wait=False`` it returns the update response at once, without waiting for
         the workflow list to show the change.
@@ -591,6 +605,8 @@ class WorkflowUtils(BaseUtils):
             shared=shared if shared else workflow.shared,
             categories=categories,
             icon_url=icon_url,
+            start_hint=start_hint,
+            conversation_starters=conversation_starters,
         )
         response = self.send_update_workflow_request(workflow.id, request=request)
         if not wait:
@@ -722,6 +738,14 @@ class WorkflowUtils(BaseUtils):
             template = file.read()
 
         return template.format(**values) if values else template
+
+    def delete_workflow_keeping_conversations(self, workflow_id: str):
+        """Delete only the workflow, leaving its conversations in place.
+
+        ``delete_workflow`` removes the caller's conversations of the workflow first; a test
+        that checks how an existing chat loads after its workflow is gone uses this instead.
+        """
+        return self.client.workflows.delete(workflow_id)
 
     def delete_workflow(self, workflow):
         try:
@@ -1231,6 +1255,31 @@ class WorkflowUtils(BaseUtils):
             f"Reading execution {execution_id} returned HTTP {response.status_code}: {response.text}"
         )
         return response.json().get("tokens_usage") or {}
+
+    def get_workflow_unique_users_count(self, workflow_id: str) -> int:
+        """The workflow's ``unique_users_count`` as ``GET /v1/workflows/id/{id}`` returns it."""
+        count = self.client.workflows.get(workflow_id).unique_users_count
+        assert count is not None, (
+            f"Workflow {workflow_id} response carries no unique_users_count"
+        )
+        return count
+
+    def wait_for_unique_users_count(
+        self, workflow_id: str, expected: int, timeout: int = 60
+    ) -> None:
+        """Wait until a published workflow's ``unique_users_count`` equals ``expected``.
+
+        The backend recomputes the count in a background task after each execution of a
+        global workflow, so it can lag the execution by a moment.
+        """
+        deadline = time.monotonic() + timeout
+        actual = self.get_workflow_unique_users_count(workflow_id)
+        while actual != expected and time.monotonic() < deadline:
+            sleep(2)
+            actual = self.get_workflow_unique_users_count(workflow_id)
+        assert actual == expected, (
+            f"Workflow {workflow_id} unique_users_count is {actual}, expected {expected} within {timeout}s"
+        )
 
     def wait_for_execution_to_stop(
         self,
