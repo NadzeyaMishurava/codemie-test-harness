@@ -18,6 +18,8 @@ The assertions use structure and sums, never prices: the price of a call reaches
 later and differs between stands.
 """
 
+from time import sleep
+
 import pytest
 from codemie_sdk.models.workflow_state import WorkflowExecutionStatusEnum
 from hamcrest import (
@@ -55,33 +57,75 @@ USAGE_RECORD_FIELDS = (
 @pytest.mark.workflow
 @pytest.mark.api
 @pytest.mark.requires_capability("subWorkflowNode")
+@pytest.mark.timeout(1200)
+@pytest.mark.parametrize(
+    "nested",
+    [False, True],
+    ids=["direct_child", "nested_child"],
+)
 def test_parent_usage_rolls_up_the_finished_sub_workflow(
-    workflow_utils, yaml_workflow, default_llm
+    workflow_utils, yaml_workflow, default_llm, nested
 ):
-    child = yaml_workflow(agent_workflow(default_llm.base_name))
-    parent = yaml_workflow(parent_with_child_workflow(default_llm.base_name, child.id))
+    """Finished descendants contribute exactly once to the parent usage."""
+    model = default_llm.base_name
+    leaf = yaml_workflow(agent_workflow(model))
+
+    child = (
+        yaml_workflow(parent_with_child_workflow(model, leaf.id)) if nested else leaf
+    )
+    parent = yaml_workflow(parent_with_child_workflow(model, child.id))
 
     execution_id = workflow_utils.start_run(parent.id, user_input="run the parent")
-    # The report step waits for missing prices before it reads the usage, so it starts late.
     output = workflow_utils.wait_for_state_status(
         parent.id,
         execution_id,
         "report",
         WorkflowExecutionStatusEnum.SUCCEEDED,
-        timeout=SUB_WORKFLOW_REPORT_TIMEOUT,
+        timeout=SUB_WORKFLOW_REPORT_TIMEOUT * (2 if nested else 1),
     )
 
     report = parse_report(output)
-    child_calls = [
-        int(calls) for calls in report["child_llm_calls"].split(",") if calls
-    ]
-    assert_that(len(child_calls), equal_to(1))
-    assert_that(child_calls[0], greater_than(0))
     assert_that(report["children_complete"], equal_to("True"))
-    assert_that(
-        int(report["total_llm_calls"]),
-        equal_to(int(report["own_llm_calls"]) + sum(child_calls)),
-    )
+
+    for field in ("llm_calls", "input_tokens", "output_tokens"):
+        child_values = [
+            int(value) for value in report[f"child_{field}"].split(",") if value
+        ]
+        assert_that(len(child_values), equal_to(1))
+        assert_that(child_values[0], greater_than(0))
+        assert_that(
+            int(report[f"total_{field}"]),
+            equal_to(int(report[f"own_{field}"]) + sum(child_values)),
+        )
+
+    if nested:
+        child_calls = int(report["child_llm_calls"].rstrip(","))
+        assert_that(child_calls, greater_than(1))
+
+        child_execution = workflow_utils.get_first_execution(child)
+        child_output = workflow_utils.wait_for_state_status(
+            child.id,
+            child_execution.execution_id,
+            "report",
+            WorkflowExecutionStatusEnum.SUCCEEDED,
+            timeout=SUB_WORKFLOW_REPORT_TIMEOUT,
+        )
+        child_report = parse_report(child_output)
+
+        assert_that(child_report["children_complete"], equal_to("True"))
+
+        for field in ("llm_calls", "input_tokens", "output_tokens"):
+            leaf_values = [
+                int(value)
+                for value in child_report[f"child_{field}"].split(",")
+                if value
+            ]
+            assert_that(len(leaf_values), equal_to(1))
+            assert_that(leaf_values[0], greater_than(0))
+            assert_that(
+                int(child_report[f"total_{field}"]),
+                equal_to(int(child_report[f"own_{field}"]) + sum(leaf_values)),
+            )
 
 
 # TC-026 coverage: steps 1-3
@@ -110,10 +154,11 @@ def test_workflow_without_the_key_runs_and_keeps_its_usage_record(
 # TC-022 coverage: step 3
 @pytest.mark.workflow
 @pytest.mark.api
+@pytest.mark.timeout(600)
 def test_settled_cost_leaves_no_pending_model_line(
     workflow_utils, yaml_workflow, default_llm
 ):
-    """Once the total cost is final, no per-model line may still be pending unless it says it is partial.
+    """Verify final cost consistency and stability across repeated detail reads.
 
     On a stand that prices calls late, the total settles after the run; the model lines must
     follow it, or ``breakdown_partial`` must say the breakdown is partial.
@@ -123,18 +168,50 @@ def test_settled_cost_leaves_no_pending_model_line(
     execution = workflow_utils.get_first_execution(workflow)
 
     record = workflow_utils.wait_until_cost_not_pending(
-        workflow.id, execution.execution_id
+        workflow.id, execution.execution_id, timeout=420
     )
 
     if record["money_spent_pending"]:
         pytest.fail(
             "precondition not met: the total cost was still pending at the end of the wait"
         )
-    pending_lines = [
-        m for m in record.get("models") or [] if m.get("money_spent_pending")
-    ]
+
+    if record["money_spent_unavailable"]:
+        pytest.skip("Cost is unavailable; final cost consistency cannot be verified")
+
+    models = record["models"]
+    assert_that(len(models), greater_than(0))
+
+    pending_lines = [model for model in models if model["money_spent_pending"]]
     assert_that(
-        pending_lines == [] or record.get("breakdown_partial") is True,
+        pending_lines == [] or record["breakdown_partial"] is True,
         is_(True),
         f"model lines still pending after the total settled: {pending_lines}",
     )
+
+    if not record["breakdown_partial"]:
+        assert record["money_spent"] == pytest.approx(
+            sum(model["money_spent"] for model in models),
+            rel=1e-6,
+            abs=1e-9,
+        )
+
+    stable_fields = USAGE_RECORD_FIELDS + (
+        "llm_calls",
+        "tool_calls",
+        "total_tokens",
+        "cached_tokens",
+        "cache_creation_tokens",
+    )
+
+    for _ in range(2):
+        sleep(10)
+        reopened = workflow_utils.get_execution_usage_record(
+            workflow.id, execution.execution_id
+        )
+        for field in stable_fields:
+            assert_that(
+                reopened[field],
+                equal_to(record[field]),
+                f"{field} changed after cost settlement",
+            )

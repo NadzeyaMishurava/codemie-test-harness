@@ -59,6 +59,16 @@ ROLL_UP_TEMPLATE = PAIR_SEPARATOR.join(
         "child_llm_calls={% for child in "
         + USAGE
         + ".children %}{{ child.llm_calls }},{% endfor %}",
+        "total_input_tokens={{ " + USAGE + ".input_tokens }}",
+        "own_input_tokens={{ " + USAGE + ".own.input_tokens }}",
+        "child_input_tokens={% for child in "
+        + USAGE
+        + ".children %}{{ child.input_tokens }},{% endfor %}",
+        "total_output_tokens={{ " + USAGE + ".output_tokens }}",
+        "own_output_tokens={{ " + USAGE + ".own.output_tokens }}",
+        "child_output_tokens={% for child in "
+        + USAGE
+        + ".children %}{{ child.output_tokens }},{% endfor %}",
         "children_complete={{ " + USAGE + ".children_complete }}",
     ]
 )
