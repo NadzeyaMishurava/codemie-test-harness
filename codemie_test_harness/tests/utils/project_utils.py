@@ -14,17 +14,23 @@
 
 """Utility functions for project management tests."""
 
+import inspect
 import json
 import logging
 import time
+from functools import cache
 from typing import Callable, List, Optional
 from uuid import UUID
 
+import pytest
+import requests
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
+from codemie_sdk.services.project import ProjectService
 from codemie_sdk.models.project import (
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
+    BulkSetDefaultResponse,
     CsvImportValidationResponse,
     PaginatedProjectListResponse,
     ProjectAllowedModelsResponse,
@@ -46,6 +52,28 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 _BUDGET_SPENDING_POLL_INTERVAL = 10
 _USERS_PER_PAGE = 100
 logger = logging.getLogger(__name__)
+
+
+@cache
+def sdk_lists_projects_by_ai_attribution() -> bool:
+    """Whether the installed SDK's `list_projects` accepts the `cli_analytics_enabled` filter.
+
+    Read once from the signature, so a test that needs the filter is skipped on an SDK release
+    that predates it and runs unchanged as soon as the installed SDK has the parameter."""
+    return (
+        "cli_analytics_enabled"
+        in inspect.signature(ProjectService.list_projects).parameters
+    )
+
+
+# Marker for the tests that send the `cli_analytics_enabled` list filter through the SDK.
+requires_ai_attribution_list_filter = pytest.mark.skipif(
+    not sdk_lists_projects_by_ai_attribution(),
+    reason=(
+        "installed codemie-sdk-python's list_projects has no cli_analytics_enabled; "
+        "needs the SDK release that includes it"
+    ),
+)
 
 
 class ProjectUtils(BaseUtils):
@@ -94,6 +122,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -108,15 +137,23 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution (CLI analytics)
+                setting matches; the setting is visible to the caller only for the projects in
+                their scope. None sends no filter
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids parameter.
-        optional_filters = (
-            {"cost_center_ids": cost_center_ids} if cost_center_ids else {}
-        )
+        # release that predates the cost_center_ids and cli_analytics_enabled parameters.
+        optional_filters = {
+            **({"cost_center_ids": cost_center_ids} if cost_center_ids else {}),
+            **(
+                {"cli_analytics_enabled": cli_analytics_enabled}
+                if cli_analytics_enabled is not None
+                else {}
+            ),
+        }
         return self.client.projects.list_projects(
             search=search,
             page=page,
@@ -139,8 +176,15 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
+        max_pages: Optional[int] = None,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
+
+        The walk is uncapped by default. A stand-wide list (thousands of projects on a shared
+        stand) takes one request per page, so a test that must stay fast scopes the call with
+        `search` or a filter and passes `max_pages` to fail fast instead of outlasting its
+        timeout.
 
         Args:
             search: Optional search string to filter projects by name
@@ -152,9 +196,15 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution setting matches
+            max_pages: Most pages the walk may request before it fails (None = no cap)
 
         Returns:
             All matching projects, collected across every page
+
+        Raises:
+            AssertionError: `max_pages` is given and the list needs more pages; the message
+                names the total the stand reported
         """
         page = 0
         all_projects: List[ProjectListItem] = []
@@ -169,11 +219,21 @@ class ProjectUtils(BaseUtils):
                 sort_by=sort_by,
                 sort_order=sort_order,
                 cost_center_ids=cost_center_ids,
+                cli_analytics_enabled=cli_analytics_enabled,
             )
             all_projects.extend(response.data)
-            if len(all_projects) >= response.pagination.total:
+            # An empty page ends the walk too: a total larger than the rows that exist would
+            # otherwise page forever.
+            if not response.data or len(all_projects) >= response.pagination.total:
                 break
             page += 1
+            if max_pages is not None and page >= max_pages:
+                raise AssertionError(
+                    f"list_all_projects needs more than {max_pages} pages of {per_page} "
+                    f"(total={response.pagination.total}, search={search!r}, "
+                    f"cli_analytics_enabled={cli_analytics_enabled!r}): scope the call "
+                    "or pass a larger max_pages"
+                )
         return all_projects
 
     def _project_category_budget(
@@ -398,17 +458,36 @@ class ProjectUtils(BaseUtils):
         Returns:
             ProjectUpdateResponse with updated project details
         """
-        return self.client.projects.update_project(
-            project_name=project_name,
-            name=name,
-            description=description,
-            clear_description=clear_description,
-            cost_center_id=cost_center_id,
-            clear_cost_center=clear_cost_center,
-            display_name=display_name,
-            chargeback_attribution=chargeback_attribution,
-            cli_analytics_enabled=cli_analytics_enabled,
-        )
+        try:
+            return self.client.projects.update_project(
+                project_name=project_name,
+                name=name,
+                description=description,
+                clear_description=clear_description,
+                cost_center_id=cost_center_id,
+                clear_cost_center=clear_cost_center,
+                display_name=display_name,
+                chargeback_attribution=chargeback_attribution,
+                cli_analytics_enabled=cli_analytics_enabled,
+            )
+        except requests.HTTPError as error:
+            message = self._error_message(error)
+            if not message:
+                raise
+            raise requests.HTTPError(
+                f"{error} - {message}", response=error.response
+            ) from error
+
+    @staticmethod
+    def _error_message(error: requests.HTTPError) -> Optional[str]:
+        """The message text of the API error body ({"error": {"message": ...}}), or None."""
+        try:
+            body = error.response.json()
+        except (AttributeError, ValueError):
+            return None
+        detail = body.get("error") if isinstance(body, dict) else None
+        message = detail.get("message") if isinstance(detail, dict) else None
+        return message if isinstance(message, str) and message else None
 
     def set_default_model(
         self, project_name: str, default_model: str
@@ -433,6 +512,22 @@ class ProjectUtils(BaseUtils):
     def reset_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
         """Remove the project's model restriction and default model."""
         return self.client.projects.reset_allowed_models(project_name)
+
+    def set_user_model_override(
+        self,
+        project_name: str,
+        user_id: str,
+        allowed_models: list[str],
+        default_model: Optional[str] = None,
+    ):
+        """Set (replace) the models one project member may use."""
+        return self.client.projects.set_user_model_override(
+            project_name, user_id, allowed_models, default_model
+        )
+
+    def delete_user_model_override(self, project_name: str, user_id: str) -> None:
+        """Remove the model override of one project member."""
+        self.client.projects.delete_user_model_override(project_name, user_id)
 
     def delete_project_with_all_members(self, project_name: str) -> None:
         """Remove every member, then delete the project.
@@ -466,6 +561,14 @@ class ProjectUtils(BaseUtils):
             project_name=project_name,
             user_id=user_id,
             is_project_admin=is_project_admin,
+        )
+
+    def set_default_for_members(
+        self, project_name: str, user_ids: List[str]
+    ) -> BulkSetDefaultResponse:
+        """Make the project the default project of these members (project admin route)."""
+        return self.client.projects.set_default_for_members(
+            project_name=project_name, user_ids=user_ids
         )
 
     def transfer_ownership(
@@ -635,11 +738,24 @@ class ProjectUtils(BaseUtils):
             get_name=lambda a: a.name,
             project_name=project_name,
         )
+
+        def _fetch_workflows(per_page):
+            # Same split as assistants: a workflow published to the marketplace is
+            # returned only with scope="marketplace", and the project still counts it,
+            # so DELETE /v1/projects/{name} 409s while it remains.
+            by_id = {}
+            for scope in (None, "marketplace"):
+                for w in self.client.workflows.list_page(
+                    filters={"project": [project_name]},
+                    scope=scope,
+                    per_page=per_page,
+                ).data:
+                    by_id[w.id] = w
+            return list(by_id.values())
+
         self._delete_matching(
             "workflow",
-            lambda per_page: self.client.workflows.list(
-                filters={"project": [project_name]}, per_page=per_page
-            ),
+            _fetch_workflows,
             lambda w: self.client.workflows.delete(workflow_id=w.id),
             get_id=lambda w: w.id,
             get_name=lambda w: w.name,

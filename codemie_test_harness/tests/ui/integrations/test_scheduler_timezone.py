@@ -110,7 +110,7 @@ def test_scheduler_form_shows_timezone_field_and_allows_selection(
     1. Navigate to create project integration page.
     2. Select Scheduler credential type.
     3. Assert timezone autocomplete field is visible (field presence — AC-5).
-    4. Fill timezone 'Asia/Tokyo', schedule, alias, resource_type, resource_id.
+    4. Fill timezone 'Asia/Tokyo', schedule, alias, resource_type; search and select the resource.
     5. Assert chosen timezone shows UTC offset in the input field (AC-1, AC-2, AC-3).
     6. Submit form.
     7. Assert success toast appears.
@@ -142,7 +142,7 @@ def test_scheduler_form_shows_timezone_field_and_allows_selection(
     create_page.fill_schedule(cron_schedule)
     create_page.fill_timezone(timezone)
     create_page.select_resource_type("Assistant")
-    create_page.fill_resource_id(resource_assistant.id)
+    create_page.search_and_select_resource(resource_assistant.name)
 
     # Assert — selected timezone shows UTC offset suffix
     create_page.should_have_timezone_value(timezone, with_offset=True)

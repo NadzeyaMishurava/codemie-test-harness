@@ -124,6 +124,12 @@ def roles_world(
 
 
 @pytest.fixture
+def project_flag_admin(client):
+    """Raw project reads and `cli_analytics_enabled` writes as the harness account (global admin)."""
+    return ProjectFlagUtils(client)
+
+
+@pytest.fixture
 def role_api(request, roles_world, project_utils):
     """Raw project calls as the role named by the indirect parameter. The auditor comes from
     `verified_auditor_client` (freshly provisioned for this module). Projects the role created in the

@@ -19,6 +19,7 @@ Opened by clicking a member's budget allocation button in the Project members ta
 
 import re
 
+from hamcrest import assert_that, less_than, less_than_or_equal_to
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -84,6 +85,10 @@ class MemberBudgetOverrideModalPage(BasePage):
         """Note listing the categories that return to the project allocation on save."""
         return self.dialog.get_by_text(RESETS_ON_SAVE_NOTE_PATTERN)
 
+    def category_hard_limit_input(self, category: str):
+        """Hard limit input of one budget category (``platform``, ``cli`` or ``premium_models``)."""
+        return self.dialog.locator(f"[id='{category}-max-budget']")
+
     def category_card(self, label: str):
         """One category's card (e.g. 'Platform', 'CLI'), resolved from its heading.
 
@@ -91,6 +96,10 @@ class MemberBudgetOverrideModalPage(BasePage):
         """
         heading = self.dialog.get_by_role("heading", name=label, exact=True)
         return heading.locator("xpath=ancestor::div[contains(@class, 'grid')][1]")
+
+    def category_soft_limit_input(self, category: str):
+        """Soft limit input of one budget category (``platform``, ``cli`` or ``premium_models``)."""
+        return self.dialog.locator(f"[id='{category}-soft-budget']")
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -104,6 +113,18 @@ class MemberBudgetOverrideModalPage(BasePage):
     def use_project_allocation(self):
         """Click the footer 'Use project allocation': every overridden category is reset on save."""
         self.use_project_allocation_button.click()
+        return self
+
+    @step
+    def undo_project_allocation(self):
+        """Click the footer 'Undo' to drop the staged 'Use project allocation'."""
+        self.undo_button.click()
+        return self
+
+    @step
+    def set_category_hard_limit(self, category: str, value: float):
+        """Enter the hard limit of one budget category."""
+        self.category_hard_limit_input(category).fill(f"{value:g}")
         return self
 
     @step
@@ -168,17 +189,72 @@ class MemberBudgetOverrideModalPage(BasePage):
         return self
 
     @step
-    def should_offer_single_use_project_allocation(self):
-        """Verify the modal offers exactly one 'Use project allocation' action and no 'Undo'."""
-        expect(self.use_project_allocation_button).to_have_count(1)
-        expect(self.undo_button).to_have_count(0)
-        return self
-
-    @step
     def should_mark_category_as_using_project_allocation(self):
         """Verify the reset is pending: the footer action reads 'Undo'."""
         expect(self.undo_button).to_be_visible()
         expect(self.use_project_allocation_button).to_have_count(0)
+        return self
+
+    @step
+    def should_offer_single_use_project_allocation(self):
+        """Verify the whole modal holds exactly one 'Use project allocation' button (the footer one)."""
+        expect(self.use_project_allocation_button).to_have_count(1)
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.undo_button).to_have_count(0)
+        return self
+
+    @step
+    def should_place_use_project_allocation_left_of_cancel_and_save(self):
+        """Verify the single action sits on the footer's left, before 'Cancel' and 'Save Override'."""
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.cancel_button).to_be_visible()
+        expect(self.save_override_button).to_be_visible()
+        use_box = self.use_project_allocation_button.bounding_box()
+        cancel_box = self.cancel_button.bounding_box()
+        save_box = self.save_override_button.bounding_box()
+        assert_that(
+            use_box["x"] + use_box["width"],
+            less_than_or_equal_to(cancel_box["x"]),
+            "'Use project allocation' must end before 'Cancel' starts",
+        )
+        assert_that(
+            cancel_box["x"] + cancel_box["width"],
+            less_than_or_equal_to(save_box["x"]),
+            "'Cancel' must end before 'Save Override' starts",
+        )
+        assert_that(
+            abs(use_box["y"] - cancel_box["y"]),
+            less_than(cancel_box["height"]),
+            "'Use project allocation' must share the footer row with 'Cancel'",
+        )
+        return self
+
+    @step
+    def should_offer_disabled_use_project_allocation(self):
+        """Verify the single 'Use project allocation' action is visible but disabled (nothing to reset)."""
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.use_project_allocation_button).to_be_disabled()
+        return self
+
+    @step
+    def should_enable_use_project_allocation(self):
+        """Verify the single 'Use project allocation' action is visible and enabled."""
+        expect(self.use_project_allocation_button).to_be_visible()
+        expect(self.use_project_allocation_button).to_be_enabled()
+        return self
+
+    @step
+    def should_show_limits(self, hard: float, soft: float):
+        """Verify, retrying, the first category's inputs hold the given hard and soft limits."""
+        expect(self.hard_limit_input.first).to_have_value(f"{hard:g}")
+        expect(self.soft_limit_input.first).to_have_value(f"{soft:g}")
+        return self
+
+    @step
+    def should_show_category_limits(self, category: str, hard: float, soft: float):
+        """Verify, retrying, one category's inputs hold the given hard and soft limits."""
+        expect(self.category_hard_limit_input(category)).to_have_value(f"{hard:g}")
+        expect(self.category_soft_limit_input(category)).to_have_value(f"{soft:g}")
         return self
 
     @step

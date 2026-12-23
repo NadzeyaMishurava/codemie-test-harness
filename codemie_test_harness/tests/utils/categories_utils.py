@@ -44,6 +44,22 @@ class CategoriesUtils(BaseUtils):
         """
         return self.client.categories.list_categories(page=page, per_page=per_page)
 
+    def find_in_list(self, category_id: str, per_page: int = 100):
+        """The entry of ``category_id`` in the paginated category list, or None.
+
+        The list is in name order and other tests add and remove categories, so its page is
+        not fixed; every page is read until the entry is found.
+        """
+        page = 0
+        while True:
+            listed = self.list_categories(page=page, per_page=per_page)
+            found = next(
+                (item for item in listed.items if item.id == category_id), None
+            )
+            if found is not None or page + 1 >= listed.metadata.total_pages:
+                return found
+            page += 1
+
     def get_category(self, category_id: str):
         """Get a specific category by ID with assistant counts.
 

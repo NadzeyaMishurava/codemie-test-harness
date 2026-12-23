@@ -43,6 +43,7 @@ from codemie_test_harness.tests.ui.test_data.workflow_contracts_test_data import
 )
 from codemie_test_harness.tests.ui.test_data.workflows_test_data import (
     BLANK_CONVERSATION_STARTERS_NOTE,
+    CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG,
     CONVERSATION_STARTER_TOO_LONG_ERROR,
     CONVERSATION_STARTERS_HINT,
     CONVERSATION_STARTERS_LIMIT_NOTE,
@@ -590,13 +591,18 @@ def test_edit_workflow_conversation_starters_limits_in_configure_form(
     starters_field.should_show_note(CONVERSATION_STARTERS_LIMIT_NOTE)
 
     starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, TOO_LONG_CONVERSATION_STARTER)
-    details_page.click_update_configuration()
+    details_page.submit_configuration(workflow.id)
     starters_field.should_show_row_error(CONVERSATION_STARTER_TOO_LONG_ERROR)
     assert_that(
         workflow_utils.get_workflow(workflow.id).conversation_starters,
         equal_to(data.starters),
         "A starter over 200 characters must not be saved.",
     )
+    # The form still sends the refused save (covered by
+    # test_configure_form_does_not_send_a_starter_over_the_limit); submit_configuration has
+    # waited for its answer, and its error toasts, which can cover the Update button and stay
+    # open while hovered, are let go before the next save.
+    details_page.toast.should_disappear()
 
     starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, "")
     starters_field.should_show_note(BLANK_CONVERSATION_STARTERS_NOTE)
@@ -606,3 +612,23 @@ def test_edit_workflow_conversation_starters_limits_in_configure_form(
         equal_to(data.starters[:-1]),
         "A blank starter row must be dropped from the stored list.",
     )
+
+
+@pytest.mark.xfail(strict=True, reason=CONFIGURE_FORM_SAVES_INVALID_STARTERS_BUG)
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_configure_form_does_not_send_a_starter_over_the_limit(
+    page, create_starters_workflow
+):
+    """A starter over 200 characters is refused in the Configure form itself: Update sends
+    no save and opens no error toast, only the inline row error shows."""
+    workflow, _ = create_starters_workflow(MAX_UI_CONVERSATION_STARTERS)
+    details_page = WorkflowDetailsPage(page)
+    details_page.navigate_to(workflow.id)
+    details_page.open_configure_form()
+    starters_field = details_page.configure_form_starters
+    starters_field.fill_row(MAX_UI_CONVERSATION_STARTERS, TOO_LONG_CONVERSATION_STARTER)
+
+    details_page.should_send_no_save_on_update(workflow.id)
+    starters_field.should_show_row_error(CONVERSATION_STARTER_TOO_LONG_ERROR)
+    details_page.toast.should_not_show(variants=("error",))

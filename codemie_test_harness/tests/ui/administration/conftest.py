@@ -56,6 +56,9 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_stored_roles,
     wait_until_accessible,
 )
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
@@ -243,6 +246,8 @@ def acting_credentials(request):
         request.getfixturevalue("verified_auditor_client")  # asserts the role is real
         auditor = request.getfixturevalue("auditor_user")
         return auditor.email, auditor.password, auditor.user_id
+    if role == "cli_mixed_access_admin":
+        return request.getfixturevalue("mixed_access_admin").credentials
     if role.startswith("cli_"):
         return request.getfixturevalue("cli_ui_world").credentials[role]
     if role == "project_admin_member":
@@ -371,6 +376,49 @@ def cli_ui_world(keycloak_utils, user_utils, admin_utils, project_utils, client)
                 "cli_member": names[0],
                 "cli_unrelated_user": personal,
             },
+        )
+
+
+@dataclass(frozen=True)
+class MixedAccessAdmin:
+    """A fresh user without a platform role who administers one project and is only a plain
+    member of another one."""
+
+    credentials: tuple  # (email, password, user_id)
+    administered: str
+    member_only: str
+
+
+@pytest.fixture
+def mixed_access_admin(keycloak_utils, user_utils, admin_utils, project_utils):
+    """A fresh project admin of `administered` who is a plain member of `member_only`, both
+    projects fresh too, so the module-scoped `cli_ui_world` keeps its roles. The projects are
+    deleted before the user."""
+    names = [get_random_name() for _ in range(2)]
+    with ExitStack() as cleanup:
+        user = cleanup.enter_context(
+            new_logged_in_user(keycloak_utils, user_email("uimixed"), admin=False)
+        )
+        # Registered after the user, so it runs first: projects, then the user.
+        for name in names:
+            cleanup.callback(
+                project_utils.delete_project_with_all_members_quietly, name
+            )
+        for name in names:
+            admin_utils.create_project(name)
+        user_utils.assign_user_to_project(user.user_id, names[0], is_project_admin=True)
+        user_utils.assign_user_to_project(user.user_id, names[1])
+        wait_until_accessible(user.client, names)
+        # The admin grant decides whether the list shows the column and the status of the row.
+        wait_until_profile(
+            user.client,
+            lambda profile: names[0] in profile["applications_admin"],
+            f"the project admin grant on {names[0]}",
+        )
+        yield MixedAccessAdmin(
+            credentials=(user.email, user.password, user.user_id),
+            administered=names[0],
+            member_only=names[1],
         )
 
 

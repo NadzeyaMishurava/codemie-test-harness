@@ -56,9 +56,13 @@ class McpManagementPage(BasePage):
 
     # PUT request captured by submit_update(); read by should_have_sent_empty_env_vars().
     last_update_request = None
-    # List request captured by sort_by_assignments() / sort_by_name(); read by
-    # should_have_requested_sort().
+    # List request captured by open_keeping_list_request() / sort_by_assignments() /
+    # sort_by_name(); read by should_have_requested_sort() / should_have_requested_name_sort().
     last_list_request = None
+    # Response of the last list load this page object waited for (search, clear search,
+    # Next page, Retry, a sort header click, reload_catalog); server_names_across_pages()
+    # waits until the rows show its names.
+    last_list_response = None
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -286,7 +290,8 @@ class McpManagementPage(BasePage):
 
     @property
     def name_sort_button(self):
-        """Sortable 'Name' column header; it returns the list to the default name order."""
+        """Sortable 'Name' column header; clicks cycle the name sort asc -> desc -> none -> asc,
+        and a click while another column sorts the list starts at asc."""
         return self.page.locator("th").get_by_role("button", name="Name", exact=True)
 
     @property
@@ -340,6 +345,15 @@ class McpManagementPage(BasePage):
         return self
 
     @step
+    def open_keeping_list_request(self):
+        """Open the MCPs page and keep the list request it sends on mount."""
+        with self.page.expect_request(self._is_list_request) as request_info:
+            self.page.goto(_URL)
+        self.last_list_request = request_info.value
+        expect(self.add_server_button).to_be_visible(timeout=15000)
+        return self
+
+    @step
     def open_without_waiting_for_content(self):
         """Open the MCPs page URL without expecting the admin header to render."""
         self.page.goto(_URL)
@@ -383,9 +397,17 @@ class McpManagementPage(BasePage):
     @step
     def reload_catalog(self):
         """Reload the page so the list shows what the backend stored, with all rows on one page."""
-        self.page.reload()
-        expect(self.add_server_button).to_be_visible(timeout=15000)
-        self.show_100_items_per_page()
+        # The table shows the list loaded with per_page=100 (mcp.ts indexConfigs sends
+        # per_page): the reload's own request when the page size is kept, else the one sent
+        # by choosing 100 per page.
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+            and parse_qs(urlparse(response.url).query).get("per_page") == ["100"]
+        ) as response_info:
+            self.page.reload()
+            expect(self.add_server_button).to_be_visible(timeout=15000)
+            self.show_100_items_per_page()
+        self.last_list_response = response_info.value
         return self
 
     @step
@@ -491,8 +513,9 @@ class McpManagementPage(BasePage):
         """
         with self.page.expect_response(
             lambda response: self._is_list_request_with_search(text)(response.request)
-        ):
+        ) as response_info:
             self.search_input.fill(text)
+        self.last_list_response = response_info.value
         return self
 
     @step
@@ -500,8 +523,9 @@ class McpManagementPage(BasePage):
         """Click 'Clear search' and wait for the list loaded without a search."""
         with self.page.expect_response(
             lambda response: self._is_list_request_with_search(None)(response.request)
-        ):
+        ) as response_info:
             self.clear_search_button.click()
+        self.last_list_response = response_info.value
         return self
 
     @step
@@ -509,8 +533,9 @@ class McpManagementPage(BasePage):
         """Click 'Next page' and wait for the list request of that page."""
         with self.page.expect_response(
             lambda response: self._is_list_request(response.request)
-        ):
+        ) as response_info:
             self.pagination_next_button.click()
+        self.last_list_response = response_info.value
         return self
 
     @step
@@ -542,6 +567,7 @@ class McpManagementPage(BasePage):
             lambda response: self._is_list_request(response.request)
         ) as response_info:
             self.retry_button.click()
+        self.last_list_response = response_info.value
         self.last_list_request = response_info.value.request
         return self
 
@@ -587,7 +613,7 @@ class McpManagementPage(BasePage):
     def sort_by_name(self):
         """Click the 'Name' header and keep the list request it sends.
 
-        The page reloads only while a usage sort is active; call it after one.
+        Every click reloads the list from its first page with the next name sort state.
         """
         return self._click_sort_header(self.name_sort_button)
 
@@ -599,10 +625,13 @@ class McpManagementPage(BasePage):
         return request.method == "GET" and path.endswith("/v1/mcp-configs")
 
     def _click_sort_header(self, header_button):
-        with self.page.expect_request(self._is_list_request) as request_info:
+        """Click a sort header and keep the list response it loads (and its request)."""
+        with self.page.expect_response(
+            lambda response: self._is_list_request(response.request)
+        ) as response_info:
             header_button.click()
-        self.last_list_request = request_info.value
-        self.page.wait_for_load_state("networkidle")
+        self.last_list_response = response_info.value
+        self.last_list_request = response_info.value.request
         return self
 
     @step
@@ -781,17 +810,37 @@ class McpManagementPage(BasePage):
         expect(self.delete_dialog).to_be_visible()
         return self
 
+    def _wait_for_rows_of_last_list_response(self, prefix: str):
+        """Wait until the rows named with ``prefix`` show, in order, the names of the last
+        list response (``MCPConfigListResponse.configs[].name``, models/mcp_config.py:403).
+
+        The table re-renders after the response arrives, so the rows of the previous load
+        (or the 'No data available' placeholder) can still be on screen; the retrying
+        expectation waits for the new ones instead of reading them too early.
+        """
+        assert self.last_list_response is not None, (
+            "no list response captured; load the list through search, a sort header, "
+            "Next page or reload_catalog first"
+        )
+        expected = [
+            config["name"]
+            for config in self.last_list_response.json()["configs"]
+            if config["name"].startswith(prefix)
+        ]
+        expect(self.rows_named_with(prefix)).to_have_text(expected, timeout=15000)
+
     def server_names_across_pages(self, prefix: str) -> list:
         """Names starting with ``prefix``, in list order, read from the current page to the
-        last one. A sort click and a reload both start the list on its first page."""
-        # Wait for a real server row: the 'No data available' placeholder row shows while
-        # the list loads and right after a sort click.
-        self.data_rows.first.wait_for(timeout=15000)
+        last one. A sort click and a reload both start the list on its first page.
+
+        Each page is read only after its rows show the names of the list response that
+        loaded it.
+        """
+        self._wait_for_rows_of_last_list_response(prefix)
         names = list(self.rows_named_with(prefix).all_inner_texts())
         while self.next_page_button.count() > 0 and self.next_page_button.is_enabled():
-            self.next_page_button.click()
-            self.page.wait_for_load_state("networkidle")
-            self.data_rows.first.wait_for(timeout=15000)
+            self.go_to_next_page()
+            self._wait_for_rows_of_last_list_response(prefix)
             names.extend(self.rows_named_with(prefix).all_inner_texts())
         return [name.strip() for name in names]
 
@@ -809,6 +858,21 @@ class McpManagementPage(BasePage):
             assert_that("sort_by_usage=" in url, equal_to(False), url)
         else:
             assert_that(url, contains_string(f"sort_by_usage={direction}"))
+        return self
+
+    @step
+    def should_have_requested_name_sort(self, direction):
+        """Assert the last list request sent ``sort_by=name&sort_order=<direction>``, or,
+        for ``None``, neither ``sort_by`` nor ``sort_order``."""
+        url = self.last_list_request.url
+        query = parse_qs(urlparse(url).query)
+        sort_params = {key: query.get(key) for key in ("sort_by", "sort_order")}
+        expected = (
+            {"sort_by": None, "sort_order": None}
+            if direction is None
+            else {"sort_by": ["name"], "sort_order": [direction]}
+        )
+        assert_that(sort_params, equal_to(expected), url)
         return self
 
     @step

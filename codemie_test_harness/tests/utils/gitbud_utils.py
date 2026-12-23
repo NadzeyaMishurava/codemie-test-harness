@@ -83,6 +83,18 @@ class GitBudUtils:
         except GitlabError:
             return False
 
+    def changed_files_against(self, base_branch: str, branch: str) -> list[str]:
+        """
+        Paths changed on `branch` since it left `base_branch` (merge-base comparison).
+        Args:
+            base_branch: Branch the changes are measured against
+            branch: Branch that carries the changes
+        Returns:
+            Sorted list of changed file paths; empty when the branch holds no own change
+        """
+        comparison = self.project.repository_compare(base_branch, branch)
+        return sorted(diff["new_path"] for diff in comparison["diffs"])
+
     def delete_branch(self, branch_name: str) -> None:
         """
         Delete a remote git branch

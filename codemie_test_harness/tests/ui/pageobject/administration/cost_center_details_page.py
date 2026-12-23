@@ -59,6 +59,17 @@ class CostCenterDetailsPage(BasePage):
         return CostCenterLinkedProjectsSection(self.page)
 
     @property
+    def created_by_value(self):
+        """Value of the 'Created by' field of the details card.
+
+        The label text is also the header of a linked-projects column, so the label is the
+        <div> whose own text is 'Created by'; the value is the <div> after it.
+        """
+        return self.page.locator("div:text-is('Created by')").locator(
+            "xpath=following-sibling::div[1]"
+        )
+
+    @property
     def budget_rollup_error(self):
         """Error text the rollup card shows when the summary cannot be loaded."""
         return self.budget_rollup_section.get_by_text(
@@ -101,6 +112,18 @@ class CostCenterDetailsPage(BasePage):
         return self
 
     # ── Assertions ────────────────────────────────────────────────────────────
+
+    @step
+    def should_show_creator_name(self, creator_name: str):
+        """Verify the 'Created by' field shows the creator's name."""
+        expect(self.created_by_value).to_have_text(creator_name, timeout=30000)
+        return self
+
+    @step
+    def should_not_show_error(self):
+        """Verify the page shows no error alert."""
+        expect(self.page.get_by_role("alert")).to_have_count(0)
+        return self
 
     @staticmethod
     def _money_or_text(value: float | str) -> str:

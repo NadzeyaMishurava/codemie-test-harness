@@ -24,8 +24,6 @@ Covers:
         see test_list_budgets_sets_created_by_name_by_creator_state's docstring.
 """
 
-import secrets
-
 import pytest
 from hamcrest import assert_that, equal_to, is_not, none
 
@@ -53,7 +51,7 @@ def test_created_by_name_resolves_across_admin_endpoints(
     user_client, creator_name = budget_creator(get_random_name())
     creator_id = user_client.users.about_me().user_id
     utils = AdminBudgetUtils(user_client)
-    budget_id = f"autotest-cbn-{secrets.token_hex(4)}"
+    budget_id = get_random_name()
 
     created = utils.create_budget(budget_id, "platform")
     manual_budgets.track(budget_id)

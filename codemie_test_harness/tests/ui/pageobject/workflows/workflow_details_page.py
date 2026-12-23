@@ -13,8 +13,11 @@
 # limitations under the License.
 
 import re
+from typing import Optional
 
-from playwright.sync_api import expect, Locator
+from hamcrest import assert_that, none
+from playwright.sync_api import Locator, Response, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -30,6 +33,11 @@ from codemie_test_harness.tests.ui.pageobject.workflows.conversation_starters_fi
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
     expect_no_findings_badge,
 )
+
+
+# How long Update on the Configure form is watched for a workflow save to leave. A save, when
+# sent, leaves right after the click and today answers within a second.
+NO_SAVE_WINDOW_MS = 5_000
 
 
 class WorkflowDetailsPage(BasePage):
@@ -203,10 +211,57 @@ class WorkflowDetailsPage(BasePage):
         )
         return self
 
+    @staticmethod
+    def _is_workflow_save(response: Response, workflow_id: str) -> bool:
+        return response.request.method == "PUT" and response.url.split("?")[0].endswith(
+            f"/v1/workflows/{workflow_id}"
+        )
+
     @step
-    def click_update_configuration(self):
-        """Click Update on the Configure form without waiting for the save."""
-        self.configure_form_update_button.click()
+    def submit_configuration(
+        self, workflow_id: str, window_ms: int = NO_SAVE_WINDOW_MS
+    ) -> Optional[Response]:
+        """Click Update on the Configure form and settle: return the workflow save response, or
+        None when no save left within ``window_ms``.
+
+        Settling either way lets a caller act after any response, and the toasts it opens,
+        have arrived. The click runs outside the wait, so a click that fails is never taken
+        for a save that was not sent.
+        """
+        responses = []
+
+        def record(response: Response):
+            if self._is_workflow_save(response, workflow_id):
+                responses.append(response)
+
+        self.page.on("response", record)
+        try:
+            self.configure_form_update_button.click()
+            if not responses:
+                try:
+                    self.page.wait_for_event(
+                        "response",
+                        predicate=lambda r: self._is_workflow_save(r, workflow_id),
+                        timeout=window_ms,
+                    )
+                except PlaywrightTimeoutError:
+                    pass
+        finally:
+            self.page.remove_listener("response", record)
+        return responses[0] if responses else None
+
+    @step
+    def should_send_no_save_on_update(
+        self, workflow_id: str, window_ms: int = NO_SAVE_WINDOW_MS
+    ):
+        """Update on the Configure form sends no workflow save within ``window_ms``."""
+        response = self.submit_configuration(workflow_id, window_ms)
+        assert_that(
+            response,
+            none(),
+            "Update sent a save the form refused: "
+            + ("" if response is None else f"{response.status} {response.url}"),
+        )
         return self
 
     @step

@@ -247,6 +247,44 @@ def test_list_assistants_full_response(assistant_utils):
     )
 
 
+# @case assistant-list-project-with-marketplace_TC_001
+@pytest.mark.assistant
+@pytest.mark.parametrize("filters", [None, "null"], ids=["omitted", "null"])
+@pytest.mark.api
+def test_list_project_with_marketplace_scope_without_filters(assistant_utils, filters):
+    scope = "project_with_marketplace"
+    baseline = assistant_utils.list_assistants_in_scope_response(scope, filters="{}")
+    assert_that(
+        baseline.status_code,
+        equal_to(200),
+        f"Scope {scope} with an empty filter object: {baseline.text}",
+    )
+    baseline_body = baseline.json()
+    assert_that(
+        baseline_body["data"],
+        has_length(greater_than(0)),
+        "The user must see assistants in this scope for the comparison to mean anything",
+    )
+
+    response = assistant_utils.list_assistants_in_scope_response(scope, filters=filters)
+    assert_that(
+        response.status_code,
+        equal_to(200),
+        f"Scope {scope} with filters={filters}: {response.text}",
+    )
+    body = response.json()
+    assert_that(
+        [assistant["id"] for assistant in body["data"]],
+        equal_to([assistant["id"] for assistant in baseline_body["data"]]),
+        "Assistants and their order must match the request with an empty filter object",
+    )
+    assert_that(
+        body["pagination"],
+        equal_to(baseline_body["pagination"]),
+        "Pagination must match the request with an empty filter object",
+    )
+
+
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant

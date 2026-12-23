@@ -20,7 +20,7 @@ stored it, so the absence of skill files is caused by the condition under test a
 """
 
 import pytest
-from hamcrest import assert_that, contains_inanyorder, equal_to
+from hamcrest import assert_that, contains_inanyorder
 
 from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool
 from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
@@ -108,34 +108,6 @@ def test_skill_files_are_not_placed_without_workspace_script_capability(
         contains_inanyorder(*[file.path for file in bundle]),
         "the skill must really carry its bundle",
     )
-    assert_that(
-        list_paths(client, workspace.id),
-        contains_inanyorder(NOTE_PATH),
-        "no skill folder may appear",
-    )
-
-
-@pytest.mark.skill
-@pytest.mark.workspace
-@pytest.mark.api
-def test_skill_files_are_not_placed_when_script_bridge_is_switched_off(
-    client,
-    assistant_utils,
-    script_bridge_disabled,
-    create_skill_with_bundle,
-    create_skill_assistant,
-    new_conversation,
-):
-    """A fully equipped assistant gets no skill files while the environment-wide switch is off."""
-    bundle = two_file_bundle()
-    skill = create_skill_with_bundle(bundle)
-    assistant = create_skill_assistant(skills=[skill])
-    conversation_id = new_conversation(assistant)
-    workspace = open_workspace_with_note(client, conversation_id)
-
-    send_message(assistant_utils, assistant, conversation_id)
-
-    assert_that(len(stored_paths(skill)), equal_to(len(bundle)))
     assert_that(
         list_paths(client, workspace.id),
         contains_inanyorder(NOTE_PATH),

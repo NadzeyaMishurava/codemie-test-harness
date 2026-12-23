@@ -332,8 +332,8 @@ class WorkflowsPage(BasePage):
     def should_show_uses_label(
         self, workflow_name: str, caption: str, exact_label: str
     ):
-        """The named card's uses label shows *caption* with its icon and *exact_label*
-        as its accessible name and tooltip, and the tooltip appears on hover."""
+        """The named card's uses label shows *caption* with its icon as its accessible name,
+        describes *exact_label* in its description and tooltip, and the tooltip appears on hover."""
         self.workflow_uses_label(workflow_name).should_show(
             caption, exact_label
         ).should_show_tooltip_on_hover(exact_label)

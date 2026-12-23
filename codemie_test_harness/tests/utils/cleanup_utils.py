@@ -22,6 +22,7 @@ nothing in this module hardcodes a scope.
 import base64
 import copy
 import logging
+import re
 import time
 from typing import Any, Callable
 
@@ -364,6 +365,130 @@ def delete_skills(client, filters: dict) -> int:
         delete_fn=lambda s: client.skills.delete(s.id),
         get_entity_name=lambda e: e.name,
         get_entity_id=lambda e: e.id,
+    )
+    return count
+
+
+def delete_mcp_configs(client, prefix: str | None = None) -> int:
+    """Delete catalog MCP configs that tests created and their teardown missed.
+
+    A config matches when its name contains a get_random_name() name
+    ('autotest-[a-z]{3}_[a-z]{15}', also inside a longer name such as
+    'QA sign-in MCP autotest-...') and the cleanup user owns it. Inactive configs are
+    included. A config still linked by an assistant, skill or workflow answers 409; it is
+    logged and skipped, so run this after the assistant, skill and workflow sweeps.
+
+    `prefix`, when given (this session's own autotest_entity_prefix), scopes the sweep to
+    this session, so another worker or run keeps the configs it is still using. Without
+    `prefix` (the standalone cleanup) every test config of the user matches.
+    """
+    name_re = re.compile(
+        rf"autotest-{re.escape(prefix)}[a-z]{{15}}"
+        if prefix
+        else r"autotest-[a-z]{3}_[a-z]{15}"
+    )
+    owner_id = client.users.about_me().user_id
+
+    attempted: set[str] = set()
+
+    def fetch():
+        # Every page; configs already tried (a 409 leaves them in place) are left out,
+        # so delete_entities never refetches the same configs forever.
+        configs, page = [], 0
+        while True:
+            body = client.mcp_configs.list_page(
+                page=page,
+                per_page=100,
+                search=f"autotest-{prefix or ''}",
+                active_only=False,
+            )
+            configs += body.configs
+            page += 1
+            if not body.configs or page * 100 >= body.total:
+                break
+        return [
+            c
+            for c in configs
+            if c.id not in attempted
+            and c.user_id == owner_id
+            and name_re.search(c.name)
+        ]
+
+    def delete(config):
+        attempted.add(config.id)
+        try:
+            client.mcp_configs.delete(config.id)
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code != 404:
+                raise
+
+    count, _ = delete_entities(
+        entity_name="MCP config",
+        fetch_fn=fetch,
+        delete_fn=delete,
+        get_entity_name=lambda e: e.name,
+        get_entity_id=lambda e: e.id,
+    )
+    return count
+
+
+# Budget ids of the fixtures before they used get_random_name(); the standalone cleanup
+# still removes such leftovers.
+LEGACY_TEST_BUDGET_ID_RE = (
+    r"^(autotest-(mbud|orphan|cs|cbn|platform|cli|premium|test)|auditor-forbidden)"
+    r"-[0-9a-f]{8}$"
+)
+
+
+def delete_test_budgets(client, prefix: str | None = None) -> int:
+    """Delete the global (personal) budgets tests created and their teardown missed.
+
+    Test budget ids come from get_random_name() ('autotest-[a-z]{3}_[a-z]{15}'), the
+    same as the other test entities; preconfigured budgets are never touched. The
+    client must be a maintainer: only a maintainer deletes budgets. Deleting in CodeMie
+    also removes the LiteLLM budget. A budget that still has assigned users answers 409;
+    it is logged and skipped, since unassigning users here could touch real accounts.
+
+    `prefix`, when given (this session's own autotest_entity_prefix), scopes the sweep to
+    this session, so another worker or run keeps the budgets it is still using. Without
+    `prefix` (the standalone cleanup) every test budget matches, old-format ids
+    (LEGACY_TEST_BUDGET_ID_RE) included.
+    """
+    from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
+
+    id_re = re.compile(
+        rf"^autotest-{re.escape(prefix)}[a-z]{{15}}$"
+        if prefix
+        else rf"^autotest-[a-z]{{3}}_[a-z]{{15}}$|{LEGACY_TEST_BUDGET_ID_RE}"
+    )
+    budget_utils = AdminBudgetUtils(client)
+    attempted: set[str] = set()
+
+    def fetch():
+        # Budgets already tried (a 409 leaves them in place) are left out, so
+        # delete_entities never refetches the same budgets forever.
+        return [
+            b
+            for b in budget_utils._iter_all_budgets()
+            if b["budget_id"] not in attempted
+            and not b.get("is_preconfigured")
+            and id_re.match(b["budget_id"])
+        ]
+
+    def delete(budget):
+        attempted.add(budget["budget_id"])
+        try:
+            budget_utils.delete_budget(budget["budget_id"])
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code != 404:
+                raise
+
+    count, _ = delete_entities(
+        entity_name="budget",
+        fetch_fn=fetch,
+        delete_fn=delete,
+        get_entity_name=lambda e: e["name"],
+        get_entity_id=lambda e: e["budget_id"],
     )
     return count
 

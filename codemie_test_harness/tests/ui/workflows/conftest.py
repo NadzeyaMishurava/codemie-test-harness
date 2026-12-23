@@ -15,6 +15,7 @@
 """Shared fixtures for workflow UI tests."""
 
 import logging
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -45,6 +46,7 @@ from codemie_test_harness.tests.enums.tools import Toolkit, ProjectManagementToo
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
 from codemie_test_harness.tests.utils.yaml_utils import (
     AssistantModel,
@@ -306,8 +308,11 @@ def starters_non_writer(favorites_user, user_utils):
 
     The member can open the project's shared workflows but has no WRITE on a workflow the
     default account owns. The user, and the membership with it, is deleted after the test.
+    Each pod caches the signed-in user for the auth-cache TTL, so the fixture waits it out:
+    a pod that still caches the user without the project lists none of its workflows.
     """
     user_utils.assign_user_to_project(favorites_user.user_id, PROJECT)
+    wait_until_auth_cache_expired(time.monotonic())
     return favorites_user
 
 
