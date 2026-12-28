@@ -1600,23 +1600,35 @@ def isolated_datasources(isolated_user):
 
 @pytest.fixture
 def isolated_tool_assistant(isolated_assistant):
-    """Factory: an assistant of isolated_user with one tool and no integration attached.
+    """Factory: an assistant of isolated_user with one tool.
 
     The tool resolves its integration in the platform's default order (user, global,
-    project), which the default-integration tests check. context is one Context, for
-    example code_context(datasource). The project defaults to isolated_user.project_a.
+    project), which the default-integration tests check, unless settings pins one on the
+    toolkit and the tool. context is one Context or a list of them, for example
+    code_context(datasource); a list gives the assistant several data sources, in that
+    order. The project defaults to isolated_user.project_a.
 
     Create the integration the tool resolves BEFORE calling the factory: the platform
     refuses to create a tool assistant whose integration does not resolve yet (it answers
     without an assistant_id and create_assistant then times out).
     """
 
-    def _create(toolkit, tool_name, context=None, project_name=None):
+    def _create(toolkit, tool_name, context=None, project_name=None, settings=None):
+        if not context:
+            contexts = []
+        elif isinstance(context, (list, tuple)):
+            contexts = list(context)
+        else:
+            contexts = [context]
         kwargs = {
             "toolkits": [
-                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+                ToolKitDetails(
+                    toolkit=toolkit,
+                    tools=[ToolDetails(name=tool_name, settings=settings)],
+                    settings=settings,
+                )
             ],
-            "context": [context] if context else [],
+            "context": contexts,
             "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
         }
         if project_name:
@@ -2083,6 +2095,12 @@ def gitlab_integration(
 def gitlab_repo_link():
     """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
     return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def github_repo_link():
+    """URL of the GitHub test repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITHUB_PROJECT")
 
 
 @pytest.fixture(scope="session")

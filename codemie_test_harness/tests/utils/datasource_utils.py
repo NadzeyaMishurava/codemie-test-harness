@@ -185,6 +185,9 @@ class DataSourceUtils(BaseUtils):
             branch=kwargs.get("branch", "main"),
             setting_id=kwargs.get("setting_id"),
             embeddings_model=kwargs.get("embeddings_model"),
+            project_name=kwargs.get("project_name", PROJECT),
+            wait_for_completion=kwargs.get("wait_for_completion", True),
+            keep_on_failure=kwargs.get("keep_on_failure", False),
         )
 
     def update_gitlab_datasource(self, datasource_id, **kwargs):
