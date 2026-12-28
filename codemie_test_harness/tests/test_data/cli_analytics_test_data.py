@@ -29,6 +29,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     CT_PROTOBUF,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.lite_llm_model_utils import ModelPrices
 
 SEED_MODEL = "claude-sonnet-4-5"
 
@@ -1445,3 +1446,36 @@ SESSION_DETAIL_FIELDS = (
     "cost_available",
     "delivery_framework",
 )
+
+# ── Stored cost: a catalog change moves new sessions only ────────────────────
+
+# Every rate doubles, so a session priced at the wrong list is off in each part.
+FROZEN_COST_OLD_PRICES = ModelPrices(
+    input=2e-6,
+    output=1e-5,
+    cache_read=2e-7,
+    cache_write=2.5e-6,
+    cache_write_1h=4e-6,
+)
+FROZEN_COST_NEW_PRICES = ModelPrices(
+    input=4e-6,
+    output=2e-5,
+    cache_read=4e-7,
+    cache_write=5e-6,
+    cache_write_1h=8e-6,
+)
+
+
+def frozen_cost_seed(key: str, hour: int, model: str) -> CliSessionSeed:
+    """A session with every kind of token and a key of its own, so a rerun of the test
+    sends new sessions."""
+    return CliSessionSeed(
+        key=f"{key}_{uuid.uuid4().hex[:8]}",
+        started_at=seed_day_start() + timedelta(hours=hour),
+        input_tokens=125_000,
+        output_tokens=25_000,
+        cache_read_tokens=100_000,
+        cache_creation_5m_tokens=25_000,
+        cache_creation_1h_tokens=25_000,
+        model=model,
+    )
