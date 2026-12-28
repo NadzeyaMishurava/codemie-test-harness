@@ -45,6 +45,7 @@ from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
     DOMAIN_FILTER_LABEL,
     EMPTY_STATE_TEXT,
     HIDDEN_VALUES_TEXT,
+    RECORDING_DISABLED_TEXT,
     event_row_pattern,
     in_order,
     attribute_line,
@@ -88,6 +89,11 @@ class ProjectAuditSection(BasePage):
     def empty_state(self):
         """Table cell shown when no event matches the filters."""
         return self.table.get_by_text(EMPTY_STATE_TEXT)
+
+    @property
+    def recording_disabled_notice(self):
+        """Notice shown in place of the table when activity recording is off."""
+        return self.page.get_by_text(RECORDING_DISABLED_TEXT, exact=True)
 
     @property
     def clear_filters_button(self):
@@ -263,6 +269,16 @@ class ProjectAuditSection(BasePage):
     def should_be_open(self):
         """The audit table is on the page."""
         expect(self.table).to_be_visible(timeout=20000)
+        return self
+
+    @step
+    def should_show_recording_disabled_instead_of_table(self):
+        """The 'recording is disabled' notice is shown and the events table is not.
+
+        The table can render until the metadata response arrives, so the notice comes first.
+        """
+        expect(self.recording_disabled_notice).to_be_visible(timeout=20000)
+        expect(self.table).to_have_count(0)
         return self
 
     @step
