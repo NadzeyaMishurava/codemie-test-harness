@@ -30,10 +30,13 @@ from codemie_test_harness.tests.ui.pageobject.integrations.integrations_list_pag
     labelled,
     multiselect_label_container,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.scope_toggle import (
+    ScopeToggleMixin,
+)
 
 
 # noinspection PyArgumentList
-class IntegrationFormPage(BasePage):
+class IntegrationFormPage(ScopeToggleMixin, BasePage):
     """New Integration form with its Scope field, Project selector and Credential Type."""
 
     # ====================
@@ -85,14 +88,6 @@ class IntegrationFormPage(BasePage):
         """Options of the open Project or Credential Type list."""
         return self.page.get_by_role("option")
 
-    def scope_button(self, label: str) -> Locator:
-        """Scope toggle button 'User' or 'Project'."""
-        return self.page.get_by_role("button", name=label, exact=True)
-
-    def selected_scope_button(self, label: str) -> Locator:
-        """Scope toggle button that is the pressed (current) one."""
-        return self.page.get_by_role("button", name=label, exact=True, pressed=True)
-
     def note(self, text: str) -> Locator:
         """Status note of the form that carries the text."""
         return self.page.get_by_role("status").filter(has_text=text)
@@ -122,12 +117,6 @@ class IntegrationFormPage(BasePage):
         """Wait for the form to show and clear the guided tour that can cover it."""
         expect(self.heading).to_be_visible(timeout=30000)
         self.dismiss_guided_tour_if_shown()
-        return self
-
-    @step
-    def select_scope(self, label: str):
-        """Switch the form's Scope to 'User' or 'Project'."""
-        self.scope_button(label).click()
         return self
 
     @step
@@ -244,12 +233,6 @@ class IntegrationFormPage(BasePage):
         assert_that(
             project_y, less_than(type_y), "Project is not above Credential Type"
         )
-        return self
-
-    @step
-    def should_have_scope_selected(self, label: str):
-        """The Scope toggle shows the option as current."""
-        expect(self.selected_scope_button(label)).to_be_visible()
         return self
 
     @step

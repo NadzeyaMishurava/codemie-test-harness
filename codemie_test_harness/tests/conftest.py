@@ -1171,8 +1171,8 @@ def scoped_integrations():
 def personal_scheduler(integration_utils, scoped_integrations):
     """Factory: a USER scheduler of the harness account in the default project.
 
-    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
-    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    It shows in the Schedulers list, at All and User scope, and is deleted after the test.
+    The arguments are those of ``scheduler_credential_values``.
     """
 
     def _create(resource_type, resource_id, prompt=None, **credentials):

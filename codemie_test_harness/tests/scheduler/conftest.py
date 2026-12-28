@@ -90,7 +90,7 @@ def other_member_user_scheduler(
             assistant.id, "Other member personal scheduler"
         ),
     )
-    return OwnedScheduler(scheduler.id, second_platform_user.client)
+    return OwnedScheduler(scheduler.id, second_platform_user.client, assistant.id)
 
 
 @pytest.fixture
@@ -109,7 +109,7 @@ def shared_project_scheduler(
             assistant.id, "Shared project scheduler"
         ),
     )
-    return OwnedScheduler(scheduler.id, client)
+    return OwnedScheduler(scheduler.id, client, assistant.id)
 
 
 @pytest.fixture
@@ -128,7 +128,7 @@ def own_user_scheduler(
             assistant.id, "Own personal scheduler"
         ),
     )
-    return OwnedScheduler(scheduler.id, platform_user.client)
+    return OwnedScheduler(scheduler.id, platform_user.client, assistant.id)
 
 
 @pytest.fixture
@@ -147,7 +147,81 @@ def project_a_scheduler(
             assistant.id, "Project A scheduler"
         ),
     )
-    return OwnedScheduler(scheduler.id, client)
+    return OwnedScheduler(scheduler.id, client, assistant.id)
+
+
+@pytest.fixture
+def project_b_scheduler(
+    client, default_project_member, assistant_factory, scoped_integrations
+):
+    """An enabled PROJECT scheduler of default_project_member.project_b, created by the admin client.
+
+    The project admin of project_a (``project_admin_user``) is not a member of project_b.
+    """
+    assistant = assistant_factory.create(project_name=default_project_member.project_b)
+    scheduler = scoped_integrations.create(
+        IntegrationUtils(client),
+        IntegrationType.PROJECT,
+        default_project_member.project_b,
+        get_random_name(),
+        credential_type=CredentialTypes.SCHEDULER,
+        credential_values=enabled_scheduler_credential_values(
+            assistant.id, "Project B scheduler"
+        ),
+    )
+    return OwnedScheduler(scheduler.id, client, assistant.id)
+
+
+@pytest.fixture
+def project_admin_own_user_scheduler(
+    fresh_project_admin_client,
+    default_project_member,
+    assistant_factory,
+    scoped_integrations,
+):
+    """An enabled USER scheduler of project_admin_user in project_a, the project they administer."""
+    wait_until_profile(
+        fresh_project_admin_client,
+        lambda profile: default_project_member.project_a
+        in profile["applications_admin"],
+        f"project admin of {default_project_member.project_a}",
+    )
+    assistant = assistant_factory.create(project_name=default_project_member.project_a)
+    scheduler = scoped_integrations.create(
+        IntegrationUtils(fresh_project_admin_client),
+        IntegrationType.USER,
+        default_project_member.project_a,
+        get_random_name(),
+        credential_type=CredentialTypes.SCHEDULER,
+        credential_values=enabled_scheduler_credential_values(
+            assistant.id, "Project admin personal scheduler"
+        ),
+    )
+    return OwnedScheduler(scheduler.id, fresh_project_admin_client, assistant.id)
+
+
+@pytest.fixture
+def member_user_scheduler_in_project_a(
+    platform_user, default_project_member, assistant_factory, scoped_integrations
+):
+    """An enabled USER scheduler of platform_user, a plain member of project_a.
+
+    platform_user is a member of the project that project_admin_user administers, so this
+    is another member's personal scheduler inside that project.
+    """
+    _wait_until_member(platform_user, default_project_member.project_a)
+    assistant = assistant_factory.create(project_name=default_project_member.project_a)
+    scheduler = scoped_integrations.create(
+        IntegrationUtils(platform_user.client),
+        IntegrationType.USER,
+        default_project_member.project_a,
+        get_random_name(),
+        credential_type=CredentialTypes.SCHEDULER,
+        credential_values=enabled_scheduler_credential_values(
+            assistant.id, "Project member personal scheduler"
+        ),
+    )
+    return OwnedScheduler(scheduler.id, platform_user.client, assistant.id)
 
 
 @pytest.fixture

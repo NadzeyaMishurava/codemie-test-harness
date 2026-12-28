@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Page object for the user scheduler form: 'New User Scheduler' and 'Edit Scheduler'.
+"""Page object for the scheduler forms: 'New Scheduler' (User or Project scope, chosen in the
+form) and the edit forms 'Edit Scheduler' and 'Edit Project Scheduler'.
 
-Both pages mount the shared SettingsForm (src/pages/schedulers/NewUserSchedulerPage.tsx:69), so
-the form fields and the Resource picker come from CreateIntegrationPage.
+The pages mount the shared SettingsForm (src/pages/schedulers/NewSchedulerPage.tsx), so the form
+fields and the Resource picker come from CreateIntegrationPage.
 """
 
 import re
@@ -29,22 +30,40 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.integrations.create_integration_page import (
     CreateIntegrationPage,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.scope_toggle import (
+    ScopeToggleMixin,
+)
 from codemie_test_harness.tests.ui.test_data.scheduler_resource_search_test_data import (
     SCHEDULER_CREATED_TOAST,
 )
+from codemie_test_harness.tests.ui.test_data.schedulers_unified_list_test_data import (
+    EDIT_HEADING_BY_SCOPE,
+    NEW_SCHEDULER_HEADING,
+)
 
-NEW_USER_SCHEDULER_URL = re.compile(r"/schedulers/user/new/?$")
+NEW_SCHEDULER_PATH = "/schedulers/new"
 EDIT_USER_SCHEDULER_PATH = "/schedulers/user/edit"
 
 
 # noinspection PyArgumentList
-class SchedulerFormPage(CreateIntegrationPage):
-    """The user scheduler create and edit form."""
+class SchedulerFormPage(ScopeToggleMixin, CreateIntegrationPage):
+    """The scheduler create and edit forms."""
 
     @property
     def new_form_heading(self) -> Locator:
-        """Heading 'New User Scheduler'."""
-        return self.page.get_by_role("heading", name="New User Scheduler")
+        """Heading 'New Scheduler'."""
+        return self.page.get_by_role("heading", name=NEW_SCHEDULER_HEADING, exact=True)
+
+    @property
+    def form_cancel_button(self) -> Locator:
+        """'Cancel' button in the page header."""
+        return self.page.get_by_role("button", name="Cancel", exact=True)
+
+    def edit_heading(self, scope_label: str) -> Locator:
+        """Heading of the edit form of a 'User' or 'Project' scheduler."""
+        return self.page.get_by_role(
+            "heading", name=EDIT_HEADING_BY_SCOPE[scope_label], exact=True
+        )
 
     @property
     def edit_form_heading(self) -> Locator:
@@ -81,10 +100,63 @@ class SchedulerFormPage(CreateIntegrationPage):
         return self
 
     @step
+    def navigate_to_legacy_new_form(self, kind: str):
+        """Open the address the separate create pages had, '/schedulers/user/new' or
+        '/schedulers/project/new', which redirects to the New Scheduler form."""
+        self.page.goto(f"/schedulers/{kind.lower()}/new")
+        return self
+
+    @step
+    def cancel(self):
+        """Press Cancel, which returns to the Schedulers list."""
+        self.form_cancel_button.click()
+        return self
+
+    @step
+    def wait_until_new_form_open(self):
+        """Wait for the New Scheduler form and clear the guided tour a fresh user sees on it."""
+        self.should_show_new_form()
+        self.dismiss_guided_tour_if_shown()
+        return self
+
+    @step
+    def should_show_new_form(self):
+        """The New Scheduler form is open."""
+        expect(self.new_form_heading).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_be_on_new_form_for_scope(self, label: str):
+        """The address is '/schedulers/new?scope=<user|project>' and the form shows the scope."""
+        expect(self.page).to_have_url(
+            re.compile(rf"{re.escape(NEW_SCHEDULER_PATH)}/?\?scope={label.lower()}$")
+        )
+        self.should_show_new_form()
+        self.should_have_scope_selected(label)
+        return self
+
+    @step
+    def should_not_allow_project_scope(self):
+        """The Project option of the Scope toggle is marked unavailable and a click leaves User chosen."""
+        project_button = self.scope_button("Project")
+        expect(project_button).to_have_attribute("aria-disabled", "true")
+        project_button.click(force=True)
+        self.should_have_scope_selected("User")
+        return self
+
+    @step
+    def should_show_edit_form(self, scope_label: str):
+        """The edit form of the 'User' or 'Project' scheduler is open, at its own address."""
+        expect(self.page).to_have_url(
+            re.compile(rf"/schedulers/{scope_label.lower()}/edit\?")
+        )
+        expect(self.edit_heading(scope_label)).to_be_visible(timeout=30000)
+        return self
+
+    @step
     def should_stay_on_new_user_scheduler_form(self):
-        """The browser is still on the New User Scheduler form, in its only tab (AC-10)."""
-        expect(self.page).to_have_url(NEW_USER_SCHEDULER_URL)
-        expect(self.new_form_heading).to_be_visible()
+        """The browser is still on the New Scheduler form of User scope, in its only tab (AC-10)."""
+        self.should_be_on_new_form_for_scope("User")
         assert_that(
             self.page.context.pages,
             has_length(1),
