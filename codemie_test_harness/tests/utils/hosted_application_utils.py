@@ -98,6 +98,15 @@ def error_text(error: HTTPError) -> str:
     )
 
 
+def refused_field_locations(error: HTTPError) -> list[tuple[str, ...]]:
+    """Where each request field a failed call refuses sits; empty when the refusal names no field."""
+    try:
+        fields = error.response.json()["error"]["details"]["fields"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+    return [tuple(field["location"]) for field in fields]
+
+
 def category_pairs(app: HostedApplication) -> list[tuple[str, str]]:
     """The ``(id, name)`` of each category of an application, in the order the platform lists them."""
     return [(category.id, category.name) for category in app.categories]

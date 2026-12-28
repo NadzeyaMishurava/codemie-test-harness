@@ -153,12 +153,16 @@ def external_account_hosted(keycloak_utils):
 def sharing_world(hosted_people):
     """Factory: a live application of a plain user in a fresh shared project; see ``SharingWorld``.
 
-    ``shared`` and ``published`` shape the application; the people in each role are created on
-    first use and removed after the test.
+    ``shared``, ``published`` and ``live`` shape the application; the people in each role are
+    created on first use and removed after the test.
     """
 
-    def create(shared: bool = True, published: bool = False) -> SharingWorld:
-        return SharingWorld(hosted_people, shared=shared, published=published)
+    def create(
+        shared: bool = True, published: bool = False, live: bool = True
+    ) -> SharingWorld:
+        return SharingWorld(
+            hosted_people, shared=shared, published=published, live=live
+        )
 
     return create
 

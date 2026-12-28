@@ -443,6 +443,8 @@ ACTIVITY_DOMAIN = "hosted_application"
 ACTIVITY_WAIT_SECONDS = 60
 GRANT_ADDED_EVENT = "hosted_application.grant.added"
 GRANT_REMOVED_EVENT = "hosted_application.grant.removed"
+DOWNLOAD_ALLOWED_EVENT = "hosted_application.download.allowed"
+DOWNLOAD_STOPPED_EVENT = "hosted_application.download.stopped"
 LINK_CREATED_EVENT = "hosted_application.share_link.created"
 LINK_REVOKED_EVENT = "hosted_application.share_link.revoked"
 ACCESS_DENIED_CODE = "ACCESS_DENIED"
@@ -526,6 +528,9 @@ SHARING_REFUSALS = [
         "named_grantee", 403, ACCESS_DENIED_CODE, MANAGERS_ONLY_MESSAGE, shared=False
     ),
     SharingRefusal(
+        "download_grantee", 403, ACCESS_DENIED_CODE, MANAGERS_ONLY_MESSAGE, shared=False
+    ),
+    SharingRefusal(
         "marketplace_viewer",
         403,
         ACCESS_DENIED_CODE,
@@ -551,7 +556,18 @@ class SharingRoute:
     call: Callable[[object, str, str], object]
 
 
+DOWNLOAD_ACCESS_ROUTES = [
+    SharingRoute(
+        "download-allow",
+        lambda service, app_id, user_id: service.allow_download(app_id, [user_id]),
+    ),
+    SharingRoute(
+        "download-stop",
+        lambda service, app_id, user_id: service.stop_download(app_id, [user_id]),
+    ),
+]
 SHARING_ROUTES = [
+    *DOWNLOAD_ACCESS_ROUTES,
     SharingRoute(
         "share",
         lambda service, app_id, user_id: service.share_with_users(app_id, [user_id]),
@@ -605,10 +621,11 @@ GRANT_REMOVALS = [
 
 @dataclass(frozen=True)
 class RefusedShareInput:
-    """A share request a project admin of the app's project makes, and how the platform refuses it whole.
+    """A request to share or to allow download that a project admin makes, and how it is refused whole.
 
     ``recipients`` builds the user ids from the ``SharingWorld``; ``message`` takes those ids.
     ``code`` is None for a refusal of the platform's user checks, whose body carries no code.
+    ``refused_fields`` holds the location of each request field the refusal names.
     """
 
     id: str
@@ -616,6 +633,7 @@ class RefusedShareInput:
     status: int
     code: str | None
     message: Callable[[list[str]], str]
+    refused_fields: tuple[tuple[str, ...], ...] = ()
 
 
 REFUSED_SHARE_INPUTS = [
@@ -643,9 +661,63 @@ REFUSED_SHARE_INPUTS = [
 ]
 
 
+# How many people one request may allow to download (backend
+# src/codemie/rest_api/models/hosted_application_requests.py:43).
+MAX_DOWNLOAD_USERS = 100
+# How a hosted route refuses a malformed request (backend
+# src/codemie/hosted_apps_gateway/management.py:135).
+INVALID_REQUEST_STATUS = 422
+INVALID_REQUEST_CODE = "INVALID_REQUEST"
+INVALID_REQUEST_MESSAGE = "Invalid application request"
+USER_IDS_LOCATION = ("body", "user_ids")
+
+
+def unknown_user_ids(count: int) -> list[str]:
+    return [unknown_user_id() for _ in range(count)]
+
+
+REFUSED_ALLOW_DOWNLOAD_INPUTS = [
+    RefusedShareInput(
+        "creator-plus-valid-person",
+        lambda world: [world.creator.user_id, world.people.user().user_id],
+        400,
+        CREATOR_ALREADY_HAS_ACCESS_CODE,
+        lambda user_ids: CREATOR_ALREADY_HAS_ACCESS_MESSAGE,
+    ),
+    RefusedShareInput(
+        "nobody",
+        lambda world: [],
+        INVALID_REQUEST_STATUS,
+        INVALID_REQUEST_CODE,
+        lambda user_ids: INVALID_REQUEST_MESSAGE,
+        refused_fields=(USER_IDS_LOCATION,),
+    ),
+    RefusedShareInput(
+        "one-more-than-allowed",
+        lambda world: [
+            world.people.user().user_id,
+            *unknown_user_ids(MAX_DOWNLOAD_USERS),
+        ],
+        INVALID_REQUEST_STATUS,
+        INVALID_REQUEST_CODE,
+        lambda user_ids: INVALID_REQUEST_MESSAGE,
+        refused_fields=(USER_IDS_LOCATION,),
+    ),
+    # The largest number allowed: the refusal is about the first unknown person, not the length.
+    RefusedShareInput(
+        "as-many-as-allowed-but-unknown",
+        lambda world: unknown_user_ids(MAX_DOWNLOAD_USERS),
+        404,
+        None,
+        lambda user_ids: f"User {user_ids[0]} not found",
+    ),
+]
+
+
 # Downloading the original of a version. A manager gets the uploaded bytes; the content type
 # follows the kind of the artifact, never its file name.
 NO_LIVE_VERSION_CODE = "NO_LIVE_VERSION"
+NO_LIVE_VERSION_MESSAGE = "The application has no live version"
 VERSION_NOT_DOWNLOADABLE_CODE = "VERSION_NOT_DOWNLOADABLE"
 HTML_CONTENT_TYPE = "text/html"
 ZIP_CONTENT_TYPE = "application/zip"
@@ -680,4 +752,29 @@ DOWNLOAD_REFUSED_PERSONAS = [
     SharingPersona("project_member", can_share=False),
     SharingPersona("named_grantee", can_share=False, shared=False),
     SharingPersona("marketplace_viewer", can_share=False, shared=False, published=True),
+]
+
+
+@dataclass(frozen=True)
+class DownloadRecipient:
+    """A person who is allowed to download the live original, and the manager who allows it.
+
+    ``role`` and ``sharer`` are ``SharingWorld`` roles; ``shared`` and ``published`` decide whether
+    the person can read the application before that.
+    """
+
+    id: str
+    role: str
+    sharer: str
+    shared: bool = False
+    published: bool = False
+
+
+DOWNLOAD_RECIPIENTS = [
+    DownloadRecipient("new-person", "newcomer", "creator"),
+    DownloadRecipient("already-shared-with", "named_grantee", "project_admin"),
+    DownloadRecipient("project-member", "project_member", "creator", shared=True),
+    DownloadRecipient(
+        "marketplace-viewer", "marketplace_viewer", "project_admin", published=True
+    ),
 ]

@@ -22,6 +22,7 @@ surface named by its case.
 """
 
 import pytest
+from hamcrest import all_of, assert_that, contains_exactly, has_entry, has_key, not_
 
 from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import (
     AssistantsPage,
@@ -32,18 +33,28 @@ from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import 
 @pytest.mark.ui
 @pytest.mark.prod_regression
 def test_owner_removes_access_from_share_popup_immediately_and_persists(
-    assistant_factory, client, regular_client, page
+    assistant_factory, client, platform_user, page
 ):
     """@case share-an-assistant-with-selected_TC_005"""
+    # @case grant-download-of-hosted-app_TC_015
     assistant = assistant_factory.create()
-    grantee = regular_client.users.about_me()
+    # A fresh user: the shared regular account can be the owner itself on some stands.
+    grantee = platform_user.client.users.about_me()
     client.assistants.share(assistant.id, [grantee.user_id])
 
     assistants_page = AssistantsPage(page)
     assistants_page.search_assistants(assistant.name)
-    popup = assistants_page.open_share_popup(assistant.name)
+    popup, people = assistants_page.open_share_popup_with_people(assistant.name)
     popup.should_be_open()
     popup.should_list_user(grantee.name)
+    popup.should_offer_only_removal(grantee.name)
+    assert_that(
+        people,
+        contains_exactly(
+            all_of(has_entry("id", grantee.user_id), not_(has_key("can_download")))
+        ),
+        "the assistant's shared list holds the person and no download flag",
+    )
 
     popup.remove_user(grantee.name)
     popup.should_not_list_user(grantee.name)
