@@ -46,12 +46,16 @@ def shared_project(platform_user, second_platform_user, project, user_utils):
 
     The users are requested before ``project`` so they outlive its teardown, which
     unassigns every member before deleting the project.
+
+    A pod that cached a member before the assignment lists no schedules of the project. The
+    cache is keyed by token, so each member gets a new one that no pod has cached.
     """
     shared = project()
     for member in (platform_user, second_platform_user):
         user_utils.assign_user_to_project(
             member.user_id, shared.name, is_project_admin=False
         )
+        member.client.refresh_token()
     return shared
 
 

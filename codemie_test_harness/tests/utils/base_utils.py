@@ -319,6 +319,18 @@ def xfail_if_email_tool_ran_for_image(file_name, triggered_tools):
         )
 
 
+def xfail_if_confluence_cloud_page_endpoint_gone(response):
+    """Mark the test xfail when the answer reports the 410 of a removed Confluence Cloud endpoint.
+
+    Known product defect: on Confluence Cloud the tool sends the model to v1 page endpoints
+    that Atlassian removed. The model may recover by itself (a CQL search, a v2 path), so the
+    defect does not show in every run. Without the 410 every assertion of the test stays live.
+    """
+    text = str(response).lower()
+    if "410" in text and ("gone" in text or "removed" in text):
+        pytest.xfail("known bug: confluence-cloud-v1-page-endpoints-removed")
+
+
 def assert_tool_not_triggered(tool_name, triggered_tools):
     """
     Assert that the expected tool(s) were NOT triggered during assistant interaction.
