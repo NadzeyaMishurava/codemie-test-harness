@@ -46,9 +46,9 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 logger = logging.getLogger(__name__)
 
 
-def _cleanup_applications(user: HostedUser) -> None:
+def _cleanup_applications(user: HostedUser, wait_for_purge: bool = False) -> None:
     try:
-        user.apps.cleanup()
+        user.apps.cleanup(wait_for_purge)
     except Exception as error:
         logger.warning(f"Failed to clean up applications of {user.email}: {error}")
 
@@ -141,7 +141,7 @@ class HostedPeople:
 
     def _remove_project(self, name: str) -> None:
         for user in self._project_users.pop(name, []):
-            _cleanup_applications(user)
+            _cleanup_applications(user, wait_for_purge=True)
         try:
             self._project_utils.delete_project_with_all_members(name)
         except Exception as error:

@@ -492,7 +492,7 @@ def isolated_owner_apps(isolated_user):
     """Hosted-application helper of ``isolated_user``; deletes what the test created."""
     apps = HostedApplicationUtils(isolated_user.client)
     yield apps
-    apps.cleanup()
+    apps.cleanup(wait_for_purge=True)
 
 
 @pytest.fixture

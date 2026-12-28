@@ -468,14 +468,30 @@ class HostedApplicationUtils(BaseUtils):
             self.start_upload(app.id, html_artifact())
         return lambda: self.start_upload(app.id, html_artifact())
 
-    def cleanup(self) -> None:
-        """Delete every application this helper created; an application already gone is skipped."""
+    def cleanup(self, wait_for_purge: bool = False) -> None:
+        """Delete every application this helper created; an application already gone is skipped.
+
+        The platform removes a deleted application in the background, and until that is done the
+        application still blocks the deletion of its project. Pass ``wait_for_purge`` when the
+        project is deleted next.
+        """
 
         def delete(app_id: str) -> None:
             try:
                 self.delete_app(app_id)
             except Exception as error:
                 logger.warning(f"Failed to delete hosted application {app_id}: {error}")
+            if wait_for_purge:
+                wait(app_id)
+
+        def wait(app_id: str) -> None:
+            try:
+                state = self.wait_until_purged(app_id).state
+            except Exception as error:
+                logger.warning(f"No deletion status of application {app_id}: {error}")
+                return
+            if state != "purged":
+                logger.warning(f"Hosted application {app_id} is still '{state}'")
 
         with ThreadPoolExecutor(max_workers=BULK_WORKERS) as pool:
             list(pool.map(delete, list(self._app_ids)))
