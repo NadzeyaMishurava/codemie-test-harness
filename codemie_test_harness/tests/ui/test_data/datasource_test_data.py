@@ -50,6 +50,16 @@ class DataSourceType(str, Enum):
         return self.value
 
 
+class ContentProcessingStrategy(str, Enum):
+    """Options of the Git form's Content Processing Strategy; FAQ makes it a Git FAQ datasource."""
+
+    DEFAULT = "Default"
+    FAQ = "FAQ"
+
+    def __str__(self):
+        return self.value
+
+
 class DataSourceFilterStatus(str, Enum):
     COMPLETED = "Completed"
     FAILED = "Failed"

@@ -348,6 +348,30 @@ class DataSourceUtils(BaseUtils):
 
         return self.wait_for_indexing(datasource_id)
 
+    def send_move_file_datasource_request(
+        self, datasource_id: str, new_project_name: str
+    ) -> None:
+        """Send the update request that moves a file datasource to another project.
+
+        Returns as soon as the request is answered; a rejected move (for example a 409 for a
+        name already taken in the target project) raises the SDK's HTTPError. Use
+        `move_file_datasource` when the move is expected to succeed.
+        """
+        datasource = self.get_datasource(datasource_id)
+
+        update_request_params = {
+            "name": datasource.name,
+            "project_name": datasource.project_name,
+            "description": datasource.description,
+            "project_space_visible": datasource.shared_with_project,
+            "embeddings_model": datasource.embeddings_model,
+            "skip_reindex": True,
+            "new_project_name": new_project_name,
+        }
+
+        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
+        self.client.datasources.update(datasource_id, update_datasource_request)
+
     def move_file_datasource(
         self, datasource_id: str, new_project_name: str
     ) -> DataSource:
@@ -374,20 +398,7 @@ class DataSourceUtils(BaseUtils):
             TimeoutError: If the project_name change is not reflected within timeout.
             AssertionError: If the returned datasource ID does not match the input.
         """
-        datasource = self.get_datasource(datasource_id)
-
-        update_request_params = {
-            "name": datasource.name,
-            "project_name": datasource.project_name,
-            "description": datasource.description,
-            "project_space_visible": datasource.shared_with_project,
-            "embeddings_model": datasource.embeddings_model,
-            "skip_reindex": True,
-            "new_project_name": new_project_name,
-        }
-
-        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
-        self.client.datasources.update(datasource_id, update_datasource_request)
+        self.send_move_file_datasource_request(datasource_id, new_project_name)
 
         timeout = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120"))
         start_time = time.time()
@@ -527,11 +538,21 @@ class DataSourceUtils(BaseUtils):
         return self.get_datasource(listed.id)
 
     def count_datasources_by_name(self, name: str, project_name: str = PROJECT) -> int:
-        """Number of datasources in a project whose name equals `name`."""
-        datasources = self.client.datasources.list(
-            per_page=200, projects=[project_name]
-        )
-        return len([ds for ds in datasources if ds.name == name])
+        """Number of datasources in a project whose name equals `name`.
+
+        The list call has no name filter, so every page of the project's datasources is read.
+        """
+        per_page = 200
+        count = 0
+        page = 0
+        while True:
+            datasources = self.client.datasources.list(
+                page=page, per_page=per_page, projects=[project_name]
+            )
+            count += len([ds for ds in datasources if ds.name == name])
+            if len(datasources) < per_page:
+                return count
+            page += 1
 
     def create_confluence_datasource(self, **kwargs):
         name = kwargs.get("name", get_random_name())

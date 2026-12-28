@@ -34,6 +34,7 @@ from codemie_test_harness.tests.ui.pageobject.datasources.datasource_sidebar imp
     DataSourceSidebar,
 )
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
+    ContentProcessingStrategy,
     DataSourceType,
     GIT_INTEGRATION_PLACEHOLDER,
     SUMMARIZATION_METHODS_LIST,
@@ -162,6 +163,17 @@ class CreateEditDatasourcePage(BasePage):
     @property
     def error_description_input(self):
         return self.page.get_by_text("Description is required")
+
+    @property
+    def content_processing_strategy_input(self):
+        """Content Processing Strategy combobox of the Git form (options Default and FAQ).
+
+        Recon: `#contentProcessingStrategy`, accessible name "Select processing strategy";
+        the id sits on the Autocomplete wrapper span, so the text input inside it is the
+        element that holds the value. The listbox opens on click followed by ArrowDown,
+        not on a plain click.
+        """
+        return self.page.locator('span#contentProcessingStrategy input[type="text"]')
 
     @property
     def datasource_type_selector(self):
@@ -605,6 +617,26 @@ class CreateEditDatasourcePage(BasePage):
         return self
 
     @step
+    def select_content_processing_strategy(self, value: str):
+        """Pick a Content Processing Strategy option of the Git form."""
+        self.content_processing_strategy_input.click()
+        self.content_processing_strategy_input.press("ArrowDown")
+        self.page.get_by_role("option", name=value, exact=True).click()
+        self.should_see_content_processing_strategy(value)
+        return self
+
+    @step
+    def should_see_content_processing_strategy(self, value: str):
+        """Assert the Content Processing Strategy combobox holds the given option.
+
+        The control is a combobox like the type and embeddings-model pickers, which
+        expose their selection as the field value; the strategy decides the create route
+        (FAQ goes to the Git FAQ endpoint), so it is checked, not assumed.
+        """
+        expect(self.content_processing_strategy_input).to_have_value(value)
+        return self
+
+    @step
     def select_integration(self, value: str):
         self.integration_dropdown.click()
         self.dropdown_values(value).click()
@@ -760,6 +792,41 @@ class CreateEditDatasourcePage(BasePage):
             self.select_summarization_method(summarization_method)
         if embeddings_model:
             self.select_embeddings_model(embeddings_model)
+        self.click_create()
+        return name
+
+    @step
+    def create_git_faq_datasource(
+        self,
+        name: Optional[str] = None,
+        project_name: Optional[str] = None,
+        description: Optional[str] = None,
+        shared: bool = False,
+        repo_link: Optional[str] = None,
+        branch: Optional[str] = None,
+        embeddings_model: Optional[str] = None,
+        integration: Optional[str] = None,
+    ):
+        """
+        Creates a Git FAQ DataSource: type Git with Content Processing Strategy = FAQ.
+
+        The type list has no "Git FAQ" entry; FAQ is the strategy of a Git datasource.
+        The integration pick is verified to stick after the strategy changed, because the
+        strategy switch is not observed to keep it (recon walked it only without an integration).
+        """
+        name = self._base_create_datasource(
+            name, project_name, description, DataSourceType.GIT, shared, integration
+        )
+        self.select_content_processing_strategy(ContentProcessingStrategy.FAQ.value)
+        if integration:
+            self.should_see_selected_integration(integration)
+        if repo_link:
+            self.fill_repo_link(repo_link)
+        if branch:
+            self.fill_branch(branch)
+        if embeddings_model:
+            self.select_embeddings_model(embeddings_model)
+        self.should_see_content_processing_strategy(ContentProcessingStrategy.FAQ.value)
         self.click_create()
         return name
 

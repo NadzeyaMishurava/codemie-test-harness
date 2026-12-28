@@ -43,7 +43,10 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     UNSUPPORTED_FILE_NAME,
     UNSUPPORTED_FILE_TYPE_TOAST,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.base_utils import (
+    get_random_mixed_case_name,
+    get_random_name,
+)
 from codemie_test_harness.tests.utils.constants import FILES_PATH
 
 TXT_FILE_NAME = "test.txt"
@@ -240,6 +243,69 @@ def test_create_git_datasource(page, gitlab_integration, cleanup_file_datasource
         type_=DataSourceFilterType.CODE,
         created_by=TEST_USER,
     )
+
+
+# @case consistent-case-datasource-integration-names_TC_001
+@pytest.mark.gitlab
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_git_datasource_with_mixed_case_name_is_listed_as_entered(
+    page, gitlab_integration, cleanup_file_datasources
+):
+    """The create form sends the Git datasource name as typed; the list shows it in the same case."""
+    datasource_page = DataSourcePage(page)
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_mixed_case_name()
+
+    create_page.navigate_to()
+    datasource = create_page.create_git_datasource(
+        name=name,
+        project_name=PROJECT,
+        repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        integration=gitlab_integration.alias,
+    )
+    cleanup_file_datasources.append(datasource)
+
+    datasource_page.should_see_table_row_with_values(
+        name=datasource,
+        status=DataSourceStatus.COMPLETED,
+        project=PROJECT,
+        type_=DataSourceFilterType.CODE,
+        created_by=TEST_USER,
+    )
+    datasource_page.should_see_name_exactly(name)
+
+
+# @case consistent-case-datasource-integration-names_TC_002
+@pytest.mark.gitlab
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_git_faq_datasource_with_mixed_case_name_is_listed_as_entered(
+    page, gitlab_integration, cleanup_file_datasources
+):
+    """A Git FAQ datasource (Git type, Content Processing Strategy FAQ) keeps its mixed-case name in the list."""
+    datasource_page = DataSourcePage(page)
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_mixed_case_name()
+
+    create_page.navigate_to()
+    datasource = create_page.create_git_faq_datasource(
+        name=name,
+        project_name=PROJECT,
+        repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        integration=gitlab_integration.alias,
+    )
+    cleanup_file_datasources.append(datasource)
+
+    datasource_page.should_see_table_row_with_values(
+        name=datasource,
+        status=DataSourceStatus.COMPLETED,
+        project=PROJECT,
+        created_by=TEST_USER,
+    )
+    datasource_page.should_see_name_exactly(name)
 
 
 @pytest.mark.confluence
