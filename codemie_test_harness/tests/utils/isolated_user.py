@@ -140,10 +140,15 @@ def isolated_user_session(
 
     Teardown order: the user's conversations, the project integrations of each project, the user-scope and global
     integrations this user owns, each project with everything scoped to it (as the harness
-    admin, admin_project_utils), and last the user. Tests get a client logged in after the
+    admin, admin_project_utils), and last the user, with its backend record on an auth-server stand. Tests get a client logged in after the
     projects exist, so its token carries both memberships.
     """
-    with new_logged_in_user(user_lifecycle, user_email("isolated"), admin=True) as user:
+    with new_logged_in_user(
+        user_lifecycle,
+        user_email("isolated"),
+        admin=True,
+        admin_users=admin_user_utils,
+    ) as user:
         admin_user_utils.update_admin_user(user.user_id, is_admin=True)
         UserUtils(user.client).wait_until_user_management_effective()
         user_project_utils = ProjectUtils(user.client)

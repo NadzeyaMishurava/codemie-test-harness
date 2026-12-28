@@ -13,7 +13,8 @@
 # limitations under the License.
 
 """UI tests for the other entry points of the integration form: the admin project page, the
-quick-create popup and the Schedulers forms. Runs as the harness admin (default login)."""
+quick-create popup and the Schedulers forms. Runs as the harness admin (default login); the
+Schedulers entry points sign in as a project admin (``ui_login_as``)."""
 
 import pytest
 
@@ -26,11 +27,18 @@ from codemie_test_harness.tests.ui.pageobject.datasources.create_edit_datasource
 from codemie_test_harness.tests.ui.pageobject.integrations.integration_form_page import (
     IntegrationFormPage,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.scheduler_form_page import (
+    SchedulerFormPage,
+)
 from codemie_test_harness.tests.ui.pageobject.integrations.schedulers_page import (
     SchedulersPage,
 )
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceFilterType,
+)
+from codemie_test_harness.tests.ui.test_data.schedulers_unified_list_test_data import (
+    FILTERS_OF_THE_PROJECT_SCOPE_LIST,
+    STATUS_DISABLED,
 )
 from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data import (
     CREATED_TOAST,
@@ -38,6 +46,7 @@ from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data i
     SCOPE_PROJECT,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 
 
 @pytest.fixture
@@ -130,18 +139,56 @@ def test_quick_create_popup_shows_no_scope_field(page):
     dialog.should_have_no_scope_field()
 
 
-# @case unified-integrations-list_TC_019
+# @case unify-user-and-project-schedulers_TC_012
 @pytest.mark.integration
-@pytest.mark.ui
-@pytest.mark.prod_regression
-@pytest.mark.parametrize(
-    "kind", SCHEDULER_KINDS, ids=lambda kind: f"{kind.lower()}_scheduler"
+@pytest.mark.scheduler
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
 )
-def test_schedulers_forms_show_no_scope_field(page, kind):
+@pytest.mark.ui_login_as("project_admin")
+@pytest.mark.ui
+def test_schedulers_create_opens_the_form_on_the_filtered_scope_and_cancel_keeps_the_filters(
+    page,
+):
     schedulers_page = SchedulersPage(page)
-    schedulers_page.navigate_to()
+    form = SchedulerFormPage(page)
+    schedulers_page.navigate_to(
+        filters=FILTERS_OF_THE_PROJECT_SCOPE_LIST, first_visit=True
+    )
+    schedulers_page.should_have_scope_selected(SCOPE_PROJECT)
+    schedulers_page.should_have_status_selected(STATUS_DISABLED)
 
-    schedulers_page.open_scheduler_form(kind)
+    schedulers_page.click_create()
 
-    schedulers_page.should_show_form(kind)
-    schedulers_page.should_have_no_scope_field()
+    form.wait_until_new_form_open()
+    form.should_be_on_new_form_for_scope(SCOPE_PROJECT)
+
+    form.cancel()
+
+    schedulers_page.should_be_back_on_the_list()
+    schedulers_page.should_have_scope_selected(SCOPE_PROJECT)
+    schedulers_page.should_have_status_selected(STATUS_DISABLED)
+
+
+# @case unify-user-and-project-schedulers_TC_017
+@pytest.mark.integration
+@pytest.mark.scheduler
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+@pytest.mark.parametrize(
+    "kind", SCHEDULER_KINDS, ids=lambda kind: f"{kind.lower()}_create_address"
+)
+@pytest.mark.ui_login_as("project_admin")
+@pytest.mark.ui
+def test_old_scheduler_create_addresses_redirect_to_the_unified_form_with_the_scope_kept(
+    page, kind
+):
+    form = SchedulerFormPage(page)
+
+    form.navigate_to_legacy_new_form(kind)
+
+    form.wait_until_new_form_open()
+    form.should_be_on_new_form_for_scope(kind)

@@ -1088,9 +1088,11 @@ def category_usage(
 
 
 @pytest.fixture
-def platform_user(keycloak_utils):
+def platform_user(keycloak_utils, user_utils):
     """User with no platform role and no project beyond their own personal project."""
-    with new_logged_in_user(keycloak_utils, user_email("member"), admin=False) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+    ) as user:
         yield user
 
 
@@ -1171,8 +1173,8 @@ def scoped_integrations():
 def personal_scheduler(integration_utils, scoped_integrations):
     """Factory: a USER scheduler of the harness account in the default project.
 
-    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
-    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    It shows in the Schedulers list, at All and User scope, and is deleted after the test.
+    The arguments are those of ``scheduler_credential_values``.
     """
 
     def _create(resource_type, resource_id, prompt=None, **credentials):
@@ -1598,23 +1600,35 @@ def isolated_datasources(isolated_user):
 
 @pytest.fixture
 def isolated_tool_assistant(isolated_assistant):
-    """Factory: an assistant of isolated_user with one tool and no integration attached.
+    """Factory: an assistant of isolated_user with one tool.
 
     The tool resolves its integration in the platform's default order (user, global,
-    project), which the default-integration tests check. context is one Context, for
-    example code_context(datasource). The project defaults to isolated_user.project_a.
+    project), which the default-integration tests check, unless settings pins one on the
+    toolkit and the tool. context is one Context or a list of them, for example
+    code_context(datasource); a list gives the assistant several data sources, in that
+    order. The project defaults to isolated_user.project_a.
 
     Create the integration the tool resolves BEFORE calling the factory: the platform
     refuses to create a tool assistant whose integration does not resolve yet (it answers
     without an assistant_id and create_assistant then times out).
     """
 
-    def _create(toolkit, tool_name, context=None, project_name=None):
+    def _create(toolkit, tool_name, context=None, project_name=None, settings=None):
+        if not context:
+            contexts = []
+        elif isinstance(context, (list, tuple)):
+            contexts = list(context)
+        else:
+            contexts = [context]
         kwargs = {
             "toolkits": [
-                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+                ToolKitDetails(
+                    toolkit=toolkit,
+                    tools=[ToolDetails(name=tool_name, settings=settings)],
+                    settings=settings,
+                )
             ],
-            "context": [context] if context else [],
+            "context": contexts,
             "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
         }
         if project_name:
@@ -2081,6 +2095,12 @@ def gitlab_integration(
 def gitlab_repo_link():
     """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
     return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def github_repo_link():
+    """URL of the GitHub test repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITHUB_PROJECT")
 
 
 @pytest.fixture(scope="session")

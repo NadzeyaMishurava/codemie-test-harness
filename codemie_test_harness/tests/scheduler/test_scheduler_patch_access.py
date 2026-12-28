@@ -47,6 +47,10 @@ from hamcrest import (
 )
 from requests import HTTPError
 
+from codemie_test_harness.tests.test_data.scheduler_list_test_data import (
+    SCOPE_PROJECT,
+    SCOPE_USER,
+)
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
@@ -178,6 +182,7 @@ def test_patch_scheduler_with_integration_id_is_not_found(
 )
 def test_patch_own_scheduler_saves_is_enabled(platform_user, own_user_scheduler):
     # @case scheduler-patch-changes-is-enabled_TC_003
+    # @case unify-user-and-project-schedulers_TC_005
     # The SDK raises on a non-2xx status, so a returned SchedulerListItem is the 200 response.
     updated = platform_user.client.schedulers.update(
         own_user_scheduler.id, is_enabled=False
@@ -186,6 +191,11 @@ def test_patch_own_scheduler_saves_is_enabled(platform_user, own_user_scheduler)
     assert_that(updated.id, equal_to(own_user_scheduler.id))
     assert_that(
         updated.is_enabled, is_(False), "The response must carry the new value."
+    )
+    assert_that(
+        updated.scope,
+        equal_to(SCOPE_USER),
+        "The response must state the scope of an own User scheduler, as the list does.",
     )
     assert_that(
         _is_enabled(platform_user.client, own_user_scheduler.id),
@@ -231,6 +241,7 @@ def test_patch_project_scheduler_as_its_project_admin(
     fresh_project_admin_client, project_a_scheduler
 ):
     # @case scheduler-patch-changes-is-enabled_TC_005
+    # @case unify-user-and-project-schedulers_TC_005
     updated = fresh_project_admin_client.schedulers.update(
         project_a_scheduler.id, is_enabled=False
     )
@@ -240,6 +251,11 @@ def test_patch_project_scheduler_as_its_project_admin(
         updated.is_enabled,
         is_(False),
         "The project admin must be able to disable a scheduler of their project.",
+    )
+    assert_that(
+        updated.scope,
+        equal_to(SCOPE_PROJECT),
+        "The response must state the scope of a Project scheduler, as the list does.",
     )
 
 
@@ -315,4 +331,34 @@ def test_patch_scheduler_with_unknown_id_is_not_found(request, caller_fixture):
             not_(contains_string("Internal Server Error")),
         ),
         "The 404 body must not carry internal-error text.",
+    )
+
+
+@pytest.mark.scheduler
+@pytest.mark.api
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+def test_delete_project_scheduler_as_plain_member_is_forbidden(
+    platform_user, shared_project_scheduler
+):
+    # @case unify-user-and-project-schedulers_TC_008
+    # Grounding: backend tests/codemie/rest_api/routers/test_project_settings.py:801 (a plain
+    # member's DELETE /v1/settings/project/{id} answers 403 and deletes nothing).
+    with pytest.raises(HTTPError) as error:
+        platform_user.client.integrations.delete(
+            setting_id=shared_project_scheduler.id,
+            setting_type=IntegrationType.PROJECT,
+        )
+
+    assert_that(
+        error.value.response.status_code,
+        equal_to(403),
+        "A plain member must be refused when deleting a Project scheduler.",
+    )
+    assert_that(
+        _is_enabled(shared_project_scheduler.owner_client, shared_project_scheduler.id),
+        is_(True),
+        "A refused delete must leave the Project scheduler listed and enabled.",
     )

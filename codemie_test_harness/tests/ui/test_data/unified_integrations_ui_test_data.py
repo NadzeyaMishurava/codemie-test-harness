@@ -70,7 +70,7 @@ CREATED_TOAST = "Integration created successfully"
 UPDATED_TOAST = "Integration updated successfully"
 DELETED_TOAST = "Integration deleted successfully"
 
-# Scheduler form kinds, as the Create menu names them.
+# Scheduler scopes, as the New Scheduler form's Scope toggle names them.
 SCHEDULER_KINDS = ["User", "Project"]
 
 SCOPE_BY_SETTING_TYPE = {

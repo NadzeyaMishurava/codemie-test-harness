@@ -30,6 +30,7 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 
 PAGE_URL = "/integrations"
+ALIAS_COLUMN_HEADER = "Alias"
 
 
 def _label_pattern(label: str):
@@ -152,6 +153,26 @@ class IntegrationsListPage(BasePage):
         """Table row whose Alias cell holds the alias."""
         return self.body_rows.filter(has_text=alias)
 
+    def _column_index(self, header_text: str) -> int:
+        """0-based index of the column whose header text contains `header_text`.
+
+        Read from the live header row, so a reordered or inserted column does not point a cell
+        lookup at the wrong column.
+        """
+        headers = self.table.get_by_role("columnheader").all_text_contents()
+        for index, text in enumerate(headers):
+            if header_text in text:
+                return index
+        raise AssertionError(f"No column header matches '{header_text}'; got {headers}")
+
+    def alias_cell(self, alias: str) -> Locator:
+        """Alias cell of the row whose Alias cell holds the alias, found by its column header."""
+        return (
+            self.row(alias)
+            .get_by_role("cell")
+            .nth(self._column_index(ALIAS_COLUMN_HEADER))
+        )
+
     def type_option(self, label: str) -> Locator:
         """Option of the open Type filter whose text starts with the label."""
         return labelled(self.type_options, label)
@@ -273,6 +294,20 @@ class IntegrationsListPage(BasePage):
     def should_show_row(self, alias: str):
         """The table lists a row with the alias."""
         expect(self.row(alias)).to_have_count(1)
+        return self
+
+    @step
+    def should_show_alias_exactly(self, alias: str):
+        """The row's Alias cell starts with the alias as given, letter case included.
+
+        `row` matches by `filter(has_text=)`, which ignores case, so a row shown in a different
+        case is still found; this compares the cell text with a case-sensitive pattern. The
+        cell may carry a badge after the alias (recon: "<alias>" then "Just saved").
+        """
+        expect(self.row(alias)).to_have_count(1)
+        expect(self.alias_cell(alias)).to_have_text(
+            re.compile(rf"^\s*{re.escape(alias)}(\s|$)")
+        )
         return self
 
     @step
