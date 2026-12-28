@@ -12,14 +12,33 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import re
 
 import pytest
-from codemie_sdk.models.workflow import WorkflowMode
-from hamcrest import assert_that, contains_string, is_not, matches_regexp
+from codemie_sdk.models.workflow import ExecutionStatus, WorkflowMode
+from hamcrest import (
+    assert_that,
+    contains_string,
+    equal_to,
+    is_not,
+    matches_regexp,
+)
 
-from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool
+from codemie_test_harness.tests.enums.tools import (
+    AgentWorkspaceTool,
+    ProjectManagementTool,
+)
+from codemie_test_harness.tests.test_data.jira_attachments_test_data import (
+    EXCEL_FILE,
+    ISSUE_URL,
+    WORKSPACE_PATH_KEY,
+    stored_path_pattern,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.jira_attachment_utils import (
+    parse_retrieval_result,
+)
 from codemie_test_harness.tests.utils.yaml_utils import (
     StateModel,
     ToolModel,
@@ -163,6 +182,84 @@ def test_workflow_bare_tool_states_share_workspace_across_states(
             rf'  "content": "{re.escape(file_content)}"\n'
             r"\}$"
         ),
+    )
+
+
+@pytest.mark.workflow
+@pytest.mark.direct_tool
+@pytest.mark.workspace
+@pytest.mark.jira
+@pytest.mark.api
+def test_workflow_bare_jira_state_stores_attachment_in_run_workspace(
+    workflow_utils, workflow_cleanup, jira_integration, jira_issue
+):
+    """A Jira tool step without an assistant stores an attachment in the workspace of its run.
+
+    Two tool states and no model: the first retrieves the attachment, the second lists the
+    workspace of the same run.
+    """
+    # @case retrieve-analyze-jira-issue-attachments_TC_016
+    attached = jira_issue.attach(EXCEL_FILE)
+    workflow_yaml = WorkflowYamlModel(
+        enable_summarization_node=False,
+        tools=[
+            ToolModel(
+                id="jira_tool",
+                tool=ProjectManagementTool.JIRA.value,
+                integration_alias=jira_integration.alias,
+                tool_args={
+                    "method": "GET",
+                    "relative_url": ISSUE_URL.format(key=jira_issue.key),
+                    "download_attachment": attached.name,
+                },
+            ),
+            ToolModel(
+                id="list_tool", tool=AgentWorkspaceTool.LIST_WORKSPACE_FILES.value
+            ),
+        ],
+        states=[
+            StateModel(
+                id="jira_state", tool_id="jira_tool", next={"state_id": "list_state"}
+            ),
+            StateModel(id="list_state", tool_id="list_tool", next={"state_id": "end"}),
+        ],
+    )
+    created_workflow = workflow_utils.create_workflow(
+        workflow_name=get_random_name(),
+        workflow_type=WorkflowMode.SEQUENTIAL,
+        workflow_yaml=prepare_yaml_content(workflow_yaml.model_dump(exclude_none=True)),
+    )
+    workflow_cleanup.append(created_workflow)
+
+    execution_id = workflow_utils.start_run(created_workflow.id)
+    execution = workflow_utils.wait_for_execution_to_stop_or_describe(
+        created_workflow.id, execution_id
+    )
+    outputs = workflow_utils.get_state_outputs(created_workflow.id, execution_id)
+
+    assert_that(
+        execution.status,
+        equal_to(ExecutionStatus.SUCCEEDED),
+        f"the run succeeds; state outputs: {outputs}",
+    )
+    result = parse_retrieval_result(outputs["jira_state"])
+    path = result.get(WORKSPACE_PATH_KEY)
+    assert_that(
+        result,
+        equal_to(
+            {
+                "name": attached.name,
+                WORKSPACE_PATH_KEY: path,
+                "size": len(attached.content),
+            }
+        ),
+        "the Jira state returns exactly the name, the workspace path and the size",
+    )
+    assert_that(path, matches_regexp(stored_path_pattern(attached.id, attached.name)))
+    assert_that(
+        [item["path"] for item in json.loads(outputs["list_state"])],
+        equal_to([path]),
+        "the next state of the run lists the stored file and nothing else",
     )
 
 

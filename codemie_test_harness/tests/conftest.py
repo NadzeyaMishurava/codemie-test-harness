@@ -151,6 +151,7 @@ from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
+from codemie_test_harness.tests.utils.jira_attachment_utils import temporary_issue
 from codemie_test_harness.tests.utils.jira_seed import (
     SeedIssue,
     resolve_seeded,
@@ -2502,6 +2503,13 @@ def jira_integration(integration_utils, jira_seed_issue):
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture
+def jira_issue():
+    """A fresh Jira issue, deleted after the test."""
+    with temporary_issue() as issue:
+        yield issue
 
 
 @pytest.fixture(scope="function")

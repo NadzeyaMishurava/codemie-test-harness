@@ -1716,6 +1716,15 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_show_number_in_reply(self, number: str, timeout: int = 30000):
+        """The last assistant message shows `number` as a number of its own, not as a part
+        of a longer number or of an issue key."""
+        expect(self.assistant_message.last).to_contain_text(
+            re.compile(rf"(?<![\d-]){re.escape(number)}(?!\d)"), timeout=timeout
+        )
+        return self
+
+    @step
     def should_not_show_text_in_chat(self, text: str):
         """No element in the chat history shows `text`. Check it only after the message
         has rendered, or it passes on an empty page."""
