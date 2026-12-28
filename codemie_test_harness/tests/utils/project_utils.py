@@ -489,6 +489,38 @@ class ProjectUtils(BaseUtils):
         message = detail.get("message") if isinstance(detail, dict) else None
         return message if isinstance(message, str) and message else None
 
+    def wait_until_cli_analytics_setting_writable(
+        self,
+        project_name: str,
+        consecutive: int = 4,
+        timeout: int = 120,
+        interval: int = 2,
+    ) -> None:
+        """Wait until this client's admin/maintainer role lets it change the CLI analytics setting.
+
+        A replica that still caches the user without the role answers PATCH
+        /v1/projects/{name} with 403. The probe patches `project_name`, which the caller
+        created for it and deletes afterwards, so it never touches a project the test does not
+        own. Only a successful PATCH counts: a 401 or a gateway 5xx says nothing about the
+        role. Several in a row make it unlikely that one fresh replica gave them all.
+        """
+        deadline = time.monotonic() + timeout
+        streak = 0
+        status = None
+        while time.monotonic() < deadline:
+            try:
+                self.update_project(project_name, cli_analytics_enabled=True)
+                status = 200
+            except requests.HTTPError as e:
+                status = e.response.status_code
+            streak = streak + 1 if status == 200 else 0
+            if streak >= consecutive:
+                return
+            time.sleep(interval)
+        raise TimeoutError(
+            f"CLI analytics setting did not become writable in time, last status: {status}"
+        )
+
     def set_default_model(
         self, project_name: str, default_model: str
     ) -> ProjectAllowedModelsResponse:

@@ -99,6 +99,9 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 from codemie_test_harness.tests.utils.admin_utils import AdminUtils
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_for_entity
+from codemie_test_harness.tests.test_data.projects_test_data import (
+    get_project_create_data,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
@@ -227,6 +230,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_auditor_without_admin_roles,
     assert_principal_is,
     assert_stored_roles,
+    delete_projects_strict,
     wait_until_auditor_effective,
 )
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
@@ -1424,7 +1428,9 @@ def unrelated_client(keycloak_utils):
         yield user.client
 
 
-def _module_user_client(keycloak_utils, user_utils, label, **role):
+def _module_user_client(
+    keycloak_utils, user_utils, admin_utils, project_utils, label, **role
+):
     """Generator body of the module-scoped sender fixtures: optional global role, deleted at the end."""
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
@@ -1432,35 +1438,58 @@ def _module_user_client(keycloak_utils, user_utils, label, **role):
             UserUtils(user.client).wait_until_user_management_effective(
                 changed_at=time.monotonic()
             )
+            # The probe patches a project of its own, never one that already exists on the stand.
+            probe = get_project_create_data()["name"]
+            admin_utils.create_project(probe)
+            try:
+                ProjectUtils(user.client).wait_until_cli_analytics_setting_writable(
+                    probe
+                )
+            finally:
+                delete_projects_strict(project_utils, [probe])
         yield user.client
 
 
 @pytest.fixture(scope="module")
-def gate_admin_client(keycloak_utils, user_utils):
+def gate_admin_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped global admin (ingest senders must outlive a single test)."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gateadmin", is_admin=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gateadmin",
+        is_admin=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_maintainer_client(keycloak_utils, user_utils):
+def gate_maintainer_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped user with the maintainer flag only."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gatemaint", is_maintainer=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gatemaint",
+        is_maintainer=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_member_client(keycloak_utils, user_utils):
+def gate_member_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user (MB); gate_projects makes it a member of p_on and p_off."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gatemember")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gatemember"
+    )
 
 
 @pytest.fixture(scope="module")
-def gate_outsider_client(keycloak_utils, user_utils):
+def gate_outsider_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user with no membership in any gate project (NR)."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gateoutsider")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gateoutsider"
+    )
 
 
 @pytest.fixture
