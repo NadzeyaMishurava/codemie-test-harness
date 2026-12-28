@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-01T13:33:43Z",
+  "generated": "2026-12-16T13:12:54Z",
   "test_repo": {
     "separate": false,
     "root": "."
@@ -223,5 +223,20 @@
       "auditor"
     ],
     "max_test_seconds": 240
+  },
+  "babysit": {
+    "enabled": true,
+    "start": "auto",
+    "max_iterations": 10,
+    "resolve_threads": "fixed",
+    "policy": {
+      "ci.test-failure": "autofix",
+      "ci.flaky": "autofix",
+      "review.style": "autofix",
+      "review.test-code": "autofix",
+      "review.question": "autofix",
+      "merge.clean": "autofix",
+      "merge.conflict": "autofix"
+    }
   }
 }
