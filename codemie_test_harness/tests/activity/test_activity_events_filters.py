@@ -21,6 +21,8 @@ Covers:
     TC-007  Actor ID and entity ID filters return only matching events (merged)
     TC-008  Date range filter and sort direction control results correctly (merged)
     TC-009  Pagination controls work: limit, offset, and total are consistent (merged)
+    Date and domain filters show budget, user and project records outliving the default
+    retention period, and no expired record of the other groups
 """
 
 from datetime import datetime, timedelta, timezone
@@ -33,6 +35,7 @@ from hamcrest import (
     greater_than_or_equal_to,
     less_than_or_equal_to,
     not_none,
+    only_contains,
 )
 
 
@@ -407,4 +410,32 @@ def test_pagination_controls_limit_offset_and_total_are_consistent(
         page_a.pagination.pages,
         greater_than_or_equal_to(2),
         "pagination.pages should be >= 2",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Retention: which groups outlive the default period
+# ---------------------------------------------------------------------------
+
+
+# @case audit-durability-and-retention_TC_002
+@pytest.mark.activity
+@pytest.mark.api
+def test_only_budget_user_and_project_records_outlive_the_default_retention(
+    retention_snapshot,
+):
+    """Budget, user and project records are kept past 90 days; the other groups are purged.
+
+    Login and logout records have a period of their own, which this test does not check.
+    """
+    assert_that(
+        retention_snapshot.long_retention_totals.values(),
+        only_contains(greater_than(0)),
+        "each long-retention group should still hold records older than the default "
+        f"period: {retention_snapshot.long_retention_totals}",
+    )
+    assert_that(
+        retention_snapshot.expired_records,
+        equal_to({}),
+        "no other group should hold a record older than the default period",
     )

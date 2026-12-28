@@ -17,9 +17,10 @@
 import contextlib
 import secrets
 from dataclasses import dataclass
-from typing import List
+from typing import Dict, List
 
 import pytest
+from hamcrest import assert_that, has_items
 from codemie_sdk.models.activity_event import ActivityEventListItem
 
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
@@ -30,16 +31,28 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     get_user_lifecycle_utils,
+)
+from codemie_test_harness.tests.test_data.activity_retention_test_data import (
+    DEFAULT_RETENTION_DAYS,
+    DEFAULT_RETENTION_DOMAINS,
+    EXPIRED_AFTER_DAYS,
+    LONG_RETENTION_DOMAINS,
+    NEAR_LIMIT_FROM_DAYS,
+    days_ago,
 )
 from codemie_test_harness.tests.test_data.budget_test_data import (
     project_key_alias,
 )
 from codemie_test_harness.tests.test_data.project_activity_test_data import (
     ADMIN_UPDATES,
+    ASSISTANT_GRANT_ADDED,
+    ASSISTANT_GRANT_REMOVED,
 )
+from codemie_test_harness.tests.utils.base_utils import poll_until
 
 
 @pytest.fixture(scope="session")
@@ -215,4 +228,151 @@ def populated_trail(trail_project, trail_project_admin, project_utils, activity_
         project=trail_project,
         admin_user_id=trail_project_admin.user_id,
         events=activity_utils.list_all_project_events(trail_project.instance_id),
+    )
+
+
+@dataclass(frozen=True)
+class AssistantGrantTrail:
+    project: TrailProject
+    assistant_id: str
+    assistant_name: str
+    owner_id: str
+    """User who owns the assistant and made both changes."""
+    grantee_id: str
+    events: List[ActivityEventListItem]
+    """The assistant events of the project trail, newest first."""
+
+
+@pytest.fixture
+def assistant_grant_trail(
+    trail_project,
+    second_platform_user,
+    assistant_factory,
+    client,
+    activity_utils,
+):
+    """A fresh project whose trail holds one assistant grant followed by its revoke.
+
+    The assistant is created in the project, shared with a second user and the share is
+    revoked again. Each test gets its own project, so the trail holds no other assistant.
+    """
+    assistant = assistant_factory.create(project_name=trail_project.name)
+    grantee_id = second_platform_user.user_id
+    client.assistants.share(assistant.id, [grantee_id])
+    client.assistants.revoke_share(assistant.id, [grantee_id])
+
+    def read_assistant_events():
+        return activity_utils.list_all_project_events(
+            trail_project.instance_id, domain=["assistant"]
+        )
+
+    # Activity events are written asynchronously, so wait until both are readable.
+    events = poll_until(
+        read_assistant_events,
+        lambda found: {ASSISTANT_GRANT_ADDED, ASSISTANT_GRANT_REMOVED}
+        <= {event.event_type for event in found},
+        timeout=20.0,
+    )
+    assert_that(
+        {event.event_type for event in events},
+        has_items(ASSISTANT_GRANT_ADDED, ASSISTANT_GRANT_REMOVED),
+        "both assistant events should be readable in the project trail",
+    )
+    return AssistantGrantTrail(
+        project=trail_project,
+        assistant_id=assistant.id,
+        assistant_name=assistant.name,
+        owner_id=client.users.about_me().user_id,
+        grantee_id=grantee_id,
+        events=events,
+    )
+
+
+@pytest.fixture
+def direct_project_budget(
+    admin_project_budget_utils, lite_llm_budget_utils, trail_project
+):
+    """A single platform budget created directly for trail_project, deleted after the test.
+
+    Yields the created budget as returned by the admin API.
+    """
+    budget = admin_project_budget_utils.create_project_budget(
+        trail_project.name, f"autotest-pbd-{secrets.token_hex(4)}"
+    )
+    yield budget
+    try:
+        admin_project_budget_utils.delete_project_budget(budget["budget_id"])
+    finally:
+        with contextlib.suppress(Exception):
+            lite_llm_budget_utils.delete_key_by_alias(
+                project_key_alias(trail_project.name, "platform")
+            )
+
+
+@dataclass(frozen=True)
+class RetentionSnapshot:
+    """What the global log holds beyond the default retention period."""
+
+    long_retention_totals: Dict[str, int]
+    """Records older than EXPIRED_AFTER_DAYS of each long-retention group."""
+    expired_records: Dict[str, str]
+    """Total and oldest record of each default-retention group that still holds records
+    older than EXPIRED_AFTER_DAYS; empty when the purge works."""
+
+
+@pytest.fixture
+def retention_snapshot(activity_utils):
+    """Read-only look at the old records of the stand, one event per request.
+
+    Skips off preview, before any request: the retention settings are unknown there.
+    An expired record of a default-retention group is conclusive, so it is read first and
+    never skipped over. Only when there is none does the fixture skip for a stand that
+    cannot prove anything: it has no old record of a long-retention group, or no record of
+    a default-retention group is close enough to its limit for a stopped purge to show.
+    """
+    if not EnvironmentResolver.is_preview():
+        pytest.skip(
+            "not applicable: only preview is known to use the default retention"
+        )
+
+    expired_before = days_ago(EXPIRED_AFTER_DAYS)
+    expired_records = {}
+    for domain in DEFAULT_RETENTION_DOMAINS:
+        expired = activity_utils.list_activity_events(
+            domain=[domain], to_dt=expired_before, sort_dir="asc", limit=1
+        )
+        if expired.pagination.total:
+            oldest = expired.data[0]
+            expired_records[domain] = (
+                f"{expired.pagination.total} record(s), oldest {oldest.event_type} "
+                f"{oldest.id} of {oldest.created_at}"
+            )
+
+    long_retention_totals = {
+        domain: activity_utils.list_activity_events(
+            domain=[domain], to_dt=expired_before, limit=1
+        ).pagination.total
+        for domain in LONG_RETENTION_DOMAINS
+    }
+    if not expired_records and not any(long_retention_totals.values()):
+        pytest.skip(
+            f"not applicable: no record of {LONG_RETENTION_DOMAINS} is older than "
+            f"{EXPIRED_AFTER_DAYS} days"
+        )
+
+    if not expired_records:
+        near_limit = activity_utils.list_activity_events(
+            domain=DEFAULT_RETENTION_DOMAINS,
+            from_dt=days_ago(DEFAULT_RETENTION_DAYS),
+            to_dt=days_ago(NEAR_LIMIT_FROM_DAYS),
+            limit=1,
+        )
+        if not near_limit.pagination.total:
+            pytest.skip(
+                f"not applicable: no record of {DEFAULT_RETENTION_DOMAINS} is "
+                f"{NEAR_LIMIT_FROM_DAYS}-{DEFAULT_RETENTION_DAYS} days old"
+            )
+
+    return RetentionSnapshot(
+        long_retention_totals=long_retention_totals, expired_records=expired_records
     )
