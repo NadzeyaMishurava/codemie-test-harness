@@ -14,19 +14,15 @@
 
 """Utility functions for project management tests."""
 
-import inspect
 import json
 import logging
 import time
-from functools import cache
 from typing import Callable, List, Optional
 from uuid import UUID
 
-import pytest
 import requests
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
-from codemie_sdk.services.project import ProjectService
 from codemie_sdk.models.project import (
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
@@ -52,28 +48,6 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 _BUDGET_SPENDING_POLL_INTERVAL = 10
 _USERS_PER_PAGE = 100
 logger = logging.getLogger(__name__)
-
-
-@cache
-def sdk_lists_projects_by_ai_attribution() -> bool:
-    """Whether the installed SDK's `list_projects` accepts the `cli_analytics_enabled` filter.
-
-    Read once from the signature, so a test that needs the filter is skipped on an SDK release
-    that predates it and runs unchanged as soon as the installed SDK has the parameter."""
-    return (
-        "cli_analytics_enabled"
-        in inspect.signature(ProjectService.list_projects).parameters
-    )
-
-
-# Marker for the tests that send the `cli_analytics_enabled` list filter through the SDK.
-requires_ai_attribution_list_filter = pytest.mark.skipif(
-    not sdk_lists_projects_by_ai_attribution(),
-    reason=(
-        "installed codemie-sdk-python's list_projects has no cli_analytics_enabled; "
-        "needs the SDK release that includes it"
-    ),
-)
 
 
 class ProjectUtils(BaseUtils):

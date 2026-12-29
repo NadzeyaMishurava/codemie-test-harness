@@ -40,9 +40,6 @@ from codemie_test_harness.tests.test_data.projects_test_data import (
     cost_center_filter_selection_test_data,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.project_utils import (
-    requires_ai_attribution_list_filter,
-)
 
 
 @pytest.mark.project
@@ -170,7 +167,6 @@ def test_list_projects_cost_center_filter_combines_with_assigned_budgets_filter(
 @pytest.mark.parametrize(
     "search_by_term, filter_by_cost_center, listed_names", COMBINED_FILTER_CASES
 )
-@requires_ai_attribution_list_filter
 def test_list_projects_enabled_filter_combines_with_search_and_cost_center(
     project_utils,
     project_flag_admin,
@@ -221,7 +217,6 @@ def test_list_projects_enabled_filter_combines_with_search_and_cost_center(
 @pytest.mark.budget
 @pytest.mark.enterprise
 @pytest.mark.api
-@requires_ai_attribution_list_filter
 def test_list_projects_enabled_filter_combines_with_cost_center_and_assigned_budgets(
     project_utils, project_flag_admin, cost_center, project, cost_center_budget_projects
 ):

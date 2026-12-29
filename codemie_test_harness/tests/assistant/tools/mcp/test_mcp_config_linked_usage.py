@@ -267,6 +267,14 @@ def test_sort_by_usage_orders_mcp_list_by_summed_counts_for_managers_only(
         search=prefix, per_page=100, sort_by_usage="asc"
     )
     assert_that(_names(asc_page), equal_to(ascending))
+    # `list` returns the rows alone; it must pass the sort on as `list_page` does.
+    for direction, expected_names in (("desc", descending), ("asc", ascending)):
+        rows = client.mcp_configs.list(
+            search=prefix, per_page=100, sort_by_usage=direction
+        )
+        assert_that(
+            [row.name for row in rows], equal_to(expected_names), f"list {direction}"
+        )
     assert_that(
         _names(client.mcp_configs.list_page(search=prefix, per_page=100)),
         equal_to(by_name),
