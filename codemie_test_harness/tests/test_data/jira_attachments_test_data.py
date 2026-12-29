@@ -165,25 +165,6 @@ class SupportedFile:
     markers: tuple[str, ...]
 
 
-EMPTY_PDF_ANALYSIS_DEFECT = "known bug: stored-pdf-analysis-returns-no-text"
-
-# The whole analysis output is document headers with nothing but whitespace after them.
-_EMPTY_ANALYSIS = re.compile(
-    r"(?:\s*###SOURCE DOCUMENT###\s*\*\*Source:\*\*[^\n]*\n\s*\*\*File Content:\*\*\s*)+"
-)
-
-
-class EmptyFileAnalysis(AssertionError):
-    """The analysis named the file but returned no text. The only failure the known-bug
-    marker of the PDF variant may absorb."""
-
-
-def assert_analysis_has_text(output: str) -> None:
-    """Fail with ``EmptyFileAnalysis`` when the analysis output has a header and no text."""
-    if _EMPTY_ANALYSIS.fullmatch(output):
-        raise EmptyFileAnalysis(f"the analysis returned no text: {output!r}")
-
-
 SUPPORTED_FILES = [
     pytest.param(
         SupportedFile(EXCEL_FILE, True, (EXCEL_ROW_MARKER, EXCEL_CELL_VALUE)),
@@ -214,11 +195,6 @@ SUPPORTED_FILES = [
             SampleFile.fixture("test_multipage.pdf"), False, ("MULTIPAGE_MARKER_P2",)
         ),
         id="pdf-by-name",
-        # ``raises`` limits the marker to the empty analysis: a failed retrieval, a wrong
-        # stored file or any other analysis output still fails the test.
-        marks=pytest.mark.xfail(
-            strict=True, raises=EmptyFileAnalysis, reason=EMPTY_PDF_ANALYSIS_DEFECT
-        ),
     ),
     pytest.param(
         SupportedFile(

@@ -77,7 +77,6 @@ from codemie_test_harness.tests.test_data.jira_attachments_test_data import (
     WORKSPACE_TEXT_CALLS,
     ExecutableAttachmentCopied,
     analyze_path_prompt,
-    assert_analysis_has_text,
     assert_no_executable,
     copy_attachments_prompt,
     get_prompt,
@@ -331,10 +330,8 @@ def test_supported_attachment_is_stored_unchanged_and_readable(
     )
 
     assert_retrieved(chat, attached)
-    analysis = chat.tool_output(STORED_FILE_ANALYSIS)
-    assert_analysis_has_text(analysis)
     assert_that(
-        analysis,
+        chat.tool_output(STORED_FILE_ANALYSIS),
         all_of(*(contains_string(marker) for marker in supported.markers)),
         "the analysis of the stored file returns its content",
     )
