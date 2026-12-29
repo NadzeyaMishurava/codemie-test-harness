@@ -214,9 +214,7 @@ def test_marketplace_filter_by_created(page, skills_to_delete):
     marketplace_page.navigate_to()
 
     # Filter by created by me
-    sent = marketplace_page.count_list_requests_after_created_by_me()
-    if sent > marketplace_page.MAX_LIST_REQUESTS_PER_FILTER:
-        pytest.xfail("known bug: skills-created-by-me-filter-request-loop")
+    marketplace_page.filter_by_created_by_me(True)
 
     # Search for the published skill in marketplace
     marketplace_page.search_skills(test_data.name)

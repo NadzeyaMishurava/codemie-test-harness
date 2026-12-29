@@ -24,11 +24,6 @@ from codemie_test_harness.tests.ui.test_data.category_usage_test_data import (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="known bug: assistants-search-text-lost-while-filters-load",
-)
 @pytest.mark.assistant
 @pytest.mark.ui
 def test_assistants_search_text_survives_filter_loading(page):

@@ -31,9 +31,6 @@ def test_created_by_me_filter_loads_the_skills_list_once(page):
     page.wait_for_load_state("networkidle")
 
     sent = marketplace.count_list_requests_after_created_by_me()
-    # Not a strict marker: the loop starts on most page loads, not on all of them.
-    if sent > marketplace.MAX_LIST_REQUESTS_PER_FILTER:
-        pytest.xfail("known bug: skills-created-by-me-filter-request-loop")
 
     assert_that(
         sent,

@@ -44,8 +44,7 @@ class SkillsMarketplacePage(BasePage):
     """Page object for the Skills Marketplace page."""
 
     page_url = "/skills/marketplace"
-    # One request for a changed filter; a few more are tolerated. The known request loop
-    # (skills-created-by-me-filter-request-loop) sends about 100 a second.
+    # One request for a changed filter; a few more are tolerated. A request loop sends far more.
     MAX_LIST_REQUESTS_PER_FILTER = 5
 
     def __init__(self, page):
@@ -230,7 +229,7 @@ class SkillsMarketplacePage(BasePage):
         self.page.on("request", _record)
         try:
             with self.page.expect_request(_is_created_by_list_request):
-                # Not check(): the request loop flips the box, and check() then fails on its state.
+                # Not check(): a request loop flips the box, and check() then fails on its state.
                 self.created_by_me_checkbox.click()
             # A fixed time on purpose: the check is that requests stop.
             self.page.wait_for_timeout(observation_ms)

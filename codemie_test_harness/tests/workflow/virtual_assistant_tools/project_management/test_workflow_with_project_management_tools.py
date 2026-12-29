@@ -19,7 +19,6 @@ from codemie_test_harness.tests.test_data.project_management_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
-    xfail_if_confluence_cloud_page_endpoint_gone,
     assert_tool_triggered,
 )
 from codemie_test_harness.tests.utils.constants import (
@@ -82,6 +81,4 @@ def test_workflow_with_virtual_assistant_with_project_management_tools(
     )
     assert_tool_triggered(tool_name, triggered_tools)
 
-    if integration_type == ProjectManagementIntegrationType.CONFLUENCE_CLOUD:
-        xfail_if_confluence_cloud_page_endpoint_gone(response)
     similarity_check.check_similarity(response, expected_response)
