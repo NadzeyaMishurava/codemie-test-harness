@@ -123,6 +123,7 @@ class ProjectUtils(BaseUtils):
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
         cli_analytics_enabled: Optional[bool] = None,
+        budget_category: Optional[str] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -140,12 +141,14 @@ class ProjectUtils(BaseUtils):
             cli_analytics_enabled: Return only projects whose AI Attribution (CLI analytics)
                 setting matches; the setting is visible to the caller only for the projects in
                 their scope. None sends no filter
+            budget_category: Return only projects with an assigned budget in this category
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids and cli_analytics_enabled parameters.
+        # release that predates the cost_center_ids, cli_analytics_enabled and budget_category
+        # parameters.
         optional_filters = {
             **({"cost_center_ids": cost_center_ids} if cost_center_ids else {}),
             **(
@@ -153,6 +156,7 @@ class ProjectUtils(BaseUtils):
                 if cli_analytics_enabled is not None
                 else {}
             ),
+            **({"budget_category": budget_category} if budget_category else {}),
         }
         return self.client.projects.list_projects(
             search=search,
