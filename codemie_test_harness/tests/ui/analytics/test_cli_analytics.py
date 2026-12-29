@@ -32,6 +32,10 @@ from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
     MDY_SLASH_12H,
 )
 
+# A test waits for up to eight slow section loads in a row (SECTION_DATA_TIMEOUT_MS each), so the
+# default limit would end it before the wait that names the slow request.
+pytestmark = pytest.mark.timeout(900)
+
 
 @pytest.mark.ui
 @pytest.mark.smoke

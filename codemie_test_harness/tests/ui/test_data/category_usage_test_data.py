@@ -27,12 +27,12 @@ LIST_FAILED_ALERT = (
     "Usage unavailable: categories could not be loaded. Delete is disabled."
 )
 DELETE_IN_USE_TOOLTIP = (
-    "This category is in use by assistants, workflows or hosted apps and cannot be "
-    "deleted. Remove it from all of them first."
+    "This category is in use by assistants, workflows, hosted apps or skills and cannot "
+    "be deleted. Remove it from all of them first."
 )
 DELETE_USAGE_UNAVAILABLE_TOOLTIP = "Cannot delete category: usage data unavailable"
 EDIT_IN_USE_WARNING = (
-    "This category is in use by assistants, workflows or hosted apps. "
+    "This category is in use by assistants, workflows, hosted apps or skills. "
     "Changes may affect them."
 )
 DELETE_DIALOG_HEADING = "Delete Category?"

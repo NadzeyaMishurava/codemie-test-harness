@@ -46,6 +46,11 @@ from codemie_test_harness.tests.ui.test_data.analytics_test_data import (
 )
 
 
+# The section requests are slow and queue behind each other: one overview takes 5-20 s, more
+# while parallel tests open the page. These tests check what the page shows, not its speed.
+SECTION_DATA_TIMEOUT_MS = 90000
+
+
 class SectionSpec(NamedTuple):
     """What proves a CLI Analytics section has rendered."""
 
@@ -254,7 +259,7 @@ class CLIAnalyticsPage(BasePage):
                 self.page.expect_response(
                     lambda r, e=endpoint: r.request.method == "GET"
                     and urlparse(r.url).path.endswith(self.API_PATH + e),
-                    timeout=30000,
+                    timeout=SECTION_DATA_TIMEOUT_MS,
                 )
             )
             waiters.append((endpoint, waiter))
@@ -324,7 +329,7 @@ class CLIAnalyticsPage(BasePage):
             lambda r: r.request.method == "GET"
             and urlparse(r.url).path.endswith(self.API_PATH + "sessions")
             and parse_qs(urlparse(r.url).query).get("search") == [text],
-            timeout=30000,
+            timeout=SECTION_DATA_TIMEOUT_MS,
         ) as sessions:
             self.sessions_search_input.fill(text)
         response = sessions.value
@@ -341,7 +346,7 @@ class CLIAnalyticsPage(BasePage):
         with self.page.expect_response(
             lambda r: r.request.method == "GET"
             and bool(self.SESSION_DETAIL_PATH.search(urlparse(r.url).path)),
-            timeout=30000,
+            timeout=SECTION_DATA_TIMEOUT_MS,
         ) as detail:
             # The first (date) cell is plain text; clicks on links/buttons don't select the row.
             row.get_by_role("cell").first.click()

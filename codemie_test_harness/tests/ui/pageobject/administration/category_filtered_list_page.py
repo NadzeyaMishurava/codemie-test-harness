@@ -29,7 +29,9 @@ A marketplace workflow counter opens ``/workflows/marketplace`` with the filter 
 """
 
 import re
+import time
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -41,10 +43,16 @@ from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
 _LOAD_TIMEOUT_MS = 15000
 _HOSTED_PROJECT_URL = "/apps/project"
 _ASSISTANTS_PROJECT_URL = "/assistants/project"
+_CREATED_BY_OPTIONS_URL = re.compile(r"/v1/assistants/users(\?|$)")
+_OPTIONS_TIMEOUT_MS = 30000
 
 
 class CategoryFilteredListPage(BasePage):
     """An assistants, workflows or hosted-apps list, as a category usage counter opens it."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self._held_options_routes = []
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -84,9 +92,56 @@ class CategoryFilteredListPage(BasePage):
 
     @step
     def search(self, term: str):
-        """Type ``term`` into the list's Search box and submit it."""
+        """Type ``term`` into the Assistants Search box and submit it.
+
+        The page clears the box when a filter list finishes loading after the typing (known bug,
+        see ``test_assistants_search_text_survives_filter_loading``), so a lost term is typed again.
+        Only for Assistants: the Workflows list puts the term in another URL parameter.
+        """
+        applied = re.compile(rf"[?&]search={re.escape(term)}(&|$)")
+        for _ in range(3):
+            self.search_input.fill(term)
+            self.page.keyboard.press("Enter")
+            try:
+                self.page.wait_for_url(applied, timeout=5000, wait_until="commit")
+                break
+            except PlaywrightTimeoutError:
+                continue
+        return self
+
+    @step
+    def open_assistants_with_created_by_options_held(self):
+        """Open the Assistants Project tab and hold the answer with the "Created by" options."""
+        self.page.clock.install()
+        self.page.route(
+            _CREATED_BY_OPTIONS_URL,
+            lambda route: self._held_options_routes.append(route),
+        )
+        with self.page.expect_request(_CREATED_BY_OPTIONS_URL):
+            self.page.goto(_ASSISTANTS_PROJECT_URL, wait_until="domcontentloaded")
+        self.search_input.wait_for()
+        return self
+
+    @step
+    def type_search_while_created_by_options_arrive(self, term: str):
+        """Type ``term``, then let the held "Created by" options in before the search is applied.
+
+        The page applies the search 1 s after the typing. Its timers are paused until the options
+        have arrived, so the order does not depend on how fast the test or the server is.
+        """
+        self.page.clock.pause_at(time.time() + 1)
         self.search_input.fill(term)
-        self.page.keyboard.press("Enter")
+        held, self._held_options_routes = self._held_options_routes, []
+        if not held:
+            raise RuntimeError('No "Created by" options request was held')
+        for route in held:
+            with self.page.expect_response(
+                _CREATED_BY_OPTIONS_URL, timeout=_OPTIONS_TIMEOUT_MS
+            ) as options:
+                route.continue_()
+            options.value.finished()
+        self.page.unroute(_CREATED_BY_OPTIONS_URL)
+        self.page.clock.resume()
         return self
 
     @step
