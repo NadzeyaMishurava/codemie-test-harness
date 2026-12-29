@@ -155,3 +155,11 @@ def get_response_for_confluence_tool_create(confluence_type: str) -> Seeded:
     - Content: This is a test page created for testing purposes.
 """,
     )
+
+
+CONFLUENCE_PAGE_OLD_TEXT = "Original text before the update"
+
+CONFLUENCE_PAGE_UPDATE_PROMPT = (
+    "Replace the whole text of the Confluence page with id {page_id} with exactly this text: "
+    "'{text}'. Keep the title of the page. Do not ask for a confirmation."
+)

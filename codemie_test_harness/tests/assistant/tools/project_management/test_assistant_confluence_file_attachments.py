@@ -75,14 +75,20 @@ class ConversationWorkspace:
     workspace_id: str
 
 
-@pytest.fixture(scope="module")
-def confluence_utils():
-    return ConfluenceUtils(is_cloud=False)
+@pytest.fixture
+def is_cloud(request) -> bool:
+    """Confluence Server unless a test parametrizes this fixture with True for Cloud."""
+    return getattr(request, "param", False)
+
+
+@pytest.fixture
+def confluence_utils(is_cloud):
+    return ConfluenceUtils(is_cloud=is_cloud)
 
 
 @pytest.fixture
 def attachment_page_id(confluence_utils) -> str:
-    """Id of a fresh Confluence Server page with no attachments; deleted by id at teardown."""
+    """Id of a fresh Confluence page with no attachments; deleted by id at teardown."""
     page_id = confluence_utils.create_page(
         attachment_page_title(), page_body(random_suffix())
     )
@@ -91,11 +97,14 @@ def attachment_page_id(confluence_utils) -> str:
 
 
 @pytest.fixture
-def confluence_assistant(assistant, confluence_integration):
+def confluence_assistant(request, assistant, is_cloud):
+    integration = (
+        "confluence_cloud_integration" if is_cloud else "confluence_integration"
+    )
     return assistant(
         Toolkit.PROJECT_MANAGEMENT,
         ProjectManagementTool.CONFLUENCE,
-        settings=confluence_integration,
+        settings=request.getfixturevalue(integration),
     )
 
 
@@ -179,6 +188,14 @@ def attachment_titles(confluence_utils, page_id: str) -> list[str]:
 @pytest.mark.project_management
 @pytest.mark.confluence
 @pytest.mark.api
+@pytest.mark.parametrize(
+    "is_cloud",
+    [
+        pytest.param(False, id="server"),
+        pytest.param(True, id="cloud", marks=pytest.mark.confluence_cloud),
+    ],
+    indirect=True,
+)
 def test_attach_generated_json_file_to_confluence_page_by_exact_name(
     client,
     assistant_utils,
@@ -191,9 +208,9 @@ def test_attach_generated_json_file_to_confluence_page_by_exact_name(
     # @case confluence-generated-file-attachments_TC_001
     conversation = conversation_workspace()
     name = json_report_name()
-    json_marker = random_suffix()
-    content = json_report_content(json_marker)
+    content = json_report_content(random_suffix())
     write_generated_file(client, conversation, name, content)
+    body_before = confluence_utils.get_page_storage_body(attachment_page_id)
 
     ask_to_attach(
         assistant_utils,
@@ -224,8 +241,8 @@ def test_attach_generated_json_file_to_confluence_page_by_exact_name(
     )
     assert_that(
         confluence_utils.get_page_storage_body(attachment_page_id),
-        is_not(contains_string(json_marker)),
-        "the JSON content is not written into the page body",
+        equal_to(body_before),
+        "the page body is unchanged: the file is attached, not written into the page",
     )
 
 
