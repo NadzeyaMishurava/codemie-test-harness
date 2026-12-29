@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Page object for the 'Add User to Project' modal on the project Members tab.
+"""Page object for the 'Add Users to Project' modal on the project Members tab.
 
-Opened by the 'Add User to Project' button above the members table. The user is
-chosen through a searchable select (at least two characters are searched).
+Opened by the 'Add User to Project' button above the members table. The users are
+chosen through a searchable multiselect.
 """
 
 import re
@@ -27,7 +27,7 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 
 
 class ProjectAddUserModalPage(BasePage):
-    """'Add User to Project' modal."""
+    """'Add Users to Project' modal."""
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -38,13 +38,13 @@ class ProjectAddUserModalPage(BasePage):
 
     @property
     def dialog(self):
-        """The 'Add User to Project' dialog."""
-        return self.page.get_by_role("dialog", name="Add User to Project")
+        """The 'Add Users to Project' dialog."""
+        return self.page.get_by_role("dialog", name="Add Users to Project")
 
     @property
     def user_select(self):
-        """Searchable 'User' select inside the modal."""
-        return self.dialog.get_by_text("Click to search...")
+        """Searchable 'Users' multiselect inside the modal."""
+        return self.dialog.get_by_text("Search users by name or email")
 
     @property
     def search_input(self):
@@ -56,9 +56,14 @@ class ProjectAddUserModalPage(BasePage):
         return self.page.get_by_role("option", name=re.compile(re.escape(email)))
 
     @property
-    def add_button(self):
-        """'Add' submit button of the modal."""
-        return self.dialog.get_by_role("button", name="Add", exact=True)
+    def intro_text(self):
+        """Text above the fields; a click on it closes the opened user list."""
+        return self.dialog.get_by_text("Invite teammates to this project.")
+
+    @property
+    def save_button(self):
+        """'Save' submit button of the modal."""
+        return self.dialog.get_by_role("button", name="Save", exact=True)
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -70,7 +75,8 @@ class ProjectAddUserModalPage(BasePage):
         self.user_select.click()
         self.search_input.fill(email)
         self.user_option(email).click()
-        expect(self.add_button).to_be_enabled()
-        self.add_button.click()
+        self.intro_text.click()
+        expect(self.save_button).to_be_enabled()
+        self.save_button.click()
         expect(self.dialog).to_be_hidden()
         return self

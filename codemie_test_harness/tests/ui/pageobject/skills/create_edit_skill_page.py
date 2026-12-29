@@ -254,7 +254,7 @@ class CreateEditSkillPage(BasePage):
         Select a category from the categories dropdown.
 
         Args:
-            category_name: Name of the category to select (e.g., "Testing", "Development")
+            category_name: Name of the category to select (e.g., "Quality Assurance", "Development")
         """
         # Click to open the categories dropdown using force to bypass pointer interception
         self.categories_dropdown.click(force=True)
@@ -342,7 +342,7 @@ class CreateEditSkillPage(BasePage):
             description: Skill description
             instructions: Skill instructions (markdown)
             shared: Whether to share with project (default: False/Private)
-            categories: Optional list of category names to select (e.g., ["Testing", "Development"])
+            categories: Optional list of category names to select (e.g., ["Quality Assurance", "Development"])
         """
         self.fill_name(name)
         self.fill_description(description)

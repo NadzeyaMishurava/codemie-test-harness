@@ -114,6 +114,13 @@ def test_clean_all_entities(client):
             lambda: cleanup_utils.delete_jira_issues(summary_contains="Autotest"),
             0,
         ),
+        # After assistants, skills and workflows: a config they still link answers 409.
+        "mcp_configs": _safe(
+            "MCP configs", lambda: cleanup_utils.delete_mcp_configs(client), 0
+        ),
+        "budgets": _safe(
+            "budgets", lambda: cleanup_utils.delete_test_budgets(client), 0
+        ),
         "providers": _safe(
             "providers", lambda: cleanup_utils.delete_providers(client), 0
         ),
@@ -156,6 +163,8 @@ def test_clean_all_entities(client):
     logger.info("  ADO Wiki Pages:            %d", total_deleted["ado_wiki_pages"])
     logger.info("  Confluence Pages:          %d", total_deleted["confluence_pages"])
     logger.info("  Jira Issues:               %d", total_deleted["jira_issues"])
+    logger.info("  MCP configs:               %d", total_deleted["mcp_configs"])
+    logger.info("  Budgets:                   %d", total_deleted["budgets"])
     logger.info("  Providers:                 %d", total_deleted["providers"])
     logger.info("  Cost Centers:              %d", total_deleted["cost_centers"])
     logger.info("-" * 80)

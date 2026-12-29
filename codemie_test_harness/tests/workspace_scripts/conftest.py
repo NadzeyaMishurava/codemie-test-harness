@@ -14,19 +14,26 @@
 
 """Fixtures for workspace-script tests."""
 
+import time
 import uuid
 
 import pytest
 from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
 from codemie_sdk.models.integration import CredentialTypes
+from codemie_sdk.models.skill import SkillCreateRequest, SkillVisibility
 
+from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool, Toolkit
 from codemie_test_harness.tests.test_data.workspace_script_test_data import (
     FEATURE_COMPONENT_ID,
 )
 from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.skill_workspace_utils import (
+    write_skill_bundle_zip,
+)
 from codemie_test_harness.tests.utils.workspace_script_utils import (
     parse_file_token,
     unique_script_name,
@@ -77,8 +84,17 @@ def jira_user_integration_runner(regular_client):
 
 @pytest.fixture
 def script_bridge_disabled(customer_config_utils):
-    """Switch the bridge off for one test and restore the environment's own value afterwards."""
+    """Switch the bridge off for one test and restore the environment's own value afterwards.
+
+    When the environment already has the bridge off, the config is left untouched.
+    Each pod caches the setting, so after the switch-off and again after the reset the
+    fixture waits out the cache TTL: the test and the next test on the worker both see
+    the value every pod has.
+    """
     declaration = customer_config_utils.get_declaration(FEATURE_COMPONENT_ID)
+    if not declaration["value"]["enabled"]:
+        yield
+        return
     if declaration["overridden"]:
         pytest.skip(
             f"{FEATURE_COMPONENT_ID} already has an admin override; not changing it"
@@ -87,8 +103,10 @@ def script_bridge_disabled(customer_config_utils):
     customer_config_utils.save_setting(
         FEATURE_COMPONENT_ID, {**original, "enabled": False}
     )
+    customer_config_utils.wait_until_applied_everywhere(time.monotonic())
     yield
     customer_config_utils.reset_setting(FEATURE_COMPONENT_ID)
+    customer_config_utils.wait_until_applied_everywhere(time.monotonic())
     restored = customer_config_utils.get_declaration(FEATURE_COMPONENT_ID)
     assert restored["value"]["enabled"] == original["enabled"]
 
@@ -113,6 +131,39 @@ def create_skill_with_bundle(skill_utils):
     for utils, skill_id in created:
         try:
             utils.delete_skill_by_id(skill_id)
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def import_skill_bundle(client, skill_utils, tmp_path):
+    """Factory ``(bundle, visibility=PRIVATE) -> skill`` importing a bundle zip the way the UI does.
+
+    The zip (SKILL.md plus ``bundle``) goes to the import preview; the skill is then created from the
+    preview's fields. Every imported skill is deleted at teardown."""
+    created = []
+
+    def _import(bundle, visibility=SkillVisibility.PRIVATE):
+        name = get_random_name().replace("_", "-")
+        archive = write_skill_bundle_zip(tmp_path / f"{name}.zip", name, bundle)
+        preview = client.skills.import_bundle_preview(archive)
+        skill = client.skills.create(
+            SkillCreateRequest(
+                name=preview.name,
+                description=preview.description,
+                content=preview.content,
+                project=PROJECT,
+                visibility=visibility,
+                companion_files=preview.companion_files,
+            )
+        )
+        created.append(skill.id)
+        return skill
+
+    yield _import
+    for skill_id in created:
+        try:
+            skill_utils.delete_skill_by_id(skill_id)
         except Exception:
             pass
 

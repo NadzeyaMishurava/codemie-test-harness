@@ -89,6 +89,7 @@ def test_chat_input_file_attachment(page, navigate_to_new_chat_page):
     chat_page.should_not_have_file_attached(file_name)
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.sanity
 @pytest.mark.ui
 @pytest.mark.assistant
@@ -136,6 +137,7 @@ def test_chat_input_dynamic_tools_adding_web_search(
     chat_page.should_have_any_tool_used("Search", "Web Scrapper")
 
 
+@pytest.mark.xdist_group(name="web_search")
 @pytest.mark.ui
 @pytest.mark.assistant
 @pytest.mark.customer_configuration

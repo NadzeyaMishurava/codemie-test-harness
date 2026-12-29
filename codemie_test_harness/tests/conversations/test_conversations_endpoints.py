@@ -27,11 +27,16 @@ from hamcrest import (
     has_entry,
     has_key,
     contains_string,
+    is_not,
 )
 
 from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
     build_cli_server,
     masked_env,
+)
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    EMPTY_ANSWER_TEXT,
+    ERROR_STATUS,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -369,26 +374,33 @@ def test_get_conversation_files_with_uploaded_file(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
-def test_delete_all_conversations(assistant, assistant_utils, conversation_utils):
-    """Test deleting all conversations for the current user."""
-    # Create multiple conversations
-    assistant1 = assistant()
-    assistant2 = assistant()
+def test_delete_all_conversations(isolated_user, isolated_assistant):
+    """Test deleting all conversations for the current user.
 
-    assistant_utils.ask_assistant(assistant1, f"prompt1 {get_random_name()}")
-    assistant_utils.ask_assistant(assistant2, f"prompt2 {get_random_name()}")
+    Runs as isolated_user: delete-all removes every conversation of the calling user, so as
+    the shared harness account it would delete the conversations of parallel tests.
+    """
+    # Create multiple conversations
+    assistant1 = isolated_assistant()
+    assistant2 = isolated_assistant()
+
+    isolated_user.assistant_utils.ask_assistant(
+        assistant1, f"prompt1 {get_random_name()}"
+    )
+    isolated_user.assistant_utils.ask_assistant(
+        assistant2, f"prompt2 {get_random_name()}"
+    )
 
     # Verify conversations exist
-    conversations_before = conversation_utils.list_conversations()
+    conversations_before = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_before, has_length(greater_than_or_equal_to(2)))
 
     # Delete all conversations
-    result = conversation_utils.delete_all_conversations()
+    result = isolated_user.conversation_utils.delete_all_conversations()
     assert_that(result, has_property("message"))
 
     # Verify all conversations are deleted
-    conversations_after = conversation_utils.list_conversations()
+    conversations_after = isolated_user.conversation_utils.list_conversations()
     assert_that(conversations_after, has_length(0))
 
 
@@ -689,6 +701,52 @@ def test_upsert_history_conversation(assistant, conversation_utils, default_llm)
     # Verify conversation history length updated
     conversation = conversation_utils.get_conversation_by_id(conversation_id)
     assert_that(conversation.history, has_length(4))
+
+
+@pytest.mark.smoke
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+def test_retry_of_empty_answer_turn_replaces_it(
+    failed_empty_answer_conversation, assistant_utils, conversation_utils
+):
+    """Retrying a failed empty-answer turn replaces it and keeps one copy of the question."""
+    # @case empty-ai-replies-active-chat_TC_001
+    assistant_obj, conversation_id, texts = failed_empty_answer_conversation
+
+    # The seeded turn: a question and the failed Assistant item. The fixture has already
+    # verified that the Assistant item is stored with the error status.
+    seeded = conversation_utils.get_conversation_by_id(conversation_id)
+    assert_that(seeded.history, has_length(2))
+
+    # Retry the same turn
+    retry_request = AssistantChatRequest(
+        text=texts.retry_question,
+        conversation_id=conversation_id,
+        history_index=0,
+        stream=False,
+    )
+    assistant_utils.send_chat_request(assistant_obj, retry_request)
+
+    conversation = conversation_utils.get_conversation_by_id(conversation_id)
+    assert_that(
+        conversation.history, has_length(2), "retry must replace the failed turn"
+    )
+
+    user_messages = [item for item in conversation.history if item.role == "User"]
+    assistant_messages = [
+        item for item in conversation.history if item.role == "Assistant"
+    ]
+    assert_that(user_messages, has_length(1), "the question must appear once")
+    assert_that(user_messages[0].message, equal_to(texts.retry_question))
+    assert_that(assistant_messages, has_length(1))
+    assert_that(
+        assistant_messages[0].status,
+        is_not(equal_to(ERROR_STATUS)),
+        "the retried turn must no longer be stored as failed",
+    )
+    assert_that(assistant_messages[0].message.strip(), is_not(equal_to("")))
+    assert_that(assistant_messages[0].message, is_not(equal_to(EMPTY_ANSWER_TEXT)))
 
 
 @pytest.mark.smoke

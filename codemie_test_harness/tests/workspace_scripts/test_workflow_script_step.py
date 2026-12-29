@@ -45,6 +45,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     tool_state,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 EXECUTE_SCRIPT = AgentWorkspaceTool.EXECUTE_WORKSPACE_SCRIPT.value
 SUCCESS_MESSAGE = "Workspace script executed successfully"
 

@@ -20,11 +20,13 @@ applications they created are deleted while those users still exist, and then th
 
 import logging
 from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     html_artifact,
+    html_page,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
@@ -38,6 +40,9 @@ from codemie_test_harness.tests.utils.hosted_category_utils import (
     CategoryWorld,
 )
 from codemie_test_harness.tests.utils.hosted_sharing_utils import SharingWorld
+from codemie_test_harness.tests.utils.hosted_workspace_send_utils import (
+    ChatWorkspaceSeeder,
+)
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
     new_user,
@@ -47,10 +52,10 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
 logger = logging.getLogger(__name__)
 
 
-def cleanup_applications(user: HostedUser) -> None:
+def cleanup_applications(user: HostedUser, wait_for_purge: bool = False) -> None:
     """Delete the applications ``user`` created; a failure is logged and never stops the teardown."""
     try:
-        user.apps.cleanup()
+        user.apps.cleanup(wait_for_purge)
     except Exception as error:
         logger.warning(f"Failed to clean up applications of {user.email}: {error}")
 
@@ -126,7 +131,7 @@ def hosted_project_factory(hosted_user_factory, admin_utils, project_utils, user
     yield create
     for name, users in projects:
         for user in users:
-            cleanup_applications(user)
+            cleanup_applications(user, wait_for_purge=True)
         try:
             project_utils.delete_project_with_all_members(name)
         except Exception as error:
@@ -148,12 +153,16 @@ def external_account_hosted(keycloak_utils):
 def sharing_world(hosted_people):
     """Factory: a live application of a plain user in a fresh shared project; see ``SharingWorld``.
 
-    ``shared`` and ``published`` shape the application; the people in each role are created on
-    first use and removed after the test.
+    ``shared``, ``published`` and ``live`` shape the application; the people in each role are
+    created on first use and removed after the test.
     """
 
-    def create(shared: bool = True, published: bool = False) -> SharingWorld:
-        return SharingWorld(hosted_people, shared=shared, published=published)
+    def create(
+        shared: bool = True, published: bool = False, live: bool = True
+    ) -> SharingWorld:
+        return SharingWorld(
+            hosted_people, shared=shared, published=published, live=live
+        )
 
     return create
 
@@ -175,4 +184,55 @@ def category_world(
     """
     return WORLD_BUILDERS[request.param](
         hosted_owner, hosted_reader, hosted_project_factory, hosted_categories
+    )
+
+
+@pytest.fixture
+def workspace_chats(hosted_user_factory):
+    """Factory: the chat-workspace seeder of a user; the conversations it created go after the test.
+
+    It depends on ``hosted_user_factory``, so the conversations are deleted while their users exist.
+    """
+    seeders: list[ChatWorkspaceSeeder] = []
+
+    def of(user: HostedUser) -> ChatWorkspaceSeeder:
+        seeder = ChatWorkspaceSeeder(user.client)
+        seeders.append(seeder)
+        return seeder
+
+    yield of
+    for seeder in seeders:
+        seeder.cleanup()
+
+
+@pytest.fixture
+def foreign_send_world(hosted_owner, hosted_reader, workspace_chats):
+    """Two users with a chat each, and a live application of the owner that is shared with the reader.
+
+    The reader can view that application but not manage it. The reader's personal project is one
+    the owner has no access to.
+    """
+    app = hosted_owner.apps.create_app(hosted_owner.personal_project)
+    hosted_owner.apps.go_live(app.id, html_artifact())
+    hosted_owner.service.share_with_users(app.id, [hosted_reader.user_id])
+    page = html_page("foreign-send")
+    return SimpleNamespace(
+        owner=hosted_owner,
+        reader=hosted_reader,
+        owner_app_id=app.id,
+        owner_chat=workspace_chats(hosted_owner).seed({"index.html": page}),
+        reader_chat=workspace_chats(hosted_reader).seed({"index.html": page}),
+    )
+
+
+@pytest.fixture
+def refused_caller_world(hosted_owner, external_account_hosted, workspace_chats):
+    """A chat and an application of the owner, and an external account that may not use applications."""
+    app = hosted_owner.apps.create_app(hosted_owner.personal_project)
+    chat = workspace_chats(hosted_owner).seed({"index.html": html_page("refused")})
+    return SimpleNamespace(
+        owner=hosted_owner,
+        external=external_account_hosted,
+        conversation_id=chat.conversation_id,
+        app_id=app.id,
     )

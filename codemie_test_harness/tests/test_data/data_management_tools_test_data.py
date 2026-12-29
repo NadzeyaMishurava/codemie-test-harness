@@ -24,14 +24,13 @@ from codemie_test_harness.tests.utils.influxdb_seed import (
 from codemie_test_harness.tests.utils.jira_seed import Seeded
 
 ELASTIC_TOOL_TASK = """
-    send the query to Elastic:
-    {'index': 'codemie-*', 'query': {'size': 0, 'aggs': {'indices': {'terms': {'field': '_index', 'size': 5, 'order': {'_count': 'asc'}}}}}}
-    return the number of failed from _shards node.
+    Send this query to Elastic on index 'codemie-*'. The query is valid JSON, pass it as is:
+    {"size": 0, "aggs": {"indices": {"terms": {"field": "_index", "size": 5, "order": {"_count": "asc"}}}}}
+    If the query succeeds, reply with one line in the form `_shards.failed: <number>`.
+    If the tool returns an error, report that error instead.
 """
 
-RESPONSE_FOR_ELASTIC = """
-    The query was executed successfully: ('0', ['elastic']).
-"""
+RESPONSE_FOR_ELASTIC = "_shards.failed: 0"
 
 
 def random_sql_table_name() -> str:

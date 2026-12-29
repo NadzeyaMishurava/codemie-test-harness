@@ -243,3 +243,31 @@ def test_github_settings_accordion_collapsed_by_default_and_expands(page: Page):
     # AC-12: Expand accordion — all three fields must become visible.
     create_integration_page.expand_github_settings_accordion()
     create_integration_page.should_have_github_settings_fields_visible()
+
+
+# ---------------------------------------------------------------------------
+# GitHub JSON Path Filter field
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+@pytest.mark.ui
+def test_github_json_path_filter_field_is_shown_and_keeps_typed_expression(page: Page):
+    """The GitHub Settings accordion shows a 'GitHub JSON Path Filter' field after the
+    Event Filter and before the GitLab section, and it keeps the typed expression."""
+    # @case implement-advanced-filtering-for-github_TC_001
+    integrations_page = IntegrationsPage(page)
+    create_integration_page = CreateIntegrationPage(page)
+    test_data = IntegrationTestDataFactory.webhook_integration()
+    expression = "$[?(@.action=='opened')]"
+
+    integrations_page.navigate_to()
+    integrations_page.navigate_to_user_integration_creation()
+    create_integration_page.select_project(test_data.project)
+    create_integration_page.select_credential_type(test_data.credential_type)
+
+    create_integration_page.expand_github_settings_accordion()
+    create_integration_page.should_have_github_json_path_filter_between_event_filter_and_gitlab()
+
+    create_integration_page.fill_github_json_path_filter(expression)
+    create_integration_page.should_have_github_json_path_filter_value(expression)

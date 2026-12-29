@@ -655,10 +655,10 @@ class MCPServersSection(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        # Ensure button is visible and ready
-        self.mcp_config_next_button.wait_for(state="visible", timeout=10000)
-        # Force click to avoid interception issues
-        self.mcp_config_next_button.click(force=True)
+        # Next stays disabled while a Global-mode catalog entry loads (and after it
+        # fails to load); a forced click on it would do nothing. Wait until it is enabled.
+        expect(self.mcp_config_next_button).to_be_enabled(timeout=30000)
+        self.mcp_config_next_button.click()
         # Wait longer for Step 2 to load
         self.page.wait_for_timeout(2000)
         return self
@@ -949,6 +949,27 @@ class MCPServersSection(BasePage):
         return "Global" if global_pressed == "true" else "Custom"
 
     @step
+    def should_have_global_config_showing(self, config_fragment: str, placeholder: str):
+        """The read-only Global field shows the loaded catalog config.
+
+        Its value contains ``config_fragment`` (so it is neither '{}' nor empty) and
+        its placeholder is no longer ``placeholder`` (the loading text).
+        """
+        expect(self.global_config_textarea).to_have_value(
+            re.compile(re.escape(config_fragment))
+        )
+        expect(self.global_config_textarea).not_to_have_attribute(
+            "placeholder", placeholder
+        )
+        return self
+
+    @step
+    def should_have_mcp_tools_step_open(self, timeout: int = 30000):
+        """Step 2 (Select Tools) is shown: its Back button, absent from Step 1, is visible."""
+        expect(self.mcp_tools_back_button).to_be_visible(timeout=timeout)
+        return self
+
+    @step
     def should_have_global_mode_selected(self):
         """Assert that the Global mode button is pressed and the config textarea is disabled.
 
@@ -1051,6 +1072,12 @@ class MCPServersSection(BasePage):
     def should_show_message(self, text: str, timeout: int = 30000):
         """The page shows the text, e.g. the backend's masked-secrets error."""
         expect(self.page_message(text)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_not_show_message(self, text: str):
+        """No element on the page shows the text, e.g. a validation error."""
+        expect(self.page.get_by_text(text)).to_have_count(0)
         return self
 
     # =============================================================================

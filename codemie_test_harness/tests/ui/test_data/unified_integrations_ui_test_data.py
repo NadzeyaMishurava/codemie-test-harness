@@ -63,13 +63,14 @@ DIAL_MEMBER_HINT = "Project only · needs project admin rights"
 
 # Toasts.
 SAVED_TOAST = "Integration saved"
+# The saved toast used to add this second line; it is one line now, so tests check it is gone.
 SAME_VIEW_TOAST = "You are back on the same view."
 HIDDEN_PROJECT_TOAST = "Your filters hide it: it is a Project A2A integration."
 CREATED_TOAST = "Integration created successfully"
 UPDATED_TOAST = "Integration updated successfully"
 DELETED_TOAST = "Integration deleted successfully"
 
-# Scheduler form kinds, as the Create menu names them.
+# Scheduler scopes, as the New Scheduler form's Scope toggle names them.
 SCHEDULER_KINDS = ["User", "Project"]
 
 SCOPE_BY_SETTING_TYPE = {

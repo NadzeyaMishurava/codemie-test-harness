@@ -148,7 +148,6 @@ class TestSchedulerTimezoneCreate:
 
 @pytest.mark.scheduler
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.skipif(
     EnvironmentResolver.is_sandbox(),
     reason="Scheduler is disabled on sandbox environments",
@@ -156,7 +155,6 @@ class TestSchedulerTimezoneCreate:
 class TestSchedulerTimezoneUpdate:
     """S-05: Update timezone on an existing integration and verify it persists.
 
-    Marked not_for_parallel_run because it modifies shared integration state.
     AC: AC-2
     """
 

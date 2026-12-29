@@ -39,6 +39,7 @@ from codemie_test_harness.ingest_sender import post_ingest
 from codemie_test_harness.otlp_builder import parse_discard
 from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL
 from codemie_test_harness.tests.utils.base_utils import BaseUtils, poll_until
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 INGEST_PREFIX = "/v1/analytics/cli-analytics"
 CT_PROTOBUF = "application/x-protobuf"
@@ -173,11 +174,21 @@ def assert_authentication_rejected(response: requests.Response) -> None:
         )
 
 
-def wait_until_accessible(client, project_names, consecutive=3, timeout=120) -> None:
+def wait_until_accessible(
+    client,
+    project_names,
+    consecutive=3,
+    timeout=120,
+    changed_at: Optional[float] = None,
+) -> None:
     """Wait until the client reads every project (a grant is visible on all replicas).
 
     Uses GET /v1/projects/{name} (404 without access, 200 for a member): the legacy
     /v1/application/{name} route is only mounted when Elasticsearch is configured.
+
+    GET /v1/projects reads the database, while ingest and other checks use each pod's cached
+    user. A caller that needs the grant there passes ``changed_at`` (``time.monotonic()``
+    right after the grant): the wait then also lasts until the auth-cache TTL has run out.
     """
     api = CliAnalyticsApi(client)
     streak = [0]
@@ -197,6 +208,8 @@ def wait_until_accessible(client, project_names, consecutive=3, timeout=120) -> 
         raise TimeoutError(
             f"access to {project_names} did not become effective, last statuses: {statuses}"
         )
+    if changed_at is not None:
+        wait_until_auth_cache_expired(changed_at)
 
 
 def delete_projects_strict(project_utils, project_names) -> None:

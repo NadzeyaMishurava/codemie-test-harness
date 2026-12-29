@@ -35,6 +35,7 @@ from codemie_sdk.models.assistant import (
 )
 from codemie_sdk.models.marketplace_management import (
     MarketplaceAssistantsResponse,
+    MarketplaceAuditRunStatus,
     MarketplaceAuditStatus,
     MarketplaceCleanupResponse,
     MarketplaceForcePublishResponse,
@@ -242,10 +243,16 @@ class MarketplaceManagementUtils(BaseUtils):
 
         With ``run_id`` the wait is for that run: a read still showing an earlier finished run
         does not count, because a run just started may not be marked running yet.
+
+        ``is_running`` is local to the pod that answers, while ``status`` comes from the
+        database. A pod that is not running the audit answers ``is_running=False`` with
+        status ``RUNNING`` for a run still in progress on another pod, so the run counts as
+        finished only once its status has left ``RUNNING`` too.
         """
         return poll_until(
             self._service.get_audit_status,
             lambda status: not status.is_running
+            and status.status != MarketplaceAuditRunStatus.RUNNING
             and (run_id is None or status.run_id == run_id),
             timeout=timeout,
             interval=AUDIT_POLL_INTERVAL,

@@ -365,6 +365,26 @@ def test_selected_datasource_is_sent_and_survives_reload(
     chat_page.should_not_carry_context_override(second_request)
 
 
+# @case offer-retry-on-earlier-failed_TC_007
+@pytest.mark.chat
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_retry_on_earlier_failed_turn_sends_selected_datasource(
+    page, file_datasource, failed_earlier_turn_conversation
+):
+    """Retry on a failed earlier turn answered by the chat's own assistant sends the
+    datasource selected in the chat as context_override with its id."""
+    _assistant, conversation_id, _texts = failed_earlier_turn_conversation
+    chat_page = ChatPage(page)
+    chat_page.open_conversation(conversation_id)
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.datasources.select(TOOLBAR, file_datasource.name)
+
+    request = chat_page.click_retry_in_turn_and_capture_model_request(2)
+
+    chat_page.should_carry_context_override(request, [file_datasource.id])
+
+
 # @case ui-datasource-selector-in-chat_TC_009
 @pytest.mark.chat
 @pytest.mark.datasource

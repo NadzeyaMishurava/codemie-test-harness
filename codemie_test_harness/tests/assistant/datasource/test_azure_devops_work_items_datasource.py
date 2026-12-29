@@ -179,7 +179,7 @@ def test_create_azure_devops_work_items_datasource_with_existing_name(
 
 @pytest.fixture
 def ado_work_items_context_menu_reindex_setup(
-    project, integration_utils, datasource_utils
+    project, integration_utils, datasource_utils, ado_seed
 ):
     """
     Isolated setup for context-menu reindex test.
@@ -206,6 +206,7 @@ def ado_work_items_context_menu_reindex_setup(
     datasource = datasource_utils.create_azure_devops_work_items_datasource(
         setting_id=valid_integration.id,
         project_name=isolated_project.name,
+        wiql_query=ado_seed.work_items_wiql(),
     )
 
     yield datasource

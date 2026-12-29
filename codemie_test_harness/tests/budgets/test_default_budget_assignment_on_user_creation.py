@@ -106,3 +106,67 @@ def test_default_budget_customer_exists_for_new_user_without_llm_session(
         equal_to(default_customer.default_budget_id),
         f"{default_customer.category} customer {customer_id} is not on the default budget",
     )
+
+
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.parametrize("default_customer", DEFAULT_BUDGET_CUSTOMERS)
+@pytest.mark.api
+# @case service-account-personal-budget-block_TC_008
+# A service account is provisioned like any new user: the guard that blocks its personal
+# charge in a budgeted project does not touch the default customers (AC-8). The fixture
+# signs the account in once; no LLM request is sent anywhere in this test.
+def test_default_budget_customer_exists_for_new_service_account_without_llm_session(
+    default_customer,
+    budget_service_account,
+    lite_llm_budget_utils,
+):
+    customer_id = default_customer.customer_id(budget_service_account.email)
+    logger.info(
+        "Waiting for the default %s customer of a new service account (customer=%s)",
+        default_customer.category,
+        customer_id,
+    )
+
+    last_error = []
+
+    def fetch_customer():
+        last_error.clear()
+        try:
+            return lite_llm_budget_utils.get_customer_info(customer_id)
+        except TRANSIENT_LITELLM_ERRORS as error:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            if status is not None and status < 500 and status != 429:
+                raise
+            last_error[:] = [f"{type(error).__name__} (status={status})"]
+            logger.warning(
+                "LiteLLM customer lookup failed, retrying: %s", last_error[0]
+            )
+            return None
+
+    customer = poll_until(
+        fetch_customer,
+        lambda found: found is not None
+        and (found.get("litellm_budget_table") or {}).get("budget_id")
+        == default_customer.default_budget_id,
+        timeout=DEFAULT_PROVISIONING_POLL_TIMEOUT,
+        interval=DEFAULT_PROVISIONING_POLL_INTERVAL,
+    )
+
+    last_error_note = f"; last LiteLLM error: {last_error[0]}" if last_error else ""
+    assert_that(
+        customer,
+        not_none(),
+        f"No LiteLLM customer {customer_id} for the new service account before any "
+        f"LLM session{last_error_note}",
+    )
+    assert_that(
+        customer["litellm_budget_table"],
+        not_none(),
+        f"LiteLLM customer {customer_id} has no budget",
+    )
+    assert_that(
+        customer["litellm_budget_table"]["budget_id"],
+        equal_to(default_customer.default_budget_id),
+        f"{default_customer.category} customer {customer_id} is not on the default budget",
+    )

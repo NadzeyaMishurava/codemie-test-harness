@@ -26,6 +26,9 @@ from playwright.sync_api import expect, Locator
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.components.marketplace_uses_label import (
+    MarketplaceUsesLabel,
+)
 
 
 class AssistantsMarketplacePage(BasePage):
@@ -460,7 +463,7 @@ class AssistantsMarketplacePage(BasePage):
         )
 
     def card_usage_label(self, assistant_name: str) -> Locator:
-        """Usage label of the named card; its aria-label reads '<N> total uses'."""
+        """Usage label of the named card; its accessible description reads '<N> total uses'."""
         return self.card_by_name(assistant_name).get_by_role("status")
 
     def card_clone_button(self, assistant_name: str, label: str) -> Locator:
@@ -506,10 +509,21 @@ class AssistantsMarketplacePage(BasePage):
 
     @step("Verify card usage label")
     def should_have_usage_label(self, assistant_name: str, expected_label: str):
-        """Assert the named card's usage label has the exact aria-label (e.g. '126 total uses')."""
-        expect(self.card_usage_label(assistant_name)).to_have_attribute(
-            "aria-label", expected_label
-        )
+        """Assert the named card's usage label describes the exact count (e.g. '126 total uses')."""
+        MarketplaceUsesLabel(
+            self.page, self.card_usage_label(assistant_name)
+        ).should_have_exact_count(expected_label)
+        return self
+
+    @step("Verify card uses label")
+    def should_show_uses_label(
+        self, assistant_name: str, caption: str, exact_label: str
+    ):
+        """The named card's uses label shows *caption* with its icon as its accessible name,
+        describes *exact_label* in its description and tooltip, and the tooltip appears on hover."""
+        MarketplaceUsesLabel(
+            self.page, self.card_usage_label(assistant_name)
+        ).should_show(caption, exact_label).should_show_tooltip_on_hover(exact_label)
         return self
 
     @step("Verify card clone label")
@@ -714,33 +728,37 @@ class AssistantsMarketplacePage(BasePage):
 
     @step("Get assistant usage counts in current DOM order")
     def get_assistant_usage_counts_in_order(self) -> list:
-        """Parse the usage-count status labels on assistant cards and return ints in DOM order.
+        """Return the exact usage count of every assistant card, in DOM order.
+
+        The visible caption is compact ('1.2K uses'), so two different counts can show
+        the same caption. The exact count is each label's accessible description ('1,200
+        total uses', '1 total use'), the hidden element its aria-describedby names, which
+        is what this reads.
 
         Scoped to .h-card.rounded-xl to avoid capturing unrelated status elements (loading
-        indicators, notification banners). Uses re.search to extract only the first contiguous
-        number, handling labels such as '1,234 total uses' or '5 uses (3 unique)' correctly.
-        Compact notation ('22k', '1.2k', '3M') is expanded to an approximate integer, which
-        preserves ordering because the UI's rounding is monotonic.
-
-        Usage count now renders as an <output> element (implicit ARIA role "status", no
-        explicit role attribute), so this uses get_by_role() rather than a `[role='status']`
-        CSS attribute selector, which only matches an explicit role attribute and would miss it.
+        indicators, notification banners). The label is an <output> element (implicit ARIA
+        role "status"), so get_by_role() finds it where a `[role='status']` selector would not.
         """
-        raw = (
+        labels = (
             self.page.locator(".h-card.rounded-xl")
             .get_by_role("status")
-            .all_text_contents()
+            .evaluate_all(
+                "els => els.map(el => (el.getAttribute('aria-describedby') || '')"
+                " .split(/\\s+/).filter(Boolean)"
+                " .map(id => document.getElementById(id)?.textContent ?? '')"
+                " .join(' '))"
+            )
         )
-        multipliers = {"k": 1_000, "m": 1_000_000}
         counts = []
-        for text in raw:
-            match = re.search(r"([\d,]+(?:\.\d+)?)\s*([kKmM])?(?![a-zA-Z])", text)
-            if not match:
-                counts.append(0)
-                continue
-            number = float(match.group(1).replace(",", ""))
-            multiplier = multipliers.get((match.group(2) or "").lower(), 1)
-            counts.append(round(number * multiplier))
+        for index, label in enumerate(labels):
+            # '1,200 total uses' -> 1200, '1 total use' -> 1
+            match = re.fullmatch(r"\s*(\d{1,3}(?:,\d{3})*|\d+) total uses?\s*", label)
+            if match is None:
+                raise AssertionError(
+                    f"Assistant card {index} usage description {label!r} does not match "
+                    f"'<N> total use(s)'"
+                )
+            counts.append(int(match.group(1).replace(",", "")))
         return counts
 
     # =============================================================================

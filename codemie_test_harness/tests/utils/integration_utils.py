@@ -25,7 +25,6 @@ from codemie_sdk.models.integration import (
     TypeOfIntegration,
 )
 from codemie_test_harness.tests import PROJECT
-from codemie_test_harness.tests.utils.constants import test_project_name
 from codemie_test_harness.tests.utils.base_utils import (
     BaseUtils,
     wait_for_entity,
@@ -166,38 +165,6 @@ class IntegrationUtils(BaseUtils):
             if error.response is None or error.response.status_code != 404:
                 raise
 
-    def delete_integrations_by_type(
-        self,
-        integration_type: IntegrationType,
-        credential_type: CredentialTypes,
-        project: str = None,
-    ):
-        test_projects = [PROJECT, test_project_name]
-
-        integrations = self.client.integrations.list(
-            setting_type=integration_type,
-            per_page=100,
-            filters={"type": credential_type.value, "search": project}
-            if project
-            else {"type": credential_type.value},
-        )
-
-        for integration in integrations:
-            should_delete = False
-
-            if integration_type == IntegrationType.PROJECT:
-                should_delete = True
-            elif integration_type == IntegrationType.USER:
-                if integration.project_name in test_projects:
-                    should_delete = True
-                elif integration.is_global:
-                    should_delete = True
-
-            if should_delete:
-                self.client.integrations.delete(
-                    setting_id=integration.id, setting_type=integration_type
-                )
-
     def create_user_integration(
         self,
         credential_type: CredentialTypes,
@@ -267,7 +234,7 @@ class IntegrationUtils(BaseUtils):
         )
 
     def delete_integrations_by_alias(self, alias: str):
-        """Delete every integration of either scope this client lists under ``alias``.
+        """Delete every integration of either scope this client lists under ``alias``, letter case ignored.
 
         Cleanup for rows a UI flow created: only the alias is known, not the scope or the id.
         """
@@ -275,7 +242,7 @@ class IntegrationUtils(BaseUtils):
             scope="all", per_page=100, filters={"search": alias}
         ).data
         for row in rows:
-            if row.alias == alias:
+            if row.alias.lower() == alias.lower():
                 self.delete_integration_if_exists(row)
 
     def transfer_settings(

@@ -69,7 +69,7 @@ from codemie_test_harness.tests.utils.cli_classification_utils import (
 
 # @case classify-cli-sessions-by-subscription_TC_005
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("row", PLACEMENT_ROWS)
 @pytest.mark.api
 def test_destination_follows_link_then_registration_then_default(
@@ -134,7 +134,7 @@ def test_unlinked_session_goes_to_the_default_project_and_is_marked(routing_worl
 
 # @case classify-cli-sessions-by-subscription_TC_009
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.parametrize("row", PROFILE_ROWS)
 @pytest.mark.api
 def test_profile_project_wins_for_a_corporate_managed_launch(
@@ -162,7 +162,7 @@ def test_profile_project_wins_for_a_corporate_managed_launch(
 
 # @case classify-cli-sessions-by-subscription_TC_009
 @pytest.mark.cli_analytics
-@pytest.mark.not_for_parallel_run
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_personal_session_of_an_ordinary_user_ignores_the_profile_project(
     routing_world, routing_sessions

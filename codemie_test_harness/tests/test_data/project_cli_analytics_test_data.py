@@ -113,3 +113,52 @@ FIELD_VARIANTS = [
     pytest.param(True, None, id="explicit_null"),
     pytest.param(False, False, id="unchanged_value"),
 ]
+
+# ── The list filter `cli_analytics_enabled` ────────────────────────────────────────────────
+# Every filter test first writes `target` enabled and `other` disabled, so each value of the
+# filter has exactly one world project it may list.
+
+FILTER_VALUES = [
+    pytest.param(True, id="filter_enabled"),
+    pytest.param(False, id="filter_disabled"),
+]
+
+# filter value -> (world project the filter lists, world project it leaves out); a viewer with
+# global scope (maintainer) sees the project of either state.
+GLOBAL_SCOPE_FILTER_CASES = [
+    pytest.param(True, "target", "other", id="filter_enabled"),
+    pytest.param(False, "other", "target", id="filter_disabled"),
+]
+
+# filter value -> does the project admin of `target` get `target` back; the disabled filter
+# lists nothing because `other` is outside the admin's scope.
+PROJECT_ADMIN_FILTER_CASES = [
+    pytest.param(True, True, id="filter_enabled_lists_the_administered_project"),
+    pytest.param(False, False, id="filter_disabled_lists_nothing"),
+]
+
+# The test builds four projects: "enabled" and "disabled" share the cost center and the search
+# term, "enabled_other_cost_center" has the term in another cost center, "enabled_without_term"
+# is enabled in the shared cost center without the term.
+# (search by the term, filter by the cost center, projects that stay listed next to
+# cli_analytics_enabled=true)
+COMBINED_FILTER_CASES = [
+    pytest.param(
+        True,
+        False,
+        ["enabled", "enabled_other_cost_center"],
+        id="with_search",
+    ),
+    pytest.param(
+        False,
+        True,
+        ["enabled", "enabled_without_term"],
+        id="with_cost_center",
+    ),
+    pytest.param(
+        True,
+        True,
+        ["enabled"],
+        id="with_search_and_cost_center",
+    ),
+]

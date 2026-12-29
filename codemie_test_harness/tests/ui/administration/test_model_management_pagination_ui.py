@@ -21,7 +21,7 @@ the ``status_test_model`` teardown and carries ``xdist_group(name="model_status"
 """
 
 import pytest
-from hamcrest import assert_that, empty, greater_than, is_not
+from hamcrest import assert_that, greater_than
 
 from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
     ModelsManagementPage,
@@ -34,6 +34,7 @@ from codemie_test_harness.tests.ui.test_data.model_management_pagination_test_da
     WALKED_PAGE_SIZES,
     base_names,
     is_selectable,
+    last_page_with_selectable_row,
     listed_models,
     matches_search,
     other_page,
@@ -176,24 +177,28 @@ def test_select_all_selects_only_the_current_page_and_a_page_change_clears_it(
     page, llm_model_status_utils
 ):
     models = listed_models(llm_model_status_utils.list_statuses())
-    last_page = page_count(len(models), DEFAULT_PAGE_SIZE)
-    assert_that(last_page, greater_than(1), "precondition: more than one page")
+    assert_that(
+        page_count(len(models), DEFAULT_PAGE_SIZE),
+        greater_than(1),
+        "precondition: more than one page",
+    )
+    target_page = last_page_with_selectable_row(models, DEFAULT_PAGE_SIZE)
+    assert_that(
+        target_page, greater_than(0), "precondition: a page has a selectable row"
+    )
     selectable = [
         model
-        for model in page_slice(models, last_page, DEFAULT_PAGE_SIZE)
+        for model in page_slice(models, target_page, DEFAULT_PAGE_SIZE)
         if is_selectable(model)
     ]
-    assert_that(
-        selectable, is_not(empty()), "precondition: the last page has a selectable row"
-    )
     models_page = ModelsManagementPage(page)
     models_page.navigate_to()
-    models_page.go_to_page(last_page)
+    models_page.go_to_page(target_page)
 
     models_page.select_all_on_page()
 
     models_page.should_show_selected_count(len(selectable))
 
-    models_page.go_to_page(last_page - 1)
+    models_page.go_to_page(other_page(target_page))
 
     models_page.should_show_no_selection()

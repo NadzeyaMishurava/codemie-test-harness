@@ -15,6 +15,7 @@
 import pytest
 from codemie_sdk.models.assistant import ToolConfig
 from codemie_sdk.models.integration import CredentialTypes
+from hamcrest import assert_that, contains_string
 
 from codemie_test_harness.tests.enums.tools import Toolkit, ProjectManagementTool
 from codemie_test_harness.tests.test_data.pm_tools_test_data import (
@@ -31,7 +32,9 @@ from codemie_test_harness.tests.utils.base_utils import (
     credentials_to_dict,
     assert_tool_triggered,
     get_random_name,
+    xfail_if_confluence_cloud_page_endpoint_gone,
 )
+from codemie_test_harness.tests.utils.confluence_seed import SEED_TEXT
 from codemie_test_harness.tests.utils.constants import (
     project_management_integrations,
     ProjectManagementIntegrationType,
@@ -89,7 +92,42 @@ def test_assistant_with_project_management_tools(
         assistant, prompt, minimal_response=False
     )
     assert_tool_triggered(tool_name, triggered_tools)
+    if integration_type == ProjectManagementIntegrationType.CONFLUENCE_CLOUD:
+        xfail_if_confluence_cloud_page_endpoint_gone(response)
     similarity_check.check_similarity(response, expected_response)
+
+
+@pytest.mark.assistant
+@pytest.mark.project_management
+@pytest.mark.confluence
+@pytest.mark.confluence_cloud
+@pytest.mark.api
+def test_assistant_reads_confluence_cloud_page_by_id(
+    assistant,
+    assistant_utils,
+    confluence_cloud_integration,
+    confluence_cloud_seed_page,
+):
+    assistant = assistant(
+        Toolkit.PROJECT_MANAGEMENT,
+        ProjectManagementTool.CONFLUENCE,
+        settings=confluence_cloud_integration,
+    )
+
+    response, triggered_tools = assistant_utils.ask_assistant(
+        assistant,
+        f"What does the Confluence page with id {confluence_cloud_seed_page.id} say? "
+        "Quote its text.",
+        minimal_response=False,
+    )
+
+    assert_tool_triggered(ProjectManagementTool.CONFLUENCE, triggered_tools)
+    xfail_if_confluence_cloud_page_endpoint_gone(response)
+    assert_that(
+        response,
+        contains_string(SEED_TEXT),
+        "The assistant quotes the text of the page it was asked to read by id",
+    )
 
 
 @pytest.mark.assistant

@@ -48,6 +48,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     upload_text_file,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 INVALID_FILES_MESSAGE = "Invalid workflow run files"
 NOT_AVAILABLE = "is not available to this user"
 

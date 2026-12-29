@@ -23,7 +23,6 @@ from typing import Optional
 
 from hamcrest import assert_that, less_than
 from playwright.sync_api import Locator, expect
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -31,10 +30,13 @@ from codemie_test_harness.tests.ui.pageobject.integrations.integrations_list_pag
     labelled,
     multiselect_label_container,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.scope_toggle import (
+    ScopeToggleMixin,
+)
 
 
 # noinspection PyArgumentList
-class IntegrationFormPage(BasePage):
+class IntegrationFormPage(ScopeToggleMixin, BasePage):
     """New Integration form with its Scope field, Project selector and Credential Type."""
 
     # ====================
@@ -82,22 +84,9 @@ class IntegrationFormPage(BasePage):
         return self.page.get_by_role("button", name="Cancel")
 
     @property
-    def maybe_later_button(self) -> Locator:
-        """'Maybe Later' button of the guided tour dialog the first form can open."""
-        return self.page.get_by_role("button", name="Maybe Later")
-
-    @property
     def options(self) -> Locator:
         """Options of the open Project or Credential Type list."""
         return self.page.get_by_role("option")
-
-    def scope_button(self, label: str) -> Locator:
-        """Scope toggle button 'User' or 'Project'."""
-        return self.page.get_by_role("button", name=label, exact=True)
-
-    def selected_scope_button(self, label: str) -> Locator:
-        """Scope toggle button that is the pressed (current) one."""
-        return self.page.get_by_role("button", name=label, exact=True, pressed=True)
 
     def note(self, text: str) -> Locator:
         """Status note of the form that carries the text."""
@@ -120,29 +109,14 @@ class IntegrationFormPage(BasePage):
         """Open the form by address, optionally with a query string such as 'scope=user'."""
         self.page.goto(f"/integrations/new?{query}" if query else "/integrations/new")
         expect(self.heading).to_be_visible(timeout=30000)
-        self.dismiss_guided_tour()
-        return self
-
-    @step
-    def dismiss_guided_tour(self):
-        """Close the guided tour dialog when it opened over the form."""
-        try:
-            self.maybe_later_button.click(timeout=3000)
-        except PlaywrightTimeoutError:
-            pass
+        self.dismiss_guided_tour_if_shown()
         return self
 
     @step
     def wait_until_open(self):
         """Wait for the form to show and clear the guided tour that can cover it."""
         expect(self.heading).to_be_visible(timeout=30000)
-        self.dismiss_guided_tour()
-        return self
-
-    @step
-    def select_scope(self, label: str):
-        """Switch the form's Scope to 'User' or 'Project'."""
-        self.scope_button(label).click()
+        self.dismiss_guided_tour_if_shown()
         return self
 
     @step
@@ -259,12 +233,6 @@ class IntegrationFormPage(BasePage):
         assert_that(
             project_y, less_than(type_y), "Project is not above Credential Type"
         )
-        return self
-
-    @step
-    def should_have_scope_selected(self, label: str):
-        """The Scope toggle shows the option as current."""
-        expect(self.selected_scope_button(label)).to_be_visible()
         return self
 
     @step

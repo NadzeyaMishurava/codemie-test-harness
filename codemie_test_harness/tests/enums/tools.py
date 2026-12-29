@@ -53,7 +53,7 @@ class GitTool(str, Enum):
     DELETE_FILE = "delete_file"
     CREATE_PULL_REQUEST = "create_pull_request"
     GET_PR_CHANGES = "get_pr_changes"
-    CREATE_PR_CHANGES_COMMENT = "create_pr_changes_comment"
+    CREATE_PR_CHANGE_COMMENT = "create_pr_change_comment"
 
 
 class CodeBaseTool(str, Enum):
@@ -270,6 +270,14 @@ class McpServerInstructionsFixture(str, Enum):
     CONFIRM_REPLY = "confirm_reply"
 
 
+class McpArgumentsEchoTool(str, Enum):
+    """Enum for the arguments-echo fixture MCP server tool names."""
+
+    EMPTY_SCHEMA = "echo_empty_schema"
+    DESCRIPTION_ONLY_PROPERTY = "echo_description_only_property"
+    TYPED_PROPERTY = "echo_typed_property"
+
+
 class McpServerFetch(str, Enum):
     """Enum for MCP Server Fetch tool names."""
 
@@ -396,11 +404,14 @@ class Default(str, Enum):
     GET_REPOSITORY_FILE_TREE = "get_repository_file_tree"
     SEARCH_KB = "search_kb"
     FILE_ANALYSIS = "file_analysis"
+    # Attached when the assistant has the Jira tool and the chat has a conversation.
+    STORED_FILE_ANALYSIS = "stored_file_analysis"
     DOCX_TOOL = "docx_tool"
     EXCEL_TOOL = "excel_tool"
     CSV_TOOL = "csv tool"
     PPTX_TOOL = "pptx_tool"
     PDF_TOOL = "pdf_tool"
+    EMAIL_ANALYSIS_TOOL = "email_analysis_tool"
 
 
 class CodeExplorationTools(str, Enum):

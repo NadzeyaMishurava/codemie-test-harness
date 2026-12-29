@@ -45,7 +45,7 @@ class SkillTestData:
     description: str
     instructions: str
     scope: str  # "private" or "project"
-    categories: List[str] = None  # Category name (e.g., "Testing", "Development")
+    categories: List[str] = None  # Category name (e.g., "Quality Assurance", "Development")
 
 
 def get_minimal_skill_data() -> SkillTestData:
@@ -107,7 +107,7 @@ Use this skill when testing the Skills functionality in automated UI tests with 
 Configuration options and parameters for this skill.
 """,
         scope="private",
-        categories=["Testing"],
+        categories=["Quality Assurance"],
     )
 
 

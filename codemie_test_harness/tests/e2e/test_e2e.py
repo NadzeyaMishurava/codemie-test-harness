@@ -259,57 +259,6 @@ def test_assistant_with_confluence_kb(
     )
 
 
-@pytest.mark.assistant
-@pytest.mark.vcs
-@pytest.mark.gitlab
-@pytest.mark.github
-@pytest.mark.api
-@pytest.mark.skip(
-    reason="Bug: Gitlab and Github tools: Integration context leakage between tools causes "
-    "authentication and incorrect URL usage"
-)
-def test_assistant_with_gitlab_and_github_tools(
-    assistant_utils,
-    gitlab_integration,
-    github_integration,
-    default_llm,
-    similarity_check,
-    seeded,
-):
-    gitlab_tool_task = seeded(GITLAB_TOOL_TASK)
-    response_for_gitlab = seeded(RESPONSE_FOR_GITLAB)
-    github_tool_task = seeded(GITHUB_TOOL_TASK)
-    response_for_github = seeded(RESPONSE_FOR_GITHUB)
-
-    assistant = assistant_utils.create_assistant(
-        llm_model_type=default_llm.base_name,
-        system_prompt="You are an assistant that can use GitLab and GitHub tools.",
-        toolkits=[
-            ToolKitDetails(
-                toolkit=Toolkit.VCS,
-                tools=[
-                    ToolDetails(name=VcsTool.GITLAB, settings=gitlab_integration),
-                    ToolDetails(name=VcsTool.GITHUB, settings=github_integration),
-                ],
-            )
-        ],
-    )
-
-    # Test GitLab tool
-    response_gitlab, triggered_tools_gitlab = assistant_utils.ask_assistant(
-        assistant, gitlab_tool_task, minimal_response=False
-    )
-    assert_tool_triggered(VcsTool.GITLAB, triggered_tools_gitlab)
-    similarity_check.check_similarity(response_gitlab, response_for_gitlab)
-
-    # Test GitHub tool
-    response_github, triggered_tools_github = assistant_utils.ask_assistant(
-        assistant, github_tool_task, minimal_response=False
-    )
-    assert_tool_triggered(VcsTool.GITHUB, triggered_tools_github)
-    similarity_check.check_similarity(response_github, response_for_github)
-
-
 @pytest.mark.gitlab
 @pytest.mark.requires_capability("retrieval")
 @pytest.mark.assistant
@@ -317,12 +266,9 @@ def test_assistant_with_gitlab_and_github_tools(
 @pytest.mark.git
 @pytest.mark.github
 @pytest.mark.api
-@pytest.mark.skip(
-    reason="Bug: Gitlab and Github tools: Integration context leakage between tools causes "
-    "authentication and incorrect URL usage"
-)
 def test_assistant_with_git_datasource_and_github_tool(
     assistant_utils,
+    assistant_factory,
     code_datasource,
     gitlab_integration,
     github_integration,
@@ -334,7 +280,7 @@ def test_assistant_with_git_datasource_and_github_tool(
     github_tool_task = seeded(GITHUB_TOOL_TASK)
     response_for_github = seeded(RESPONSE_FOR_GITHUB)
 
-    assistant = assistant_utils.create_assistant(
+    assistant = assistant_factory.create(
         llm_model_type=default_llm.base_name,
         system_prompt="You are an assistant with access to code repository knowledge base and GitHub tools.",
         toolkits=[
@@ -375,10 +321,6 @@ def test_assistant_with_git_datasource_and_github_tool(
 @pytest.mark.gitlab
 @pytest.mark.github
 @pytest.mark.api
-@pytest.mark.skip(
-    reason="Bug: Gitlab and Github tools: Integration context leakage between tools causes "
-    "authentication and incorrect URL usage. 400 error when creating workflow with multiple integrations."
-)
 def test_workflow_with_gitlab_and_github_tools(
     gitlab_integration,
     github_integration,

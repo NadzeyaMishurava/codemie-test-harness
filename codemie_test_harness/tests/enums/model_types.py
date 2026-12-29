@@ -39,7 +39,6 @@ class ModelTypes(str, Enum):
     GPT_6_2_SOL = "gpt-6.2-sol"
 
     # GCP
-    CLAUDE_SONNET_4_5_VERTEX = "claude-4-5-sonnet-vertex"
     GEMINI_3_FLASH = "gemini-3-flash"
     GEMINI_3_5_FLASH = "gemini-3.5-flash"
     GEMINI_3_7_FLASH = "gemini-3.7-flash"
@@ -48,6 +47,7 @@ class ModelTypes(str, Enum):
     GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
     GEMINI_4_CARBON = "gemini-4-carbon"
     GEMINI_4_NEON = "gemini-4-neon"
+    GEMINI_HELIUM = "gemini-helium"
     GEMINI_31_PRO = "gemini-3.1-pro"
     CLAUDE_SONNET_4_6_VERTEX = "claude-sonnet-4-6-vertex"
     CLAUDE_OPUS_4_6_VERTEX = "claude-opus-4-6-vertex"
@@ -69,6 +69,8 @@ class ModelTypes(str, Enum):
     # CLAUDE_FABLE_5_1 = "claude-fable-5-1"
     CLAUDE_5_5_SONNET = "claude-sonnet-5-5"
     CLAUDE_5_5_HAIKU = "claude-haiku-5-5"
+    CLAUDE_5_6_OPUS = "claude-opus-5-6"
+    CLAUDE_5_6_SONNET = "claude-sonnet-5-6"
 
     # Other
     DEEPSEEK_V4_PRO = "deepseek-v4-pro"

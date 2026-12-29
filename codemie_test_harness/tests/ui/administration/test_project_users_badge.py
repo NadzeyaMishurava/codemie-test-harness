@@ -29,6 +29,9 @@ import pytest
 from hamcrest import assert_that, greater_than
 from playwright.sync_api import expect
 
+from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
+    SIMILAR_NAMES,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,
 )
@@ -273,22 +276,124 @@ def test_view_row_action_opens_project_details(page, project):
 @pytest.mark.oss_standalone
 @pytest.mark.ui
 def test_member_details_opens_users_management_filtered_by_that_member(
-    page, project_utils, user_utils, platform_user, project
+    page, project_utils, platform_user, project
 ):
-    """'Details' on a project member opens Users management filtered by that member
-    (?search=<name, e-mail or username>) and lists the member, instead of the old
+    """'Details' on a project member opens Users management seeded with that member
+    (?search=<member e-mail>&user_id=<member id>) and lists the member, instead of the old
     'Users Management is unavailable in this environment' message."""
     created = project()
     project_utils.assign_user_to_project(
         created.name, platform_user.user_id, is_project_admin=False
     )
     project_utils.wait_for_project_member(created.name, platform_user.user_id)
-    member = user_utils.get_admin_user(platform_user.user_id)
     details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
     details_page.should_list_member(platform_user.email)
 
     details_page.open_member_details(platform_user.email)
 
-    UserManagementPage(page).should_be_searched_for_member(
-        [member.name, member.email, member.username], platform_user.email
+    UserManagementPage(page).should_be_seeded_with_member(
+        platform_user.email, platform_user.user_id
     )
+
+
+# @case improve-user-management-search-identify_TC_001
+@pytest.mark.prod_regression
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_member_details_lists_only_that_member_among_similar_names(
+    page, project_with_similar_named_members
+):
+    """With members named `Similar`, `Similar 2` and `Similar12` in the project, 'Details' on
+    `Similar` opens Users management seeded with its e-mail and id
+    (?search=<e-mail>&user_id=<id>); the list holds exactly that member's row (`Similar 2` and
+    `Similar12` are not listed), and as a single search result it is not highlighted: no row
+    has data-highlighted="true" and no 'Selected member' label is shown."""
+    project_name, members = project_with_similar_named_members
+    selected = members.users[0]
+    details_page = ProjectDetailsPage(page).navigate_to_members(project_name)
+    details_page.should_list_member(selected.email)
+
+    details_page.open_member_details(selected.email)
+
+    users_page = UserManagementPage(page)
+    users_page.should_be_seeded_with_member(selected.email, selected.id)
+    users_page.should_list_only_users([selected.email])
+    users_page.should_not_highlight_any_member()
+
+
+# @case improve-user-management-search-identify_TC_003
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize(
+    "query_field",
+    [pytest.param("name", id="name"), pytest.param("email", id="e-mail")],
+)
+@pytest.mark.ui
+def test_typed_search_after_seeded_selection_clears_selection(
+    page, ordered_users, query_field
+):
+    """Opened with ?search=<token>&user_id=<id of `Similar`> while the users named `Similar`,
+    `Similar 2` and `Similar12` share the token, only the `Similar` row is highlighted with
+    the 'Selected member' label; typing the name or e-mail of `Similar 2` into the search box
+    clears the highlight and the label, and the list is requested with the typed text as
+    `search`."""
+    users = ordered_users(SIMILAR_NAMES)
+    first, second, third = users.users
+    typed = getattr(second, query_field)
+    users_page = UserManagementPage(page).navigate_with_selection(
+        first.id, search=users.token
+    )
+    users_page.should_highlight_only_member(first.id, first.name)
+    users_page.should_list_without_highlight([second.email, third.email])
+    users_page.capture_user_list_requests()
+
+    users_page.type_search(typed)
+
+    users_page.should_have_requested_users_with_search(typed)
+    users_page.should_not_highlight_any_member()
+
+
+# @case improve-user-management-search-identify_TC_004
+@pytest.mark.prod_regression
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize("acting_credentials", ["project_admin_member"], indirect=True)
+@pytest.mark.ui
+def test_project_admin_without_platform_role_gets_no_member_details_action(
+    page, ownership_project, project_regular_member, acting_credentials
+):
+    """A project admin without a platform role (no Users tab access) opens a member's row
+    actions on the Members tab and finds no 'Details' item there."""
+    details_page = ProjectDetailsPage(page).navigate_to_members(ownership_project.name)
+    details_page.should_list_member(project_regular_member.email)
+
+    options_menu = details_page.open_member_actions(project_regular_member.email)
+
+    options_menu.should_not_list_item("Details")
+
+
+# @case improve-user-management-search-identify_TC_007
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_member_details_single_search_result_is_not_highlighted(
+    page, project_utils, platform_user, project
+):
+    """'Details' on a project member whose unique e-mail search finds only that user opens
+    Users management (?search=<e-mail>&user_id=<id>) listing exactly that one row; the row is
+    not highlighted and its name cell has no 'Selected member' label."""
+    created = project()
+    project_utils.assign_user_to_project(
+        created.name, platform_user.user_id, is_project_admin=False
+    )
+    project_utils.wait_for_project_member(created.name, platform_user.user_id)
+    details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
+    details_page.should_list_member(platform_user.email)
+
+    details_page.open_member_details(platform_user.email)
+
+    users_page = UserManagementPage(page)
+    users_page.should_be_seeded_with_member(platform_user.email, platform_user.user_id)
+    users_page.should_list_only_users([platform_user.email])
+    users_page.should_not_highlight_any_member()

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from time import sleep
 from typing import Optional
 
@@ -51,6 +52,8 @@ class CreateEditAssistantPage(BasePage):
     """
 
     page_url = "/assistants/new"
+
+    SAVE_CLICK_WAIT_MS = 10000
 
     def __init__(self, page):
         """Initialize the Create Assistant page object."""
@@ -115,6 +118,11 @@ class CreateEditAssistantPage(BasePage):
         return self.page.locator("div.min-h-layout-header").get_by_role(
             "button", name="Save", exact=True
         )
+
+    @property
+    def dialog_mask(self) -> Locator:
+        """Overlay mask of any open PrimeReact dialog; while one is present it intercepts clicks on the form."""
+        return self.page.locator(".p-dialog-mask")
 
     @property
     def cancel_button(self) -> Locator:
@@ -381,9 +389,9 @@ class CreateEditAssistantPage(BasePage):
 
     @property
     def system_instructions_label(self) -> Locator:
-        """System Instructions label - now a <p> with class 'text-sm font-mono text-text-quaternary'"""
+        """System Instructions label - now a <p> with class 'text-sm font-ui-mono text-text-quaternary'"""
         return self.page.locator(
-            'p.text-sm.font-mono.text-text-quaternary:has-text("System Instructions")'
+            'p.text-sm.font-ui-mono.text-text-quaternary:has-text("System Instructions")'
         )
 
     @property
@@ -395,7 +403,7 @@ class CreateEditAssistantPage(BasePage):
     def generate_with_ai_system_instructions_button(self) -> Locator:
         """Generate with AI button scoped to the System Instructions row (second magical button)"""
         return (
-            self.page.locator('p.text-sm.font-mono:has-text("System Instructions")')
+            self.page.locator('p.text-sm.font-ui-mono:has-text("System Instructions")')
             .locator("..")
             .locator('button.bg-magical-button:has-text("Generate with AI")')
         )
@@ -409,14 +417,14 @@ class CreateEditAssistantPage(BasePage):
     def current_user_prompt_var_button(self) -> Locator:
         """Current User prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Current User")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Current User")'
         )
 
     @property
     def date_prompt_var_button(self) -> Locator:
         """Date prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Date")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Date")'
         )
 
     @property
@@ -722,6 +730,13 @@ class CreateEditAssistantPage(BasePage):
         return self
 
     @step
+    def open_without_ai_modal_handling(self):
+        """Open the Create Assistant page and leave the AI Generator modal, if it opens, to the test."""
+        self.page.goto(self.page_url)
+        self.wait_for_page_load()
+        return self
+
+    @step
     def expand_extra_configuration(self):
         """
         Expand the 'Extra configuration' accordion to reveal Slug, LLM model,
@@ -823,13 +838,13 @@ class CreateEditAssistantPage(BasePage):
     @step
     def close_ai_generator_modal(self):
         """
-        Close the AI Assistant Generator modal if it's visible.
+        Wait for the AI Assistant Generator modal and close it with its close button.
 
         Returns:
             self: Returns the page object for method chaining
         """
-        if self.is_ai_generator_modal_visible():
-            self.ai_generator_modal.close_modal()
+        self.verify_ai_generator_modal_visible()
+        self.ai_generator_modal.close_modal()
         return self
 
     @step
@@ -840,9 +855,12 @@ class CreateEditAssistantPage(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        assert self.is_ai_generator_modal_visible(), (
-            "AI Assistant Generator modal should be visible"
-        )
+        # The modal opens once the app has loaded and the page mounts, which can take
+        # several seconds on a busy installation, so this waits for it instead of probing.
+        expect(
+            self.ai_generator_modal.modal_container,
+            "AI Assistant Generator modal should be visible",
+        ).to_be_visible(timeout=15000)
 
         # Verify modal structure using updated methods
         self.ai_generator_modal.verify_modal_title()
@@ -860,9 +878,10 @@ class CreateEditAssistantPage(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        assert not self.is_ai_generator_modal_visible(), (
-            "AI Assistant Generator modal should not be visible"
-        )
+        expect(
+            self.ai_generator_modal.modal_container,
+            "AI Assistant Generator modal should not be visible",
+        ).to_be_hidden()
         return self
 
     @step
@@ -921,6 +940,36 @@ class CreateEditAssistantPage(BasePage):
         """
         self.name_input.clear()
         self.name_input.fill(name)
+        return self
+
+    @step
+    def select_project(self, project_name: str):
+        """
+        Make `project_name` the project of the assistant form.
+
+        The form preselects a project of its own, and the toolkit integration picker lists
+        only integrations of the form's project, so a test that needs a given integration
+        selects its project here. Does nothing when that project is already selected: a
+        click on the selected option would clear it.
+
+        Args:
+            project_name: Project name; the option label may add the display name after it
+        """
+        label = self.project_selector.locator(".p-multiselect-label")
+        name_pattern = re.compile(rf"^\s*{re.escape(project_name)}(\s*\(.*\))?\s*$")
+        expect(label).not_to_be_empty()
+        if name_pattern.match(label.inner_text()):
+            return self
+
+        self.project_selector.click()
+        self.page.locator("input.p-multiselect-filter").fill(project_name)
+        option = (
+            self.page.locator("div.p-multiselect-items-wrapper li")
+            .filter(has_text=name_pattern)
+            .first
+        )
+        option.click()
+        expect(label).to_have_text(name_pattern)
         return self
 
     @step
@@ -1036,7 +1085,6 @@ class CreateEditAssistantPage(BasePage):
         "claude-sonnet-4-6": "Bedrock Claude Sonnet 4.6",
         "claude-sonnet-4-6-vertex": "VertexAI Claude Sonnet 4.6",
         "claude-4-5-sonnet": "Bedrock Claude 4.5 Sonnet",
-        "claude-4-5-sonnet-vertex": "VertexAI Claude Sonnet 4.5",
         "claude-sonnet-5": "Bedrock Claude Sonnet 5",
         "claude-opus-4-6-20260205": "Bedrock Claude Opus 4.6",
         "claude-opus-4-6-vertex": "VertexAI Claude Opus 4.6",
@@ -1081,6 +1129,28 @@ class CreateEditAssistantPage(BasePage):
         # Close the dropdown by clicking the page header (neutral area)
         self.page.locator("div.min-h-layout-header").click()
         self.page.wait_for_timeout(300)
+        return self
+
+    @property
+    def llm_model_options(self) -> Locator:
+        """Options of the open LLM model list (recon: [role=option] of the open multiselect)."""
+        return self.page.locator(".p-multiselect-panel").get_by_role("option")
+
+    @step
+    def open_llm_model_options(self):
+        """Expand 'Extra configuration', open the LLM model list and wait for its options."""
+        self.expand_extra_configuration()
+        combobox = self.llm_model_dropdown.locator('input[role="combobox"]')
+        if combobox.get_attribute("aria-expanded") != "true":
+            self.llm_model_dropdown.click()
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def should_not_offer_llm_model(self, label: str):
+        """Assert the open LLM model list has options but none for this model label."""
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        expect(self.llm_model_options.filter(has_text=label)).to_have_count(0)
         return self
 
     @step
@@ -1356,6 +1426,29 @@ class CreateEditAssistantPage(BasePage):
             self: Returns the page object for method chaining
         """
         self.save_button.click()
+        return self
+
+    @step
+    def save_when_unmasked(self):
+        """Click Save once no modal mask covers the form, then wait for the page to settle.
+
+        The one-time 'Guided Tour Available' dialog is dismissed first; any other
+        PrimeReact dialog mask (``.p-dialog-mask``) that is still open or closing
+        would intercept the click, so the method waits until no mask is left.
+
+        The tour can show up after the bounded wait has given up on it; the click then
+        stays blocked by its mask. A blocked click is retried once, after dismissing the
+        tour and waiting for the mask again.
+        """
+        self.dismiss_guided_tour_if_shown()
+        expect(self.dialog_mask).to_have_count(0)
+        try:
+            self.save_button.click(timeout=self.SAVE_CLICK_WAIT_MS)
+        except PlaywrightTimeoutError:
+            self.dismiss_guided_tour_if_shown()
+            expect(self.dialog_mask).to_have_count(0)
+            self.save_button.click()
+        self.wait_for_page_load()
         return self
 
     @step

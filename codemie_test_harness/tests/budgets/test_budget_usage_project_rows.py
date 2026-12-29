@@ -255,6 +255,7 @@ def user1_proxy_utils(user1_client):
 
 
 # @case per-project-spending-personal-page_TC_001
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.enterprise
 @pytest.mark.budget
 @pytest.mark.timeout(1000)
@@ -440,6 +441,7 @@ def test_get_budget_usage_project_row_carries_reset_date_and_time_until_reset(
 
 
 # @case per-project-spending-personal-page_TC_010
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.enterprise
 @pytest.mark.budget
 @pytest.mark.timeout(1000)
@@ -678,6 +680,7 @@ def test_get_budget_usage_override_is_capped_by_remaining_project_budget_when_no
 
 
 # @case spendings-view-show-personal-project_TC_001
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.parametrize(
     "enforce, is_shared_limit",
     [(False, True), (True, False)],

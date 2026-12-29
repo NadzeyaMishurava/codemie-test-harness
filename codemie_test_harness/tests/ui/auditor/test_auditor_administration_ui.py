@@ -28,6 +28,9 @@ import pytest
 from codemie_test_harness.tests.ui.pageobject.administration.budgets_management_page import (
     BudgetsManagementPage,
 )
+from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
+    ProjectDetailsPage,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.project_management_page import (
     ProjectManagementPage,
 )
@@ -153,6 +156,7 @@ def test_auditor_can_view_budgets_list(page):
 # ── TC-013 ────────────────────────────────────────────────────────────────────
 
 
+# @case project-audit-tab_TC_002
 @pytest.mark.auditor
 @pytest.mark.ui
 def test_auditor_has_no_project_write_controls_in_ui(page):
@@ -160,6 +164,8 @@ def test_auditor_has_no_project_write_controls_in_ui(page):
 
     AC-7: Write controls (Edit, Delete, Manage members) are absent from the project row
     action menu when the session belongs to an auditor.
+
+    The project details page of that project has no Audit tab for the auditor.
     """
     projects_page = ProjectManagementPage(page)
     projects_page.navigate_to()
@@ -171,6 +177,7 @@ def test_auditor_has_no_project_write_controls_in_ui(page):
     if not project_name:
         pytest.skip("No project name found in first row — cannot verify write controls")
     projects_page.should_not_see_write_controls(project_name)
+    ProjectDetailsPage(page).navigate_to(project_name).should_not_have_audit_tab()
 
 
 @pytest.mark.auditor

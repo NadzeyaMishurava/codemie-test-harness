@@ -19,6 +19,10 @@ shows 'CLI Analytics: Enabled / Disabled'. Global Administrator and Maintainer v
 the setting; the Project Admin of the project sees it read-only; everyone else sees nothing.
 Editing other fields as Project Admin must not send the setting.
 
+The Projects management list has an 'AI Attribution' column (Enabled / Disabled, or an 'N/A'
+button with an access tooltip where the viewer may not see the setting) and an 'AI Attribution
+enabled' filter; both are shown to a global admin, a maintainer and a project admin.
+
 Needs the stand with the FE feature bundle (FRONTEND_URL) and a BE with features:cliAnalytics on,
 real roles (ENV other than local). Auditor scenarios provision a dedicated account; AUDITOR_*
 configuration is not required.
@@ -60,6 +64,9 @@ AUDITOR = pytest.param("cli_auditor", id="auditor")
 UNRELATED_USER = pytest.param("cli_unrelated_user", id="unrelated user")
 
 STATES = [pytest.param(False, id="disabled"), pytest.param(True, id="enabled")]
+
+# The text the AI Attribution column shows per stored value.
+AI_ATTRIBUTION_STATUS = {True: "Enabled", False: "Disabled"}
 
 AS_WRITER = pytest.mark.parametrize(
     "acting_credentials", [GLOBAL_ADMIN, MAINTAINER], indirect=True
@@ -234,3 +241,109 @@ def test_overview_shows_no_status_to_users_without_access(
     ProjectDetailsPage(page).navigate_to(
         cli_ui_world.target
     ).should_not_show_cli_analytics_status()
+
+
+# ── AI Attribution column and filter of the Projects management list ──────────────────
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_ai_attribution_column_shows_the_status_and_is_current_after_a_reload(
+    page, project_flag_api, cli_ui_world, state
+):
+    """The column shows Enabled or Disabled for the project's stored setting; after the setting
+    is changed through the API and the page is reloaded the cell shows the new value."""
+    # @case show-ai-attribution-status-and_TC_006
+    project = cli_ui_world.target
+    project_flag_api.write_flag(project, state)
+    projects_page = ProjectManagementPage(page).navigate_to()
+
+    projects_page.should_see_ai_attribution_column()
+    projects_page.should_list_project(project)
+    projects_page.should_show_ai_attribution(project, AI_ATTRIBUTION_STATUS[state])
+
+    project_flag_api.write_flag(project, not state)
+    projects_page.reload()
+
+    projects_page.should_list_project(project)
+    projects_page.should_show_ai_attribution(project, AI_ATTRIBUTION_STATUS[not state])
+
+
+def test_enabled_filter_lists_only_enabled_projects_combines_with_search_and_resets(
+    page, project_flag_api, cli_ui_world
+):
+    """'AI Attribution enabled' lists only enabled projects from the first page, combined with
+    a search for a disabled project it leaves the empty state, with a search for the enabled
+    project it keeps that row, and 'All projects' brings the disabled project back."""
+    # @case show-ai-attribution-status-and_TC_007
+    enabled, disabled = cli_ui_world.target, cli_ui_world.other
+    project_flag_api.write_flag(enabled, True)
+    project_flag_api.write_flag(disabled, False)
+    projects_page = ProjectManagementPage(page).navigate_to()
+    projects_page.should_see_ai_attribution_filter("All projects")
+
+    projects_page.filter_by_ai_attribution_enabled()
+
+    projects_page.should_see_ai_attribution_filter("AI Attribution enabled")
+    projects_page.should_list_only_ai_attribution("Enabled")
+
+    projects_page.search_for(disabled)
+
+    projects_page.should_show_empty_project_list_without_error()
+
+    projects_page.search_for(enabled)
+
+    projects_page.should_list_project(enabled)
+    projects_page.should_show_ai_attribution(enabled, "Enabled")
+
+    projects_page.search_for(disabled)
+    projects_page.show_all_projects_in_ai_attribution_filter()
+
+    projects_page.should_see_ai_attribution_filter("All projects")
+    projects_page.should_list_project(disabled)
+    projects_page.should_show_ai_attribution(disabled, "Disabled")
+
+
+def test_enabled_filter_is_still_applied_after_leaving_the_page_and_coming_back(
+    page, project_flag_api, cli_ui_world
+):
+    """After the filter is applied and a project page is opened, the list page shows the filter
+    as selected, requests only enabled projects and lists only enabled rows."""
+    # @case show-ai-attribution-status-and_TC_008
+    project = cli_ui_world.target
+    project_flag_api.write_flag(project, True)
+    projects_page = ProjectManagementPage(page).navigate_to()
+    projects_page.filter_by_ai_attribution_enabled()
+    projects_page.should_list_project(project)
+    projects_page.open_project(project)
+    ProjectDetailsPage(page).should_be_on_overview_tab(project)
+
+    projects_page.return_to_list_with_ai_attribution_filter_applied()
+
+    projects_page.should_see_ai_attribution_filter("AI Attribution enabled")
+    projects_page.should_list_only_ai_attribution("Enabled")
+
+
+@pytest.mark.parametrize(
+    "acting_credentials", ["cli_mixed_access_admin"], indirect=True
+)
+def test_row_without_a_visible_status_shows_not_available_with_the_access_tooltip(
+    page, project_flag_api, mixed_access_admin, acting_credentials
+):
+    """A project admin who is only a member of a second project sees Enabled on the project they
+    administer and 'N/A' with the access tooltip on the other one, which is stored as disabled
+    and is never shown as Disabled."""
+    # @case show-ai-attribution-status-and_TC_009
+    administered, member_only = (
+        mixed_access_admin.administered,
+        mixed_access_admin.member_only,
+    )
+    project_flag_api.write_flag(administered, True)
+    project_flag_api.write_flag(member_only, False)
+    projects_page = ProjectManagementPage(page).navigate_to()
+    projects_page.should_see_ai_attribution_column()
+
+    projects_page.should_list_project(administered)
+    projects_page.should_show_ai_attribution(administered, "Enabled")
+
+    projects_page.should_list_project(member_only)
+    projects_page.should_show_ai_attribution_not_available(member_only)

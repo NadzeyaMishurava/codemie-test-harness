@@ -117,6 +117,84 @@ class AdminProjectBudgetUtils(BaseUtils):
         resp.raise_for_status()
         return resp.json()
 
+    def create_project_budget(
+        self,
+        project_name: str,
+        budget_id: str,
+        category: str = "platform",
+        name: str | None = None,
+        max_budget: float = 2.0,
+        soft_budget: float = 1.0,
+        budget_duration: str = "30d",
+    ) -> dict:
+        """Create a single project budget directly (POST /v1/admin/project-budgets).
+
+        Unlike a budget group this emits the per-budget created event. The backend
+        appends a unique suffix to ``budget_id``; the response carries the real id.
+        """
+        resp = requests.post(
+            f"{API_DOMAIN}/v1/admin/project-budgets",
+            json={
+                "budget_id": budget_id,
+                "project_name": project_name,
+                "budget_category": category,
+                "name": name or budget_id,
+                "soft_budget": soft_budget,
+                "max_budget": max_budget,
+                "budget_duration": budget_duration,
+            },
+            headers=self._headers,
+            verify=VERIFY_SSL,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def delete_project_budget(self, budget_id: str) -> None:
+        resp = requests.delete(
+            f"{API_DOMAIN}/v1/admin/project-budgets/{budget_id}",
+            headers=self._headers,
+            verify=VERIFY_SSL,
+        )
+        if resp.status_code == 404:
+            return
+        resp.raise_for_status()
+
+    def reset_budget(self, budget_id: str) -> dict:
+        """Reset the spend counters of one project budget (maintainer only), through the SDK."""
+        return self.client.project_budgets.reset(budget_id)
+
+    def reset_budget_group(self, group_id: str) -> dict:
+        """Reset the spend counters of every category budget of a group (maintainer only),
+        through the SDK."""
+        return self.client.project_budget_groups.reset(group_id)
+
+    def update_group_total(
+        self, group_id: str, total_amount: float, split: dict[str, float]
+    ) -> dict:
+        """Change the total of a group and send its categories' split with it.
+
+        ``split`` maps category name to its percentage of the new total, e.g.
+        ``{"cli": 50.0, "platform": 50.0}``. The backend recomputes the amounts of the
+        categories only when the request carries ``categories``.
+        """
+        return self.client.project_budget_groups._update_raw(
+            group_id,
+            {
+                "total_amount": total_amount,
+                "categories": {
+                    category: {"pct": pct} for category, pct in split.items()
+                },
+            },
+        )
+
+    def update_group_split(self, group_id: str, split: dict[str, float]) -> dict:
+        """Change how the group's total is split across its categories.
+
+        ``split`` maps category name to its percentage of the total, e.g.
+        ``{"cli": 40.0, "platform": 60.0}``; the total itself is left as it is.
+        """
+        return self.client.project_budget_groups.update(group_id, split)
+
     def create_budget_group(
         self,
         project_name: str,

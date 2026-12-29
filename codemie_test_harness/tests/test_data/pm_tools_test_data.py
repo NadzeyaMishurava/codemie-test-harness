@@ -121,6 +121,17 @@ def _confluence_seed_fixture(confluence_type: str) -> str:
 
 
 def get_confluence_tool_create_prompt(confluence_type: str) -> Seeded:
+    if confluence_type == "cloud":
+        # No API path in the prompt: which one to call on Cloud is up to the tool.
+        return Seeded(
+            CONFLUENCE_CLOUD_SEED,
+            lambda seed: f"""
+    Create a new page in the Confluence space with key {seed.space_key} using Generic Confluence Tool.
+    Title: '%s Test Page Created by Automation'
+    Content: 'This is a test page created for testing purposes.'
+    Place it at the top level of the space. Do not ask for a confirmation.
+""",
+        )
     return Seeded(
         _confluence_seed_fixture(confluence_type),
         lambda seed: f"""

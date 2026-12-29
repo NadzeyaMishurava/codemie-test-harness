@@ -24,15 +24,20 @@ from _pytest.mark.structures import ParameterSet
 from codemie_test_harness.tests.enums.tools import Default
 from codemie_test_harness.tests.test_data.file_test_data import (
     file_test_data,
+    MP4_FILE_UPLOAD,
+    MP4_NOT_SUPPORTED_ERROR,
     RESPONSE_FOR_TWO_FILES_INDEXED,
 )
 from codemie_test_harness.tests.utils.base_utils import (
+    get_random_mixed_case_name,
     get_random_name,
     assert_response,
     assert_tool_triggered,
 )
 from codemie_test_harness.tests.test_data.index_test_data import index_test_data
 from codemie_test_harness.tests.utils.constants import FILES_PATH
+
+_TXT_FILE = "test.txt"
 
 
 def pytest_generate_tests(metafunc):
@@ -210,3 +215,102 @@ def test_create_file_datasource_with_two_files(
     assert_tool_triggered(Default.SEARCH_KB, triggered_tools)
 
     similarity_check.check_similarity(response, RESPONSE_FOR_TWO_FILES_INDEXED)
+
+
+# @case datasource-creation-allows-unsupported-mp4_TC_002
+@pytest.mark.datasource
+@pytest.mark.file
+@pytest.mark.api
+def test_file_datasource_rejects_mp4_on_create_and_update(
+    datasource_utils, created_datasources
+):
+    name = get_random_name()
+    with pytest.raises(HTTPError) as create_error:
+        datasource_utils.send_create_file_datasource_request(
+            name=name,
+            description="[Autotest] File datasource with an MP4 file",
+            files=[MP4_FILE_UPLOAD],
+        )
+    assert_response(create_error.value.response, 422, MP4_NOT_SUPPORTED_ERROR)
+    assert_that(
+        datasource_utils.count_datasources_by_name(name),
+        equal_to(0),
+        "A rejected create request left a datasource behind",
+    )
+
+    datasource = datasource_utils.create_file_datasource(
+        name=get_random_name(),
+        description="[Autotest] File datasource updated with an MP4 file",
+        files=[str(FILES_PATH / _TXT_FILE)],
+    )
+    created_datasources.append(datasource)
+    before = datasource_utils.get_datasource(datasource.id)
+
+    with pytest.raises(HTTPError) as update_error:
+        datasource_utils.update_file_datasource(
+            datasource.id, files=[MP4_FILE_UPLOAD], skip_reindex=False
+        )
+    assert_response(update_error.value.response, 422, MP4_NOT_SUPPORTED_ERROR)
+
+    after = datasource_utils.get_datasource(datasource.id)
+    assert_that(
+        after.processed_documents,
+        equal_to(before.processed_documents),
+        "A rejected update changed the datasource's files",
+    )
+    assert_that(
+        after.processing_info.processed_documents_count,
+        equal_to(before.processing_info.processed_documents_count),
+        "A rejected update changed the number of indexed documents",
+    )
+    assert_that(
+        after.update_date,
+        equal_to(before.update_date),
+        "A rejected update wrote to the datasource or started a reindex",
+    )
+
+
+# @case consistent-case-datasource-integration-names_TC_005
+@pytest.mark.datasource
+@pytest.mark.file
+@pytest.mark.api
+def test_file_datasource_rejects_name_differing_only_in_case(
+    datasource_utils, created_datasources
+):
+    """A file datasource name is unique per project regardless of letter case.
+
+    Contract: creating a datasource whose name differs from an existing one only in letter case
+    is rejected with HTTP 409 (conflict, name already exists), and nothing is stored under the
+    rejected name; the first datasource stays the only one with its name.
+    """
+    name = get_random_mixed_case_name()
+    lower_case_name = name.lower()
+    datasource = datasource_utils.create_file_datasource(
+        name=name,
+        description="[Autotest] File datasource with a mixed-case name",
+        files=[str(FILES_PATH / _TXT_FILE)],
+    )
+    created_datasources.append(datasource)
+
+    with pytest.raises(HTTPError) as create_error:
+        datasource_utils.send_create_file_datasource_request(
+            name=lower_case_name,
+            description="[Autotest] File datasource whose name differs only in case",
+            files=[str(FILES_PATH / _TXT_FILE)],
+        )
+    assert_that(
+        create_error.value.response.status_code,
+        equal_to(409),
+        "A name that differs only in letter case must be rejected as already existing",
+    )
+
+    assert_that(
+        datasource_utils.count_datasources_by_name(name),
+        equal_to(1),
+        "The first datasource must still be the only one with this name",
+    )
+    assert_that(
+        datasource_utils.count_datasources_by_name(lower_case_name),
+        equal_to(0),
+        "A rejected create request left a datasource behind",
+    )

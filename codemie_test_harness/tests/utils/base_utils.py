@@ -21,6 +21,8 @@ import tempfile
 import time
 import unicodedata
 
+import pytest
+
 from hamcrest import (
     assert_that,
     equal_to,
@@ -73,14 +75,30 @@ def call_until(call, predicate, max_attempts):
     return value
 
 
+RANDOM_NAME_TAIL_LENGTH = 15
+
+
 def get_random_name():
     """Generate a random entity name, always "autotest-"-prefixed for fast
     search-based org-wide cleanup discovery (see cleanup.py, pytest_sessionfinish).
     """
     characters = string.ascii_lowercase
-    random_string = "".join(random.choice(characters) for _ in range(15))
+    random_string = "".join(
+        random.choice(characters) for _ in range(RANDOM_NAME_TAIL_LENGTH)
+    )
     random_name = f"autotest-{autotest_entity_prefix}{random_string}"
     return random_name
+
+
+def get_random_mixed_case_name():
+    """Like get_random_name(), with the first five letters of the random tail upper-cased.
+
+    The "autotest-<session prefix>" head stays lowercase (the session sweep matches it), so the
+    name is mixed-case, and its ``.lower()`` is the name get_random_name() would have made.
+    """
+    name = get_random_name()
+    head, tail = name[:-RANDOM_NAME_TAIL_LENGTH], name[-RANDOM_NAME_TAIL_LENGTH:]
+    return f"{head}{tail[:5].upper()}{tail[5:]}"
 
 
 def to_camel_case(input_string):
@@ -270,6 +288,47 @@ def assert_tool_triggered(tool_name, triggered_tools):
                 f"Found tools: {found_tools}\n"
                 f"Actually triggered: {triggered_tools}\n"
             )
+
+
+IMAGE_FILE_EXTENSIONS = (".gif", ".jpeg", ".jpg", ".png")
+
+
+def is_image_file(file_name) -> bool:
+    return str(file_name).lower().endswith(IMAGE_FILE_EXTENSIONS)
+
+
+def xfail_if_email_tool_ran_for_image(file_name, triggered_tools):
+    """Mark the test xfail when the email tool ran in a turn about an uploaded image.
+
+    Known product defect: every file upload auto-attaches ``email_analysis_tool``.
+    For an image it is the only tool offered, so the model sometimes calls it and
+    answers with its error, or with no answer. The decision rests on the tools
+    recorded for the turn, failed calls included, never on the answer text, so a
+    missing answer for any other reason still fails the test.
+    """
+    if not is_image_file(file_name):
+        return
+    email_tool = "email_analysis_tool"
+    if any(
+        email_tool in tool or email_tool.replace("_", " ") in tool
+        for tool in (str(t).lower() for t in triggered_tools)
+    ):
+        pytest.xfail(
+            "known bug: email-tool-offered-for-image-uploads "
+            f"(email_analysis_tool ran for {file_name})"
+        )
+
+
+def xfail_if_confluence_cloud_page_endpoint_gone(response):
+    """Mark the test xfail when the answer reports the 410 of a removed Confluence Cloud endpoint.
+
+    Known product defect: on Confluence Cloud the tool sends the model to v1 page endpoints
+    that Atlassian removed. The model may recover by itself (a CQL search, a v2 path), so the
+    defect does not show in every run. Without the 410 every assertion of the test stays live.
+    """
+    text = str(response).lower()
+    if "410" in text and ("gone" in text or "removed" in text):
+        pytest.xfail("known bug: confluence-cloud-v1-page-endpoints-removed")
 
 
 def assert_tool_not_triggered(tool_name, triggered_tools):

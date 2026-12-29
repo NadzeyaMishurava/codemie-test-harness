@@ -23,17 +23,22 @@ A Disabled project default blocks the save until an available default is chosen.
 Statuses are set through the API on the dedicated "(Autotest)" models only and put
 back on teardown (status_test_model(s)). The status is platform-wide, so the tests
 carry xdist_group(name="model_status") and run one after another on one worker. The
-test that switches the global default also carries not_for_parallel_run, so ``-n`` runs
-deselect it; run it without ``-n``.
+reset-to-global test changes nothing platform-wide: it serves the Models tab a rewritten
+catalog through ``page.route``.
 Stored project settings are read back with GET /v1/projects/{name}: ``allowed_models``
 None means "all models", a list is an explicit list.
 """
+
+from collections import Counter
+import re
 
 import pytest
 from hamcrest import (
     all_of,
     assert_that,
+    empty,
     equal_to,
+    greater_than_or_equal_to,
     has_item,
     has_items,
     instance_of,
@@ -41,7 +46,7 @@ from hamcrest import (
     none,
 )
 
-from codemie_sdk.models.llm import ModelStatus
+from codemie_sdk.models.llm import LLMModel, ModelStatus
 
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,
@@ -51,8 +56,10 @@ from codemie_test_harness.tests.ui.test_data.project_models_status_test_data imp
     MODEL_SETTINGS_SAVED_TOAST,
 )
 from codemie_test_harness.tests.utils.llm_utils import (
-    global_default_model_label,
     selectable_chat_models,
+)
+from codemie_test_harness.tests.utils.llm_model_status_utils import (
+    AUTOTEST_MODEL_LABEL_SUFFIX,
 )
 
 
@@ -375,14 +382,59 @@ def test_disabled_project_default_blocks_saving_until_an_available_default_is_ch
     )
 
 
+CATALOG_URL_PATTERN = re.compile(r".*/v1/llm_models\?(.*&)?include_all=true.*")
+
+
+def _offered_web_models(client) -> list[LLMModel]:
+    """Models the Models tab can offer as the default, in catalog (include_all) order.
+
+    The "(Autotest)" models are left out: other workers change their status during a
+    parallel run, and this test must not depend on it.
+    """
+    selectable = {model.base_name for model in selectable_chat_models(client)}
+    return [
+        model
+        for model in client.llms.list(include_all=True)
+        if model.base_name in selectable
+        and not model.label.endswith(AUTOTEST_MODEL_LABEL_SUFFIX)
+    ]
+
+
+def _serve_catalog_with_disabled_global_default(
+    page, disabled_base_name, next_base_name
+):
+    """Serve the Models tab a catalog whose global default is disabled.
+
+    The disabled model and next_base_name are both flagged default; every other entry
+    is not. Nothing on the platform changes: only this page sees the rewritten catalog.
+    Returns the list of URLs the rewrite served, so the test can check the page really
+    loaded its catalog through the route and not by some other request.
+    """
+    served: list[str] = []
+
+    def _rewrite(route):
+        response = route.fetch()
+        catalog = response.json()
+        for entry in catalog:
+            entry["default"] = entry["base_name"] in (
+                disabled_base_name,
+                next_base_name,
+            )
+            if entry["base_name"] == disabled_base_name:
+                entry["status"] = ModelStatus.DISABLED.value
+        route.fulfill(response=response, json=catalog)
+        served.append(route.request.url)
+
+    page.route(CATALOG_URL_PATTERN, _rewrite)
+    return served
+
+
 # @case models-tab-hides-disabled-models_TC_007
 # The draft default is the first platform-enabled isDefault candidate
-# (ProjectModelsSection.tsx:77); the backend moves 'default' off a disabled global default
-# to the next selectable model (llm_service.py:1037-1047, :469-474).
-# Switches the platform-wide global default, which tests on other workers rely on, so it
-# runs only without -n; saved_global_default puts the default back on teardown.
-@pytest.mark.not_for_parallel_run
-@pytest.mark.xdist_group(name="model_status")
+# (ProjectModelsSection.tsx:77). The catalog is served through page.route with a
+# disabled global default that comes first in catalog order, followed by another
+# default that is not the first enabled candidate, so the UI must follow both status
+# and the default flag. The real global default and statuses never change.
 @pytest.mark.project
 @pytest.mark.budget
 @pytest.mark.ui
@@ -390,45 +442,38 @@ def test_reset_to_global_settings_proposes_the_next_enabled_model_for_a_disabled
     page,
     client,
     project_admin_setup,
-    project_admin_setup_client,
     admin_project_utils,
-    llm_model_status_utils,
-    saved_global_default,
-    status_test_model,
 ):
     project_name = project_admin_setup[0]
-    disabled_default = status_test_model
-    llm_model_status_utils.set_default(disabled_default.base_name)
-    llm_model_status_utils.wait_until_catalog_default(
-        lambda default: default == disabled_default.base_name,
-        disabled_default.base_name,
-        project_admin_setup_client,
-    )
-    llm_model_status_utils.apply_status(
-        disabled_default.base_name, ModelStatus.DISABLED, project_admin_setup_client
-    )
-    next_default = llm_model_status_utils.wait_until_catalog_default(
-        lambda default: default not in (None, disabled_default.base_name),
-        f"an Enabled model other than {disabled_default.base_name}",
-        project_admin_setup_client,
-    )
-    next_default_label = global_default_model_label(client)
+    # The select is read by label, so only models whose label no other offered model shares
+    # can be told apart.
+    offered = _offered_web_models(client)
+    label_counts = Counter(model.label for model in offered)
+    offered = [model for model in offered if label_counts[model.label] == 1]
     assert_that(
-        next_default_label,
-        is_not(equal_to(disabled_default.label)),
-        "the catalog must flag another model as the global default",
+        len(offered),
+        greater_than_or_equal_to(4),
+        "the stand needs four enabled web models with unique labels",
     )
-    project_default = selectable_chat_models(
-        client, exclude=(disabled_default.base_name, next_default)
-    )[0]
+    project_default = offered[-1]
+    disabled_default, *candidates = offered[:-1]
+    next_default = candidates[1]
     admin_project_utils.set_default_model(project_name, project_default.base_name)
+    served_catalogs = _serve_catalog_with_disabled_global_default(
+        page, disabled_default.base_name, next_default.base_name
+    )
 
     models = _open_models_tab(page, project_name)
+    assert_that(
+        served_catalogs,
+        is_not(empty()),
+        "the Models tab must load its model catalog through the rewritten route",
+    )
     models.should_have_default_model_selected(
         DEFAULT_SELECT_LABEL, project_default.label
     )
     models.reset_to_global_settings()
-    models.should_have_default_model_selected(DEFAULT_SELECT_LABEL, next_default_label)
+    models.should_have_default_model_selected(DEFAULT_SELECT_LABEL, next_default.label)
     models.should_not_have_default_model_selected(
         DEFAULT_SELECT_LABEL, disabled_default.label
     )

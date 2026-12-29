@@ -45,6 +45,15 @@ from codemie_test_harness.tests.utils.base_utils import (
 from codemie_test_harness.tests.test_data.webhook_cross_user_test_data import (
     cross_user_execution_visibility_test_data,
 )
+from codemie_test_harness.tests.test_data.webhook_json_path_filter_test_data import (
+    EXISTENCE_FILTER,
+    MATCHING_FILTER_CASES,
+    NON_MATCHING_FILTER_CASES,
+    OBJECT_FIELD_PREDICATE_FILTER,
+    ROOT_PREDICATE_FILTER,
+    UNCOMPILABLE_FILTERS,
+    github_payload,
+)
 from codemie_test_harness.tests.test_data.webhook_secret_test_data import (
     MASKED_VALUE,
     SECRET_VISIBILITY_ROLES,
@@ -959,4 +968,310 @@ class TestWebhookCrossUserScenarios:
             executions,
             has_length(greater_than(0)),
             "Workflow execution should be created even when webhook creator differs from workflow owner",
+        )
+
+
+def _stored_credential(integration_utils, integration, key):
+    fetched = integration_utils.get_integration_by_alias(
+        integration.alias, integration.setting_type
+    )
+    return next((cv.value for cv in fetched.credential_values if cv.key == key), None)
+
+
+class TestGitHubWebhookJsonPathFilter:
+    """GitHub deliveries are dispatched only when they satisfy the saved JSON path filter."""
+
+    @pytest.mark.webhook
+    @pytest.mark.prod_regression
+    @pytest.mark.parametrize("json_path_filter,payload", MATCHING_FILTER_CASES)
+    @pytest.mark.api
+    def test_payload_matching_json_path_filter_triggers_resource(
+        self,
+        assistant,
+        webhook_integration,
+        integration_utils,
+        webhook_utils,
+        conversation_utils,
+        json_path_filter,
+        payload,
+    ):
+        """A signed delivery that satisfies the filter is accepted and starts a conversation."""
+        # @case implement-advanced-filtering-for-github_TC_002
+        _assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        integration = webhook_integration(
+            webhook_id,
+            "assistant",
+            _assistant.id,
+            extra_credentials={
+                "github_webhook_secret": secret,
+                "github_json_path_filter": json_path_filter,
+            },
+        )
+
+        stored = _stored_credential(
+            integration_utils, integration, "github_json_path_filter"
+        )
+        response = webhook_utils.trigger_github_webhook(
+            webhook_id, secret=secret, payload=payload
+        )
+
+        assert_that(stored, equal_to(json_path_filter))
+        assert_that(response.status_code, equal_to(200))
+        assert_that(
+            response.json()["message"], equal_to("Webhook invoked successfully")
+        )
+        wait_for_entity(
+            lambda: conversation_utils.list_conversations(),
+            entity_name=f"Webhook: {_assistant.id}",
+        )
+
+    @pytest.mark.webhook
+    @pytest.mark.prod_regression
+    @pytest.mark.parametrize("json_path_filter,payload", NON_MATCHING_FILTER_CASES)
+    @pytest.mark.api
+    def test_payload_not_matching_json_path_filter_is_acknowledged_without_invoking_resource(
+        self,
+        assistant,
+        webhook_integration,
+        webhook_utils,
+        conversation_utils,
+        json_path_filter,
+        payload,
+    ):
+        """A signed delivery that fails the filter gets 200 'event filtered out' and starts nothing."""
+        # @case implement-advanced-filtering-for-github_TC_003
+        _assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        webhook_integration(
+            webhook_id,
+            "assistant",
+            _assistant.id,
+            extra_credentials={
+                "github_webhook_secret": secret,
+                "github_json_path_filter": json_path_filter,
+            },
+        )
+
+        response = webhook_utils.trigger_github_webhook(
+            webhook_id, secret=secret, payload=payload
+        )
+
+        assert_that(response.status_code, equal_to(200))
+        assert_that(
+            response.json()["message"], equal_to("Webhook received, event filtered out")
+        )
+        conversations = conversation_utils.get_conversation_by_assistant_id(
+            _assistant.id
+        )
+        assert_that(conversations, has_length(0))
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_event_type_filter_still_applies_with_matching_json_path_filter(
+        self, assistant, webhook_integration, webhook_utils, conversation_utils
+    ):
+        """An event type outside github_event_filter is rejected with 400 even when the payload matches."""
+        # @case implement-advanced-filtering-for-github_TC_004
+        _assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        webhook_integration(
+            webhook_id,
+            "assistant",
+            _assistant.id,
+            extra_credentials={
+                "github_webhook_secret": secret,
+                "github_event_filter": "pull_request",
+                "github_json_path_filter": ROOT_PREDICATE_FILTER,
+            },
+        )
+
+        response = webhook_utils.trigger_github_webhook(
+            webhook_id, secret=secret, event="push", payload=github_payload()
+        )
+
+        assert_that(response.status_code, equal_to(400))
+        assert_that(
+            conversation_utils.get_conversation_by_assistant_id(_assistant.id),
+            has_length(0),
+        )
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_existence_filter_matches_payload_with_false_value(
+        self, assistant, webhook_integration, webhook_utils, conversation_utils
+    ):
+        """`$.draft` matches by existence: a payload with draft=false still triggers the resource."""
+        # @case implement-advanced-filtering-for-github_TC_004
+        _assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        webhook_integration(
+            webhook_id,
+            "assistant",
+            _assistant.id,
+            extra_credentials={
+                "github_webhook_secret": secret,
+                "github_json_path_filter": EXISTENCE_FILTER,
+            },
+        )
+
+        response = webhook_utils.trigger_github_webhook(
+            webhook_id, secret=secret, payload=github_payload(draft=False)
+        )
+
+        assert_that(response.status_code, equal_to(200))
+        assert_that(
+            response.json()["message"], equal_to("Webhook invoked successfully")
+        )
+        wait_for_entity(
+            lambda: conversation_utils.list_conversations(),
+            entity_name=f"Webhook: {_assistant.id}",
+        )
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_predicate_on_object_valued_field_never_matches(
+        self, assistant, webhook_integration, webhook_utils, conversation_utils
+    ):
+        """A predicate on an object-valued field is unsupported syntax: the delivery is filtered out."""
+        # @case implement-advanced-filtering-for-github_TC_004
+        _assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        webhook_integration(
+            webhook_id,
+            "assistant",
+            _assistant.id,
+            extra_credentials={
+                "github_webhook_secret": secret,
+                "github_json_path_filter": OBJECT_FIELD_PREDICATE_FILTER,
+            },
+        )
+        payload = github_payload(
+            pull_request={"id": 1, "title": "Test PR", "state": "open", "draft": False}
+        )
+
+        response = webhook_utils.trigger_github_webhook(
+            webhook_id, secret=secret, payload=payload
+        )
+
+        assert_that(response.status_code, equal_to(200))
+        assert_that(
+            response.json()["message"], equal_to("Webhook received, event filtered out")
+        )
+        assert_that(
+            conversation_utils.get_conversation_by_assistant_id(_assistant.id),
+            has_length(0),
+        )
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_form_urlencoded_delivery_is_decoded_before_filter_evaluation(
+        self, assistant, webhook_integration, webhook_utils, conversation_utils
+    ):
+        """A form-urlencoded delivery (event JSON under `payload`) is evaluated against the decoded JSON."""
+        # @case implement-advanced-filtering-for-github_TC_007
+        matching_assistant = assistant()
+        filtered_assistant = assistant()
+        secret = get_random_name()
+        webhook_ids = {}
+        for name, _assistant in (
+            ("matching", matching_assistant),
+            ("filtered", filtered_assistant),
+        ):
+            webhook_ids[name] = get_random_name()
+            webhook_integration(
+                webhook_ids[name],
+                "assistant",
+                _assistant.id,
+                extra_credentials={
+                    "github_webhook_secret": secret,
+                    "github_json_path_filter": ROOT_PREDICATE_FILTER,
+                },
+            )
+
+        matching = webhook_utils.trigger_github_webhook(
+            webhook_ids["matching"],
+            secret=secret,
+            payload=github_payload(),
+            form_encoded=True,
+        )
+        filtered = webhook_utils.trigger_github_webhook(
+            webhook_ids["filtered"],
+            secret=secret,
+            payload=github_payload(action="closed"),
+            form_encoded=True,
+        )
+
+        assert_that(matching.status_code, equal_to(200))
+        assert_that(
+            matching.json()["message"], equal_to("Webhook invoked successfully")
+        )
+        wait_for_entity(
+            lambda: conversation_utils.list_conversations(),
+            entity_name=f"Webhook: {matching_assistant.id}",
+        )
+        assert_that(filtered.status_code, equal_to(200))
+        assert_that(
+            filtered.json()["message"], equal_to("Webhook received, event filtered out")
+        )
+        assert_that(
+            conversation_utils.get_conversation_by_assistant_id(filtered_assistant.id),
+            has_length(0),
+        )
+
+    @pytest.mark.webhook
+    @pytest.mark.prod_regression
+    @pytest.mark.parametrize("json_path_filter", UNCOMPILABLE_FILTERS)
+    @pytest.mark.api
+    def test_save_with_uncompilable_json_path_filter_is_rejected(
+        self, assistant, webhook_integration, json_path_filter
+    ):
+        """An expression that does not compile is refused at save time with 422 and the compile error."""
+        # @case implement-advanced-filtering-for-github_TC_005
+        # @case implement-advanced-filtering-for-github_TC_004
+        _assistant = assistant()
+
+        with pytest.raises(HTTPError) as exc_info:
+            webhook_integration(
+                get_random_name(),
+                "assistant",
+                _assistant.id,
+                extra_credentials={
+                    "github_webhook_secret": get_random_name(),
+                    "github_json_path_filter": json_path_filter,
+                },
+            )
+
+        error = exc_info.value.response.json()["error"]
+        assert_that(exc_info.value.response.status_code, equal_to(422))
+        assert_that(error["message"], equal_to("Invalid GitHub JSON path filter"))
+        assert_that(error["details"], has_length(greater_than(0)))
+
+    @pytest.mark.webhook
+    @pytest.mark.prod_regression
+    @pytest.mark.api
+    def test_save_json_path_filter_without_webhook_secret_is_rejected(
+        self, assistant, webhook_integration
+    ):
+        """A valid filter without a webhook secret is refused at save time with 422."""
+        # @case implement-advanced-filtering-for-github_TC_005
+        _assistant = assistant()
+
+        with pytest.raises(HTTPError) as exc_info:
+            webhook_integration(
+                get_random_name(),
+                "assistant",
+                _assistant.id,
+                extra_credentials={"github_json_path_filter": ROOT_PREDICATE_FILTER},
+            )
+
+        assert_that(exc_info.value.response.status_code, equal_to(422))
+        assert_that(
+            exc_info.value.response.json()["error"]["message"],
+            equal_to("GitHub JSON path filter requires a webhook secret"),
         )

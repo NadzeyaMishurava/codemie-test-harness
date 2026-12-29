@@ -53,13 +53,24 @@ from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.ui.pageobject.components.external_host_traffic import (
     ExternalHostTraffic,
 )
+from codemie_test_harness.tests.ui.test_data.links_names_test_data import (
+    AssistantNames,
+)
 from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     BUNDLED_AI_RUN_ICON_FILES,
+    CHAT_ERROR_MESSAGE,
     CHATBOT_ASSISTANT_SLUG,
     CHATBOT_ICON_FILE,
+    FAILED_FIRST_MESSAGE,
+    MESSAGE_FAILURE_FIRST_READ,
+    MESSAGE_FAILURE_HTTP_500,
+    MESSAGE_FAILURE_MID_STREAM,
+    MESSAGE_FAILURE_PARTIAL_REPLY,
+    RECOVERY_SECOND_MESSAGE,
     FAQ_ASSISTANT_SLUG,
     FAQ_ICON_FILE,
     bundled_icon_stem,
+    sidebar_assistant_name,
     get_simple_test_message,
     get_coding_question_message,
     get_coding_help_message,
@@ -535,6 +546,11 @@ def test_stop_generation_button_css_state_and_halt_flow(
 
     chat_page.should_not_have_stop_button_visible()
 
+    # The reply goes to the server, but the page holds it before its first text, so
+    # Stop is clicked before any reply text has streamed, on every run.
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure("hold_first_text")
+
     long_prompt = get_long_running_prompt_message()
     chat_page.send_message(long_prompt.content)
 
@@ -545,13 +561,70 @@ def test_stop_generation_button_css_state_and_halt_flow(
     chat_page.should_have_stop_button_row_full_opacity()
     chat_page.should_have_stop_button_row_pointer_events_auto()
 
-    chat_page.click_stop_generation()
+    chat_page.should_not_have_forwarded_reply_text()
+    chat_page.click_stop_generation_and_wait_for_backend_stop()
 
     chat_page.wait_for_idle_state()
     # An assistant chat has no step to resume after Stop: the workflow
     # "Continue" mode is limited to workflow chats, so "Send" comes back.
     chat_page.should_have_send_button_visible()
     chat_page.should_not_have_stop_button_visible()
+
+    # @case empty-ai-replies-active-chat_TC_011
+    # A deliberate stop before the first token is not a failed turn: the turn shows no
+    # error text, in the chat right away and after a reload. The Retry button is checked
+    # in test_stop_before_first_token_offers_no_retry.
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+    chat_page.refresh_page()
+
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.sanity
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "The UI offers Retry on a turn the user stopped before the first token, "
+        "although a deliberate stop is not a failed turn."
+    ),
+)
+def test_stop_before_first_token_offers_no_retry(page, navigate_to_new_chat_page):
+    chat_page = navigate_to_new_chat_page(page)
+
+    # The reply goes to the server, but the page holds it before its first text, so
+    # Stop is clicked before any reply text has streamed, on every run.
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure("hold_first_text")
+
+    long_prompt = get_long_running_prompt_message()
+    chat_page.send_message(long_prompt.content)
+
+    chat_page.wait_for_generation_to_start()
+    chat_page.should_have_stop_button_visible()
+    chat_page.should_not_have_forwarded_reply_text()
+    chat_page.click_stop_generation_and_wait_for_backend_stop()
+
+    chat_page.wait_for_idle_state()
+    chat_page.should_have_send_button_visible()
+    chat_page.should_not_have_stop_button_visible()
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_error_text_in_turn(1)
+
+    # @case empty-ai-replies-active-chat_TC_011
+    # The stop happened before the first token (checked above), so the turn offers no
+    # Retry, in the chat right away and after a reload.
+    chat_page.should_not_have_retry_button_in_turn(1)
+
+    chat_page.refresh_page()
+
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_have_retry_button_in_turn(1)
 
 
 @pytest.mark.chat
@@ -681,3 +754,144 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     )
     chats_sidebar.menu.should_have_no_broken_assistant_icons()
     traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
+
+
+# @case recent-assistants-loses-ai-run_TC_001
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "assistant_name, icon_file, assistant_required",
+    [
+        (AssistantNames.AI_RUN_FAQ, FAQ_ICON_FILE, False),
+        (AssistantNames.AI_RUN_CHATBOT, CHATBOT_ICON_FILE, True),
+    ],
+    ids=["faq", "chatbot"],
+)
+def test_recent_assistants_keeps_full_name_and_icon_of_prebuilt_assistants(
+    page, prebuilt_assistant_on_stand, assistant_name, icon_file, assistant_required
+):
+    """The Recent Assistants entry of AI/Run FAQ and AI/Run Chatbot keeps its full name and
+    its own icon when the assistant is opened from the left-navigation shortcut and from
+    Recent Assistants, and the same assistant stays open.
+
+    A defective build lists the entry as "FAQ" / "Chatbot" with a generated initials
+    avatar. The assistant is optional on a stand only for FAQ. The flow only adds the
+    assistant to the signed-in user's recent list (an id already listed is replaced in
+    place), so nothing is cleaned up and the position of the entry is not asserted.
+    """
+    icon_stem = bundled_icon_stem(icon_file)
+    shortcut_label = sidebar_assistant_name(assistant_name)
+    chats_sidebar = ChatsSidebar(page)
+    chat_page = ChatPage(page)
+    chats_sidebar.go_to_chats_page()
+    chats_sidebar.should_have_sidebar_visible()
+    # /chats opens the account's last conversation on load, which replaces a new chat started
+    # before it finishes. The editor and the Send button are in the chat pane of both states
+    # (last conversation open, empty account), so they show the initial load is done.
+    chat_page.should_have_chat_input_visible()
+    chat_page.should_have_send_button_visible()
+
+    chats_sidebar.menu.navigate_to_prebuilt_assistant(shortcut_label)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.should_show_recent_assistant_with_bundled_icon(
+        assistant_name, icon_stem
+    )
+
+    chats_sidebar.open_recent_assistant(assistant_name)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.menu.navigate_to_prebuilt_assistant(shortcut_label)
+
+    chat_page.should_have_assistant_open_in_new_chat(assistant_name, icon_stem)
+    chats_sidebar.should_show_recent_assistant_with_bundled_icon(
+        assistant_name, icon_stem
+    )
+
+
+# @case safari-chat-composer-remains-disabled_TC_001
+# @case offer-retry-on-earlier-failed_TC_006
+@pytest.mark.chat
+@pytest.mark.ui_login_as("isolated_user")
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "failure_mode, partial_reply",
+    [
+        (MESSAGE_FAILURE_FIRST_READ, None),
+        (MESSAGE_FAILURE_MID_STREAM, MESSAGE_FAILURE_PARTIAL_REPLY),
+        (MESSAGE_FAILURE_HTTP_500, None),
+    ],
+    ids=["stream_fails_on_first_read", "stream_fails_mid_reply", "http_500"],
+)
+def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
+    page, isolated_user_new_conversation, failure_mode, partial_reply
+):
+    """When the response to the first message of a new chat fails, the turn shows the
+    error, the composer is usable again without a page reload, the failed turn survives
+    the chat being re-read from the server, and a second message is sent.
+
+    The browser signs in as isolated_user and the chat is its own. The composer is checked
+    in place, before the chat is left: a Send that stays disabled until the chat is reopened
+    fails here. The second message is sent only after the reopen: the failed turn never
+    reached the server, and the server copy replaces the local history once the last turn
+    has succeeded, so the reopen is the check of the failed turn. The mid-reply failure
+    first shows its partial reply in the turn, then the held stream is made to fail, so
+    the recovery is checked after a partial reply was on screen.
+
+    Once the second turn has its reply, the failed first turn is an earlier failed turn:
+    Retry is offered on it, answers it in place (the server never stored that turn), and
+    the second turn keeps its reply, also after the chat is reopened.
+    """
+    chat_id = isolated_user_new_conversation.get("id")
+    chat_page = ChatPage(page)
+    chat_page.open_conversation(chat_id)
+    chat_page.wait_for_model_selector()
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure(failure_mode, partial_reply)
+
+    chat_page.send_message(FAILED_FIRST_MESSAGE)
+    chat_page.should_have_injected_message_failure(failure_mode)
+    chat_page.should_show_partial_reply_then_release_failure(partial_reply)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    chat_page.should_have_message_composer_enabled()
+    chat_page.type_message_without_sending(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_send_button_enabled()
+    chat_page.clear_chat_input()
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    chat_page.disarm_message_failure()
+    chat_page.should_send_message_to_server_and_get_reply(
+        RECOVERY_SECOND_MESSAGE, reply_number=2
+    )
+    chat_page.should_have_message_sent(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_assistant_message_count(2)
+    chat_page.should_not_show_text_in_assistant_turn(2, CHAT_ERROR_MESSAGE)
+    # Checked again once the reopened chat has answered: the failed turn is still listed,
+    # not only in a render from before the refetch was applied.
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    second_reply = chat_page.get_answer_text_in_turn(2)
+    chat_page.should_have_retry_button_only_in_turn(1)
+
+    chat_page.click_retry_in_turn(1)
+
+    chat_page.should_have_answered_retry_in_turn(1, turns=2)
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_have_turn_count(2)
+    chat_page.should_show_answer_in_turn(1)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )

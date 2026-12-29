@@ -23,6 +23,8 @@ Covers:
   TC-26  With no stored default the details table selects the personal project only
   TC-27  Project column is wide enough for long project names
   TC-28  Unassigning the default project falls back to the personal project as the default
+  Bulk 'Assign to Project' dialog with 'Set as default project' (admin, maintainer; project admin
+  cannot reach it): see the tests with an `@case` comment at the end of the module
 
 Deployed behaviour: without a stored default the backend reports the personal project (else
 the first project by name) as the default everywhere; the fallback is never persisted.
@@ -42,6 +44,9 @@ from codemie_test_harness.tests.ui.pageobject.administration.user_management_pag
 from codemie_test_harness.tests.ui.test_data.auditor_test_data import (
     SIDEBAR_ITEM_PROJECTS,
     SIDEBAR_ITEM_USERS,
+)
+from codemie_test_harness.tests.ui.test_data.user_management_bulk_assign_test_data import (
+    assign_to_project_toast,
 )
 
 
@@ -320,3 +325,99 @@ def test_users_management_tab_is_hidden_without_admin_maintainer_or_auditor_role
 
     sidebar.should_see_sidebar_item(SIDEBAR_ITEM_PROJECTS)
     sidebar.should_not_see_sidebar_item(SIDEBAR_ITEM_USERS)
+
+
+# @case allow-setting-the-default-project_TC_005
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize(
+    "acting_credentials,set_as_default",
+    [
+        pytest.param(
+            "admin", True, id="admin marked", marks=pytest.mark.prod_regression
+        ),
+        pytest.param(
+            "admin", False, id="admin unmarked", marks=pytest.mark.prod_regression
+        ),
+        pytest.param("maintainer", True, id="maintainer marked"),
+    ],
+    indirect=["acting_credentials"],
+)
+@pytest.mark.ui
+def test_assign_to_project_dialog_default_option(
+    page, user_utils, bulk_assign_members, set_as_default
+):
+    """The bulk 'Assign to Project' dialog offers 'Set as default project', unchecked.
+    Cancelling it after picking the project and ticking the box sends nothing, changes nothing
+    and resets the box. Assigning two users (one new to the project, one already in it) sends
+    one bulk request and makes the project their default only when the box is ticked; the
+    users list marker follows."""
+    users = bulk_assign_members
+    expected_default = users.target if set_as_default else users.listed_in
+    users_page = UserManagementPage(page).navigate_to()
+    users_page.select_project_in_filter(users.listed_in)
+    users_page.select_users([users.member_email, users.second_email])
+    users_page.open_assign_to_project_dialog()
+    users_page.should_see_set_as_default_project_unchecked()
+
+    users_page.start_recording_bulk_assignment_requests()
+    users_page.fill_assign_dialog_and_cancel(users.target)
+
+    users_page.should_have_sent_bulk_assignment_requests(0)
+    assert_that(
+        user_utils.get_user_project_names(users.second_id),
+        not_(has_item(users.target)),
+        "Cancelling the dialog must not add the user to the project",
+    )
+    assert_that(
+        user_utils.get_default_project_names(users.member_id),
+        contains_exactly(users.listed_in),
+        "Cancelling the dialog must not change the member's default",
+    )
+    assert_that(
+        user_utils.get_default_project_names(users.second_id),
+        contains_exactly(users.listed_in),
+        "Cancelling the dialog must not change the new user's default",
+    )
+    users_page.open_assign_to_project_dialog()
+    users_page.should_see_set_as_default_project_unchecked()
+
+    users_page.start_recording_bulk_assignment_requests()
+    users_page.assign_selected_users_to_project(users.target, set_as_default)
+
+    # Positive control: the same recorder catches the real submit.
+    users_page.should_have_sent_bulk_assignment_requests(1)
+    users_page.should_see_bulk_assign_toast(assign_to_project_toast(2, set_as_default))
+    assert_that(
+        user_utils.get_user_project_names(users.second_id),
+        has_item(users.target),
+        "The new user must be added to the project",
+    )
+    assert_that(
+        user_utils.get_default_project_names(users.member_id),
+        contains_exactly(expected_default),
+        "The existing member's default must follow 'Set as default project'",
+    )
+    assert_that(
+        user_utils.get_default_project_names(users.second_id),
+        contains_exactly(expected_default),
+        "The new user's default must follow 'Set as default project'",
+    )
+    users_page.should_see_default_in_users_list(users.member_email, expected_default)
+    users_page.should_see_default_in_users_list(users.second_email, expected_default)
+
+
+# @case allow-setting-the-default-project_TC_006
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize("acting_credentials", ["project_admin_member"], indirect=True)
+@pytest.mark.ui
+def test_project_admin_cannot_reach_set_as_default_project_option(page):
+    """A project admin opening Users management by URL gets 'Not found' (the settings layout
+    has no Users management tab for them), so no row selection, 'Bulk Actions' or
+    'Set as default project' option is offered."""
+    page.goto(UserManagementPage.PATH)
+    users_page = UserManagementPage(page)
+
+    users_page.should_see_not_found()
+    users_page.should_not_see_bulk_assign_controls()

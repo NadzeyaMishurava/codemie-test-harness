@@ -14,7 +14,9 @@
 
 """Page object for the UnifiedProjectBudgetModal dialog.
 
-The modal is opened from ProjectDetailsPage via Manage Budget → Edit Budget.
+The modal is opened from ProjectDetailsPage via Manage Budget → Edit Budget (edit mode,
+titled 'Update Budget'), or via the Create Budget button of a project without a budget
+(create mode, titled 'Create Budget', see CreateProjectBudgetModalPage).
 It exposes budget configuration including the ChargebackSettings section
 (rendered when features:projectChargeback is enabled).
 
@@ -349,6 +351,12 @@ class UnifiedProjectBudgetModalPage(BasePage):
         btn.click()
         return self.cc_popup
 
+    @step
+    def enter_budget_name(self, name: str):
+        """Replace the Name input's content with name."""
+        self.budget_name_field.fill(name)
+        return self
+
     # ── Assertions ────────────────────────────────────────────────────────────
 
     @step
@@ -472,8 +480,65 @@ class UnifiedProjectBudgetModalPage(BasePage):
         return self
 
     @step
+    def should_have_budget_name(self, name: str):
+        """Assert the Name input (id=name) holds exactly name; waits while the form populates."""
+        expect(self.budget_name_field).to_have_value(name, timeout=10000)
+        return self
+
+    @step
+    def should_have_editable_budget_name(self):
+        """Assert the Name input accepts typing (visible, enabled, not read-only)."""
+        expect(self.budget_name_field).to_be_editable(timeout=5000)
+        return self
+
+    @step
     def get_linked_cost_center_name(self) -> str:
         """Return the cost center name shown in the budget modal when one is linked."""
         cc_label = self.page.locator('[data-testid="linked-cost-center-name"]')
         expect(cc_label).to_be_visible(timeout=5000)
         return cc_label.inner_text()
+
+
+class CreateProjectBudgetModalPage(UnifiedProjectBudgetModalPage):
+    """The same modal in create mode: titled 'Create Budget', opened from the Create Budget
+    button of a project without a budget (project Overview or Budgets tab).
+
+    Locators are scoped to the dialog, because the page behind it also has a 'Create Budget'
+    button. Name is the project name when opened from the Overview (it is prefilled).
+    """
+
+    @property
+    def dialog(self):
+        """The 'Create Budget' dialog element (the Popup has no accessible name)."""
+        return self.page.get_by_role("dialog").filter(has_text="Create Budget")
+
+    @property
+    def budget_name_field(self):
+        """'Name *' text input (id=name) of the Create Budget dialog."""
+        return self.dialog.get_by_placeholder("Budget name")
+
+    @property
+    def submit_button(self):
+        """'Create Budget' submit button inside the dialog."""
+        return self.dialog.get_by_role("button", name="Create Budget", exact=True)
+
+    @property
+    def cancel_button(self):
+        """'Cancel' button inside the dialog — closes it without saving."""
+        return self.dialog.get_by_role("button", name="Cancel", exact=True)
+
+    @step
+    def create_budget(self):
+        """Click 'Create Budget' and wait for the POST to succeed and the dialog to close."""
+        expect(self.submit_button).to_be_enabled(timeout=5000)
+        with self.page.expect_response(
+            lambda r: r.request.method == "POST"
+            and re.search(r"/v1/admin/project-budget-groups/?$", r.url),
+            timeout=15000,
+        ) as create_info:
+            self.submit_button.click()
+        assert create_info.value.ok, (
+            f"Budget create request failed with HTTP {create_info.value.status}"
+        )
+        expect(self.dialog).not_to_be_visible(timeout=15000)
+        return self

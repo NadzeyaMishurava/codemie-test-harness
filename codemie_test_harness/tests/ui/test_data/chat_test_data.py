@@ -23,7 +23,12 @@ Architecture follows the same patterns as other test data modules in the framewo
 """
 
 import os
+import re
 from dataclasses import dataclass
+
+# The request the chat UI sends to start an assistant reply:
+# POST v1/conversations/{id}/messages, with assistant_id in the body.
+CHAT_SEND_REQUEST_URL = re.compile(r"/conversations/[^/]+/messages(?:\?.*)?$")
 
 
 @dataclass
@@ -146,6 +151,25 @@ COMMON_TEST_MESSAGES = {
 
 # Draft preservation tests
 DRAFT_TEXT = "Draft prompt not yet submitted"
+
+# ==================== FAILED RESPONSE RECOVERY ====================
+
+# Text the chat shows for a failed assistant turn (DEFAULT_ERROR_MESSAGE, src/utils/api.ts).
+# A stream failure appends the error's own message, so it is matched as "contains".
+CHAT_ERROR_MESSAGE = "Oops! Something went wrong"
+
+# Where the response to a sent message fails, as injected by ChatPage.arm_message_failure:
+# the stream errors on its first read, errors after one partial NDJSON line, or the
+# request is answered with HTTP 500.
+MESSAGE_FAILURE_FIRST_READ = "first_read"
+MESSAGE_FAILURE_MID_STREAM = "mid_stream"
+MESSAGE_FAILURE_HTTP_500 = "http_500"
+
+# Text the "mid_stream" failure streams into the first assistant turn before the stream fails.
+MESSAGE_FAILURE_PARTIAL_REPLY = "Partial reply streamed before the failure"
+
+FAILED_FIRST_MESSAGE = "Message whose response fails"
+RECOVERY_SECOND_MESSAGE = "Hello again after the failed response"
 
 
 # ==================== BUNDLED AI/RUN ASSISTANT ICONS ====================

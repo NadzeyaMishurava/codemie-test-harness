@@ -17,6 +17,7 @@ import secrets
 from time import sleep
 
 import pytest
+from codemie_sdk.models.assistant import AssistantChatRequest
 from hamcrest import assert_that, contains_string, equal_to, greater_than, not_none
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
@@ -238,6 +239,21 @@ def test_platform_budget_shared_key_max_budget_reflected_and_enforced_user_added
         ),
     )
     assert_that(generated, contains_string(f"Max budget: {_UPDATED_MAX_BUDGET}"))
+
+    # Phase 8: a synchronous chat on the exhausted budget reports the failure, not success
+    # @case failed-assistant-runs-reported-successful_TC_001
+    logger.info("Phase 8: asserting success=false on the synchronous chat response")
+    prompt = budget_chat_prompt_bigger()
+    failed_response = user2_assistant_utils.send_chat_request(
+        assistant,
+        AssistantChatRequest(text=prompt, content_raw=f"<p>{prompt}</p>", stream=False),
+    )
+    assert_that(
+        failed_response.success,
+        equal_to(False),
+        "A chat that failed on the exhausted budget must report success=false",
+    )
+    assert_that(failed_response.generated, contains_string(BUDGET_EXCEEDED_MESSAGE))
 
 
 @pytest.mark.budget

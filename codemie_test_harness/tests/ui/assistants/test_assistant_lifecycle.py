@@ -40,6 +40,7 @@ from codemie_test_harness.tests.ui.pageobject.assistants.create_edit_assistant_p
 from codemie_test_harness.tests.ui.test_data.assistant_test_data import (
     Toolkit as UiToolkit,
     ProjectManagementTool as UiProjectManagementTool,
+    SHARING_STATUS_SCENARIOS,
     get_minimal_assistant_data,
 )
 
@@ -186,3 +187,21 @@ def test_cloned_assistant_inherits_configuration(
         UiToolkit.PROJECT_MANAGEMENT.value,
         [f"{UiProjectManagementTool.GENERIC_JIRA.value} tool"],
     )
+
+
+# @case use-one-shared-uses-label_TC_004
+@pytest.mark.parametrize("shared, status_text", SHARING_STATUS_SCENARIOS)
+@pytest.mark.assistant
+@pytest.mark.ui
+def test_non_global_assistant_card_shows_sharing_status(
+    page, assistant_factory, shared, status_text
+):
+    """A non-global assistant card keeps its sharing status label ('Shared with project'
+    or 'Not shared with project', named the same) and shows no uses caption."""
+    test_assistant = assistant_factory.create(shared=shared)
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    assistants_page.should_see_assistant_with_name(test_assistant.name)
+    assistants_page.should_show_sharing_status(test_assistant.name, status_text)

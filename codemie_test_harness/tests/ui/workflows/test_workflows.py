@@ -12,9 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import dataclass
+
 import pytest
 from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
     WorkflowsPage,
+)
+from codemie_test_harness.tests.ui.test_data.workflows_test_data import (
+    COMPACT_USES_CAPTION,
+    COMPACT_USES_COUNT,
+    COMPACT_USES_EXACT_LABEL,
+    WORKFLOW_USES_LABEL_SCENARIOS,
+    WorkflowUsesLabelScenario,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests import TEST_USER
@@ -135,3 +144,98 @@ def test_workflow_card_fluent_interface(page):
     workflow_card.should_have_menu_button()
     workflow_card.hover()
     workflow_card.should_be_visible()
+
+
+@dataclass(frozen=True)
+class PublishedWorkflow:
+    """A workflow published to the marketplace, with the id of its one state."""
+
+    id: str
+    name: str
+    state_name: str
+
+
+@dataclass(frozen=True)
+class UsedPublishedWorkflow:
+    """A published workflow plus the uses label its seeded runs produce on its card."""
+
+    name: str
+    caption: str
+    exact_label: str
+
+
+@pytest.fixture
+def published_workflow(workflow_with_virtual_assistant, publish_workflow_as_global):
+    """A workflow with a virtual assistant, published to the marketplace and not yet run.
+
+    ``workflow_with_virtual_assistant`` deletes it and ``publish_workflow_as_global``
+    unpublishes it after the test.
+    """
+    state_name = get_random_name()
+    workflow = workflow_with_virtual_assistant(state_name)
+    publish_workflow_as_global(workflow.id)
+    return PublishedWorkflow(id=workflow.id, name=workflow.name, state_name=state_name)
+
+
+@pytest.fixture
+def used_published_workflow(request, published_workflow, workflow_utils):
+    """``published_workflow`` run ``request.param.executions`` times by the test account.
+
+    ``request.param`` is a ``WorkflowUsesLabelScenario``. Waits until the backend has
+    recomputed ``unique_users_count`` (a background task after each run of a global
+    workflow) to the scenario's count, so the card can only show the seeded value.
+    """
+    scenario: WorkflowUsesLabelScenario = request.param
+    for _ in range(scenario.executions):
+        workflow_utils.execute_workflow(
+            published_workflow.id, published_workflow.state_name, user_input="Say hello"
+        )
+    workflow_utils.wait_for_unique_users_count(
+        published_workflow.id, scenario.unique_users
+    )
+    return UsedPublishedWorkflow(
+        name=published_workflow.name,
+        caption=scenario.caption,
+        exact_label=scenario.exact_label,
+    )
+
+
+# @case use-one-shared-uses-label_TC_002
+@pytest.mark.parametrize(
+    "used_published_workflow", WORKFLOW_USES_LABEL_SCENARIOS, indirect=True
+)
+@pytest.mark.workflow
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_global_workflow_card_shows_compact_uses_caption_with_exact_count(
+    page, used_published_workflow
+):
+    """The global workflow card shows '0 uses' / '1 use' with the diagram icon, never
+    'N total uses' as its caption; the exact count is in the aria-label and the tooltip."""
+    workflow = used_published_workflow
+    workflow_page = WorkflowsPage(page)
+    workflow_page.navigate_to_marketplace()
+    workflow_page.search_marketplace_until_listed(workflow.name)
+    workflow_page.should_show_uses_label(
+        workflow.name, workflow.caption, workflow.exact_label
+    )
+
+
+# @case use-one-shared-uses-label_TC_003
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_global_workflow_card_shows_compact_caption_for_thousands_of_uses(
+    page, published_workflow
+):
+    """A count of 1200 shows as '1.2K uses', with '1,200 total uses' in the aria-label
+    and the tooltip. The count is served through a rewritten Marketplace list response:
+    no workflow on a stand reaches 1,000 unique users."""
+    workflow_page = WorkflowsPage(page)
+    workflow_page.serve_marketplace_unique_users_count(
+        published_workflow.id, COMPACT_USES_COUNT
+    )
+    workflow_page.navigate_to_marketplace()
+    workflow_page.search_marketplace_until_listed(published_workflow.name)
+    workflow_page.should_show_uses_label(
+        published_workflow.name, COMPACT_USES_CAPTION, COMPACT_USES_EXACT_LABEL
+    )

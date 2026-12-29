@@ -26,8 +26,11 @@ import re
 from playwright.sync_api import expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.administration.cost_center_linked_projects_section import (
+    CostCenterLinkedProjectsSection,
+)
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
-from codemie_test_harness.tests.ui.utils.money import format_money
+from codemie_test_harness.tests.ui.utils.money import format_money, wait_money_close
 
 NOT_ASSIGNED_TEXT = "— not assigned —"
 NO_PROJECTS_LINKED_TEXT = "No projects linked"
@@ -49,6 +52,22 @@ class CostCenterDetailsPage(BasePage):
     def budget_rollup_section(self):
         """The <section> holding the 'Budget rollup' heading and the rollup card."""
         return self.page.locator("section").filter(has=self.budget_rollup_heading)
+
+    @property
+    def linked_projects(self) -> CostCenterLinkedProjectsSection:
+        """The 'Linked projects' section: the projects table with its Budgets column."""
+        return CostCenterLinkedProjectsSection(self.page)
+
+    @property
+    def created_by_value(self):
+        """Value of the 'Created by' field of the details card.
+
+        The label text is also the header of a linked-projects column, so the label is the
+        <div> whose own text is 'Created by'; the value is the <div> after it.
+        """
+        return self.page.locator("div:text-is('Created by')").locator(
+            "xpath=following-sibling::div[1]"
+        )
 
     @property
     def budget_rollup_error(self):
@@ -93,6 +112,18 @@ class CostCenterDetailsPage(BasePage):
         return self
 
     # ── Assertions ────────────────────────────────────────────────────────────
+
+    @step
+    def should_show_creator_name(self, creator_name: str):
+        """Verify the 'Created by' field shows the creator's name."""
+        expect(self.created_by_value).to_have_text(creator_name, timeout=30000)
+        return self
+
+    @step
+    def should_not_show_error(self):
+        """Verify the page shows no error alert."""
+        expect(self.page.get_by_role("alert")).to_have_count(0)
+        return self
 
     @staticmethod
     def _money_or_text(value: float | str) -> str:
@@ -140,6 +171,28 @@ class CostCenterDetailsPage(BasePage):
         )
         expect(self.category_metric(category_label, "Soft limit")).to_have_text(
             format_money(soft_limit), timeout=15000
+        )
+        return self
+
+    @step
+    def should_have_summary_spend(self, spend: float):
+        """Verify the rollup card's Summary 'Spend' shows ``spend`` (an em dash where hidden)."""
+        value = self.summary_value("Spend")
+        expect(value).to_be_visible(timeout=15000)
+        wait_money_close(
+            value.inner_text, spend, "The Budget rollup card Summary 'Spend'"
+        )
+        return self
+
+    @step
+    def should_have_category_spend(self, category_label: str, spend: float):
+        """Verify a category card's 'Spend / hard limit' shows ``spend`` before the slash."""
+        metric = self.category_metric(category_label, "Spend / hard limit")
+        expect(metric).to_be_visible(timeout=15000)
+        wait_money_close(
+            metric.inner_text,
+            spend,
+            f"The Budget rollup card {category_label} category 'Spend / hard limit'",
         )
         return self
 

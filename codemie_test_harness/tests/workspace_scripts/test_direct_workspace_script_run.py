@@ -35,6 +35,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     unique_script_name,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 
 @pytest.fixture
 def workspace_api(client):

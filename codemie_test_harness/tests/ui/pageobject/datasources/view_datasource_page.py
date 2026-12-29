@@ -108,7 +108,7 @@ class ViewDatasourcePage(BasePage):
     # Name/Owner/Shared
     @property
     def datasource_name(self):
-        return self.page.locator("h4.text-2xl.font-semibold.font-mono")
+        return self.page.locator("h4.text-2xl.font-semibold.font-ui-mono")
 
     @property
     def owner_text(self):
@@ -159,7 +159,7 @@ class ViewDatasourcePage(BasePage):
     @property
     def details_label(self):
         return self.page.locator(
-            "h5.font-bold.text-xs.leading-none.font-mono", has_text="Details"
+            "h5.font-bold.text-xs.leading-none.font-ui-mono", has_text="Details"
         )
 
     def details_value(self, label: str):
@@ -288,7 +288,8 @@ class ViewDatasourcePage(BasePage):
     @property
     def processing_summary_label(self):
         return self.page.locator(
-            "h5.font-bold.text-xs.leading-none.font-mono", has_text="Processing Summary"
+            "h5.font-bold.text-xs.leading-none.font-ui-mono",
+            has_text="Processing Summary",
         )
 
     @property

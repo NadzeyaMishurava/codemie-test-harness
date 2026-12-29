@@ -23,10 +23,12 @@ granting, revoking and deleting a shared assistant.
 """
 
 import json
+from typing import NamedTuple
 
 import pytest
 from hamcrest import (
     assert_that,
+    empty,
     equal_to,
     greater_than_or_equal_to,
     has_item,
@@ -45,13 +47,28 @@ from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import GitTool, Toolkit
+from codemie_test_harness.tests.test_data.assistant_project_filter_test_data import (
+    LIST_SCOPES,
+    MARKETPLACE_SCOPE,
+    OTHER_USER_EMAIL_CASINGS,
+    PERSONAL_PROJECT_NAME_CASINGS,
+    VISIBLE_TO_USER_SCOPE,
+)
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
+from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import (
     assert_error_details,
     assert_response,
     poll_until,
 )
+from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
+from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
+    new_logged_in_user,
+    user_email,
+)
 
 NOT_A_SHARABLE_INTERNAL_USER = "User {uid} is not a sharable internal user"
 OWNER_ONLY_MESSAGE = "Only the assistant owner can share or revoke access"
@@ -83,15 +100,109 @@ def _require_distinct_owner_and_grantee(client, regular_client):
 
 @pytest.fixture
 def assistant_project_admin_client(platform_user, user_utils):
-    """Client of a plain user who is a project admin of the project the assistants here are made in."""
+    """Client of a plain user who is a project admin of the project the assistants here are made in.
+
+    Logged in after the assignment, because a token carries the project membership it had
+    at login.
+    """
     user_utils.assign_user_to_project(
         platform_user.user_id, PROJECT, is_project_admin=True
     )
-    yield platform_user.client
+    yield get_client(username=platform_user.email, password=platform_user.password)
     try:
         user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
     except Exception:
         pass
+
+
+@pytest.fixture
+def project_member_grantee(platform_user, user_utils):
+    """A fresh plain user who is a plain member of PROJECT, logged in after joining it.
+
+    Not regular_client: adding that shared account to PROJECT and removing it again changes
+    what every parallel test running as it sees. The fresh login makes sure the client's
+    token already carries the new membership.
+    """
+    user_utils.assign_user_to_project(platform_user.user_id, PROJECT)
+    yield platform_user._replace(
+        client=get_client(username=platform_user.email, password=platform_user.password)
+    )
+    try:
+        user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
+    except Exception:
+        pass
+
+
+class PersonalProjectRecipient(NamedTuple):
+    """A fresh user plus the name its personal project has in the project list."""
+
+    user: LoggedInUser
+    project_name: str
+
+
+@pytest.fixture
+def personal_project_recipient(request, keycloak_utils, user_utils):
+    """A fresh plain user whose personal project name is `request.param(<stored e-mail>)`.
+
+    Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The personal project takes
+    the given spelling (KeycloakUtils.create_platform_user), while the backend stores the
+    e-mail in lower case. Not an admin: an admin passes the access rule of every assistant,
+    so only a plain user depends on the grant by name. Deleted after the test.
+    """
+    email = user_email("casing")
+    project_name = request.param(email)
+    if project_name != email and EnvironmentResolver.uses_local_auth():
+        pytest.skip("local auth cannot set the personal project name's letter case")
+    with new_logged_in_user(
+        keycloak_utils,
+        email,
+        admin=False,
+        personal_project_name=project_name,
+        admin_users=user_utils,
+    ) as user:
+        profile = user.client.users.about_me()
+        assert_that(
+            profile.email,
+            equal_to(email),
+            "the backend should store the e-mail the user was created with",
+        )
+        assert_that(
+            profile.applications,
+            has_item(project_name),
+            "the personal project name should be listed among the user's projects",
+        )
+        assert_that(
+            project_name.lower(),
+            equal_to(email),
+            "the project name should differ from the stored e-mail at most in letter case",
+        )
+        yield PersonalProjectRecipient(user, project_name)
+
+
+@pytest.fixture
+def personal_project_assistant(personal_project_recipient):
+    """An assistant the recipient created in their own personal project; deleted after the test."""
+    recipient_utils = AssistantUtils(personal_project_recipient.user.client)
+    assistant = recipient_utils.create_assistant(
+        project_name=personal_project_recipient.project_name
+    )
+    yield assistant
+    try:
+        recipient_utils.delete_assistant(assistant)
+    except Exception:
+        pass
+
+
+def _ids_under_project_filter(list_client, scope, project, search):
+    """Ids of the assistants `list_client` gets for `scope`, filtered by one project and a name search."""
+    return [
+        a.id
+        for a in list_client.assistants.list(
+            scope=scope,
+            filters={"project": [project], "search": search},
+            per_page=200,
+        )
+    ]
 
 
 def _find_active_external_user(user_utils):
@@ -184,14 +295,14 @@ def test_shared_assistant_visible_only_to_granted_user(
 @pytest.mark.assistant
 @pytest.mark.api
 def test_shared_only_recipient_cannot_update_assistant(
-    assistant_factory, client, platform_user, user_utils
+    assistant_factory, client, project_member_grantee
 ):
     """@case share-an-assistant-with-selected_TC_004"""
     assistant = assistant_factory.create()
-    grantee_id, member_client = platform_user.user_id, platform_user.client
     # A plain project member (not just a named grant) is required so the request clears
     # project_access_check before the WRITE-ability check this case targets is reached.
-    user_utils.assign_user_to_project(grantee_id, PROJECT)
+    grantee_id = project_member_grantee.user_id
+    member_client = project_member_grantee.client
     client.assistants.share(assistant.id, [grantee_id])
 
     full_assistant = client.assistants.get(assistant.id)
@@ -434,66 +545,166 @@ def test_shared_assistant_findable_under_recipient_personal_project(
 
 
 # ---------------------------------------------------------------------------
+# The personal-project filter matches the project name whatever its letter case
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "personal_project_recipient", PERSONAL_PROJECT_NAME_CASINGS, indirect=True
+)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_shared_assistant_listed_under_personal_project_filter_visible_to_me(
+    assistant_factory, client, personal_project_recipient, personal_project_assistant
+):
+    # @case personal-project-filter-email-casing_TC_001
+    assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
+    recipient = personal_project_recipient.user
+    project_name = personal_project_recipient.project_name
+
+    client.assistants.share(assistant.id, [recipient.user_id])
+
+    shared_ids = _ids_under_project_filter(
+        recipient.client, VISIBLE_TO_USER_SCOPE, project_name, assistant.name
+    )
+    assert_that(
+        shared_ids,
+        has_item(assistant.id),
+        "the assistant shared by name should be listed under the recipient's personal "
+        "project filter, whatever the casing of the project name",
+    )
+
+    own_ids = _ids_under_project_filter(
+        recipient.client,
+        VISIBLE_TO_USER_SCOPE,
+        project_name,
+        personal_project_assistant.name,
+    )
+    assert_that(
+        own_ids,
+        has_item(personal_project_assistant.id),
+        "an assistant created in the recipient's personal project should stay listed",
+    )
+
+
+@pytest.mark.parametrize(
+    "personal_project_recipient", PERSONAL_PROJECT_NAME_CASINGS, indirect=True
+)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_shared_assistant_listed_under_personal_project_filter_with_marketplace(
+    assistant_factory, client, personal_project_recipient
+):
+    # @case personal-project-filter-email-casing_TC_002
+    assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
+    recipient = personal_project_recipient.user
+
+    client.assistants.share(assistant.id, [recipient.user_id])
+
+    shared_ids = _ids_under_project_filter(
+        recipient.client,
+        MARKETPLACE_SCOPE,
+        personal_project_recipient.project_name,
+        assistant.name,
+    )
+    assert_that(
+        shared_ids,
+        has_item(assistant.id),
+        "the assistant shared by name should be listed under the recipient's personal "
+        "project filter in the marketplace-inclusive list, whatever the casing of the "
+        "project name",
+    )
+
+
+@pytest.mark.parametrize("scope", LIST_SCOPES)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_other_users_personal_project_filter_adds_no_named_share(
+    assistant_factory, client, regular_client, platform_user, scope
+):
+    # @case personal-project-filter-email-casing_TC_003
+    assistant = assistant_factory.create()
+    recipient_id = regular_client.users.about_me().user_id
+
+    client.assistants.share(assistant.id, [recipient_id])
+
+    visible_without_filter = regular_client.assistants.list(
+        filters={"search": assistant.name}, per_page=200
+    )
+    assert_that(
+        [a.id for a in visible_without_filter],
+        has_item(assistant.id),
+        "the recipient should see the shared assistant by its name when no project filter is set",
+    )
+
+    casings_listing_the_share = [
+        casing
+        for casing, respell in OTHER_USER_EMAIL_CASINGS.items()
+        if assistant.id
+        in _ids_under_project_filter(
+            regular_client, scope, respell(platform_user.email), assistant.name
+        )
+    ]
+    assert_that(
+        casings_listing_the_share,
+        empty(),
+        "filtering by another user's personal project, in any letter case, must not add "
+        "the assistants shared with the recipient by name",
+    )
+
+
+# ---------------------------------------------------------------------------
 # TC_012: a project-wide share and a per-user grant coexist without conflict
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.assistant
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 def test_project_wide_share_and_named_grant_coexist(
-    assistant_factory, client, regular_client, user_utils
+    assistant_factory, client, project_member_grantee
 ):
     """@case share-an-assistant-with-selected_TC_012"""
     assistant = assistant_factory.create(shared=True)
-    grantee = regular_client.users.about_me()
-    # Idempotent: B may already be a member of PROJECT from unrelated environment
-    # state, in which case the admin API 409s on a repeat add. Only add/remove what
-    # this test itself puts in place.
-    was_already_member = PROJECT in user_utils.get_user_project_names(grantee.user_id)
-    if not was_already_member:
-        user_utils.assign_user_to_project(grantee.user_id, PROJECT)
-    try:
-        client.assistants.share(assistant.id, [grantee.user_id])
+    grantee_id = project_member_grantee.user_id
+    grantee_client = project_member_grantee.client
 
-        shared_with = client.assistants.list_shared_with(assistant.id).shared_with
-        assert_that(
-            [u.id for u in shared_with],
-            has_item(grantee.user_id),
-            "the named grant should be visible to the owner",
-        )
+    client.assistants.share(assistant.id, [grantee_id])
 
-        visible = regular_client.assistants.list(
-            filters={"project": [PROJECT], "search": assistant.name}, per_page=200
-        )
-        assert_that(
-            len(visible),
-            equal_to(1),
-            "the two access mechanisms must not produce duplicate/conflicting entries",
-        )
+    shared_with = client.assistants.list_shared_with(assistant.id).shared_with
+    assert_that(
+        [u.id for u in shared_with],
+        has_item(grantee_id),
+        "the named grant should be visible to the owner",
+    )
 
-        client.assistants.revoke_share(assistant.id, [grantee.user_id])
+    visible = grantee_client.assistants.list(
+        filters={"project": [PROJECT], "search": assistant.name}, per_page=200
+    )
+    assert_that(
+        len(visible),
+        equal_to(1),
+        "the two access mechanisms must not produce duplicate/conflicting entries",
+    )
 
-        shared_with_after_revoke = client.assistants.list_shared_with(
-            assistant.id
-        ).shared_with
-        assert_that(
-            [u.id for u in shared_with_after_revoke],
-            is_not(has_item(grantee.user_id)),
-            "the named grant should be gone after revoke",
-        )
+    client.assistants.revoke_share(assistant.id, [grantee_id])
 
-        still_visible = regular_client.assistants.list(
-            filters={"project": [PROJECT], "search": assistant.name}, per_page=200
-        )
-        assert_that(
-            [a.id for a in still_visible],
-            has_item(assistant.id),
-            "B should still see the assistant via the project-wide shared flag alone",
-        )
-    finally:
-        if not was_already_member:
-            user_utils.remove_user_from_project(grantee.user_id, PROJECT)
+    shared_with_after_revoke = client.assistants.list_shared_with(
+        assistant.id
+    ).shared_with
+    assert_that(
+        [u.id for u in shared_with_after_revoke],
+        is_not(has_item(grantee_id)),
+        "the named grant should be gone after revoke",
+    )
+
+    still_visible = grantee_client.assistants.list(
+        filters={"project": [PROJECT], "search": assistant.name}, per_page=200
+    )
+    assert_that(
+        [a.id for a in still_visible],
+        has_item(assistant.id),
+        "B should still see the assistant via the project-wide shared flag alone",
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,8 @@ from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
 )
 from codemie_test_harness.tests.utils.skill_workspace_utils import list_paths
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 RESERVED_IDS = [reserved.spelling for reserved in RESERVED_PATHS]
 
 

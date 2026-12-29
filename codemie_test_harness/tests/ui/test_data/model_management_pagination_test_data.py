@@ -46,6 +46,10 @@ PAGED_STATUS_CHANGE = ModelStatus.DEPRECATED
 # one) keep their checkbox and status select.
 _COMPUTED_STATUS_ROUTER = "switchyard"
 
+# Status whose row the page renders read-only. The SDK's ModelStatus has no member for it
+# yet, so the status comes back as the plain string.
+_READ_ONLY_STATUS = "retired"
+
 
 def page_size_label(per_page: int) -> str:
     """Option of the page-size control, as the page spells it ('20 items')."""
@@ -62,8 +66,9 @@ def base_names(models: list[AdminLLMModel]) -> list[str]:
 
 
 def is_selectable(model: AdminLLMModel) -> bool:
-    """Whether the row of the model has a selection checkbox (its status is editable)."""
-    return model.router_type != _COMPUTED_STATUS_ROUTER
+    """Whether the row's selection checkbox is enabled: not a switchyard router, not retired."""
+    status = getattr(model.status, "value", model.status)
+    return model.router_type != _COMPUTED_STATUS_ROUTER and status != _READ_ONLY_STATUS
 
 
 def page_count(total: int, per_page: int) -> int:
@@ -80,6 +85,23 @@ def page_slice(items: list, page_number: int, per_page: int) -> list:
 def page_of(names: list[str], base_name: str, per_page: int) -> int:
     """1-based page that holds the model."""
     return names.index(base_name) // per_page + 1
+
+
+def last_page_with_selectable_row(models: list[AdminLLMModel], per_page: int) -> int:
+    """Highest 1-based page holding at least one selectable row, or 0 when none has one.
+
+    The very last page can hold only computed-status rows (switchyard routers sit at the
+    end of the list), and those have no checkbox.
+    """
+    pages = range(page_count(len(models), per_page), 0, -1)
+    return next(
+        (
+            number
+            for number in pages
+            if any(is_selectable(m) for m in page_slice(models, number, per_page))
+        ),
+        0,
+    )
 
 
 def other_page(page_number: int) -> int:

@@ -31,11 +31,10 @@ is not found (404) as well, src/codemie/service/settings/scheduler_settings_serv
 """
 
 import uuid
-from dataclasses import dataclass
 
 import pytest
 from codemie_sdk import CodeMieClient
-from codemie_sdk.models.integration import CredentialTypes, IntegrationType
+from codemie_sdk.models.integration import IntegrationType
 from hamcrest import (
     all_of,
     assert_that,
@@ -48,123 +47,15 @@ from hamcrest import (
 )
 from requests import HTTPError
 
-from codemie_test_harness.tests.test_data.scheduler_patch_test_data import (
-    enabled_scheduler_credential_values,
+from codemie_test_harness.tests.test_data.scheduler_list_test_data import (
+    SCOPE_PROJECT,
+    SCOPE_USER,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
-
-
-@dataclass
-class OwnedScheduler:
-    """A scheduler row and a client that can read it back."""
-
-    id: str
-    owner_client: CodeMieClient
-
-
-@pytest.fixture
-def shared_project(platform_user, second_platform_user, project, user_utils):
-    """A project both plain members belong to, without project admin rights.
-
-    The users are requested before ``project`` so they outlive its teardown, which
-    unassigns every member before deleting the project.
-    """
-    shared = project()
-    for member in (platform_user, second_platform_user):
-        user_utils.assign_user_to_project(
-            member.user_id, shared.name, is_project_admin=False
-        )
-    return shared
-
-
-@pytest.fixture
-def member_project(platform_user, project, user_utils):
-    """A project platform_user belongs to as a plain member."""
-    member = project()
-    user_utils.assign_user_to_project(
-        platform_user.user_id, member.name, is_project_admin=False
-    )
-    return member
-
-
-@pytest.fixture
-def other_member_user_scheduler(
-    second_platform_user, shared_project, assistant_factory, scoped_integrations
-):
-    """An enabled USER scheduler of second_platform_user in the shared project."""
-    assistant = assistant_factory.create(project_name=shared_project.name)
-    scheduler = scoped_integrations.create(
-        IntegrationUtils(second_platform_user.client),
-        IntegrationType.USER,
-        shared_project.name,
-        get_random_name(),
-        credential_type=CredentialTypes.SCHEDULER,
-        credential_values=enabled_scheduler_credential_values(
-            assistant.id, "Other member personal scheduler"
-        ),
-    )
-    return OwnedScheduler(scheduler.id, second_platform_user.client)
-
-
-@pytest.fixture
-def shared_project_scheduler(
-    client, shared_project, assistant_factory, scoped_integrations
-):
-    """An enabled PROJECT scheduler of the shared project, created by the admin client."""
-    assistant = assistant_factory.create(project_name=shared_project.name)
-    scheduler = scoped_integrations.create(
-        IntegrationUtils(client),
-        IntegrationType.PROJECT,
-        shared_project.name,
-        get_random_name(),
-        credential_type=CredentialTypes.SCHEDULER,
-        credential_values=enabled_scheduler_credential_values(
-            assistant.id, "Shared project scheduler"
-        ),
-    )
-    return OwnedScheduler(scheduler.id, client)
-
-
-@pytest.fixture
-def own_user_scheduler(
-    platform_user, member_project, assistant_factory, scoped_integrations
-):
-    """An enabled USER scheduler of platform_user in a project they belong to."""
-    assistant = assistant_factory.create(project_name=member_project.name)
-    scheduler = scoped_integrations.create(
-        IntegrationUtils(platform_user.client),
-        IntegrationType.USER,
-        member_project.name,
-        get_random_name(),
-        credential_type=CredentialTypes.SCHEDULER,
-        credential_values=enabled_scheduler_credential_values(
-            assistant.id, "Own personal scheduler"
-        ),
-    )
-    return OwnedScheduler(scheduler.id, platform_user.client)
-
-
-@pytest.fixture
-def project_a_scheduler(
-    client, default_project_member, assistant_factory, scoped_integrations
-):
-    """An enabled PROJECT scheduler of default_project_member.project_a, created by the admin client."""
-    assistant = assistant_factory.create(project_name=default_project_member.project_a)
-    scheduler = scoped_integrations.create(
-        IntegrationUtils(client),
-        IntegrationType.PROJECT,
-        default_project_member.project_a,
-        get_random_name(),
-        credential_type=CredentialTypes.SCHEDULER,
-        credential_values=enabled_scheduler_credential_values(
-            assistant.id, "Project A scheduler"
-        ),
-    )
-    return OwnedScheduler(scheduler.id, client)
 
 
 @pytest.fixture
@@ -187,23 +78,6 @@ def other_project_admin_client(
     )
 
 
-@pytest.fixture
-def platform_user_client(platform_user):
-    """platform_user's client."""
-    return platform_user.client
-
-
-@pytest.fixture
-def personal_jira_integration(platform_user, scoped_integrations):
-    """A JIRA USER integration of platform_user with placeholder credentials."""
-    return scoped_integrations.create(
-        IntegrationUtils(platform_user.client),
-        IntegrationType.USER,
-        platform_user.email,
-        get_random_name(),
-    )
-
-
 def _credential_pairs(client: CodeMieClient, integration_id: str) -> list[tuple]:
     integration = IntegrationUtils(client).get_integration_by_id(
         integration_id, IntegrationType.USER
@@ -213,7 +87,15 @@ def _credential_pairs(client: CodeMieClient, integration_id: str) -> list[tuple]
 
 
 def _is_enabled(client: CodeMieClient, scheduler_id: str) -> bool:
-    scheduler = SchedulerUtils(client).find_scheduler(scheduler_id)
+    # The list filters by the caller's cached project memberships; a replica whose cache
+    # still lacks a fresh grant leaves the row out for a moment, so poll until it shows.
+    utils = SchedulerUtils(client)
+    scheduler = poll_until(
+        lambda: utils.find_scheduler(scheduler_id),
+        lambda row: row is not None,
+        timeout=60,
+        interval=2,
+    )
     assert_that(
         scheduler, is_(not_none()), "The scheduler must be in its owner's list."
     )
@@ -300,6 +182,7 @@ def test_patch_scheduler_with_integration_id_is_not_found(
 )
 def test_patch_own_scheduler_saves_is_enabled(platform_user, own_user_scheduler):
     # @case scheduler-patch-changes-is-enabled_TC_003
+    # @case unify-user-and-project-schedulers_TC_005
     # The SDK raises on a non-2xx status, so a returned SchedulerListItem is the 200 response.
     updated = platform_user.client.schedulers.update(
         own_user_scheduler.id, is_enabled=False
@@ -308,6 +191,11 @@ def test_patch_own_scheduler_saves_is_enabled(platform_user, own_user_scheduler)
     assert_that(updated.id, equal_to(own_user_scheduler.id))
     assert_that(
         updated.is_enabled, is_(False), "The response must carry the new value."
+    )
+    assert_that(
+        updated.scope,
+        equal_to(SCOPE_USER),
+        "The response must state the scope of an own User scheduler, as the list does.",
     )
     assert_that(
         _is_enabled(platform_user.client, own_user_scheduler.id),
@@ -353,6 +241,7 @@ def test_patch_project_scheduler_as_its_project_admin(
     fresh_project_admin_client, project_a_scheduler
 ):
     # @case scheduler-patch-changes-is-enabled_TC_005
+    # @case unify-user-and-project-schedulers_TC_005
     updated = fresh_project_admin_client.schedulers.update(
         project_a_scheduler.id, is_enabled=False
     )
@@ -362,6 +251,11 @@ def test_patch_project_scheduler_as_its_project_admin(
         updated.is_enabled,
         is_(False),
         "The project admin must be able to disable a scheduler of their project.",
+    )
+    assert_that(
+        updated.scope,
+        equal_to(SCOPE_PROJECT),
+        "The response must state the scope of a Project scheduler, as the list does.",
     )
 
 
@@ -437,4 +331,34 @@ def test_patch_scheduler_with_unknown_id_is_not_found(request, caller_fixture):
             not_(contains_string("Internal Server Error")),
         ),
         "The 404 body must not carry internal-error text.",
+    )
+
+
+@pytest.mark.scheduler
+@pytest.mark.api
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+def test_delete_project_scheduler_as_plain_member_is_forbidden(
+    platform_user, shared_project_scheduler
+):
+    # @case unify-user-and-project-schedulers_TC_008
+    # Grounding: backend tests/codemie/rest_api/routers/test_project_settings.py:801 (a plain
+    # member's DELETE /v1/settings/project/{id} answers 403 and deletes nothing).
+    with pytest.raises(HTTPError) as error:
+        platform_user.client.integrations.delete(
+            setting_id=shared_project_scheduler.id,
+            setting_type=IntegrationType.PROJECT,
+        )
+
+    assert_that(
+        error.value.response.status_code,
+        equal_to(403),
+        "A plain member must be refused when deleting a Project scheduler.",
+    )
+    assert_that(
+        _is_enabled(shared_project_scheduler.owner_client, shared_project_scheduler.id),
+        is_(True),
+        "A refused delete must leave the Project scheduler listed and enabled.",
     )

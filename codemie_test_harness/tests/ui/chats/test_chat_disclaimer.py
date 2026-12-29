@@ -58,6 +58,7 @@ def enabled_disclaimer(customer_config_utils):
 # ── SC-05: Chat disclaimer visible and non-dismissible ────────────────────────
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.chat
 @pytest.mark.ui
 def test_chat_disclaimer_visible_and_non_dismissible(

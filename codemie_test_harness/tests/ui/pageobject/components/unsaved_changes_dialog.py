@@ -116,3 +116,46 @@ class UnsavedChangesDialog:
         """Verify that both buttons are visible."""
         self.should_have_keep_editing_button()
         self.should_have_discard_changes_button()
+
+
+class UnsavedPanelChangesDialog:
+    """'Unsaved Changes' prompt of the workflow editor side panel.
+
+    Raised when another node or panel is opened while the open panel holds unsaved input
+    (frontend ConfigPanel.tsx); offers Discard and Save and proceed.
+    """
+
+    MESSAGE = "You have unsaved changes. Do you want to save them?"
+
+    def __init__(self, page: Page):
+        self.page = page
+
+    @property
+    def dialog(self) -> Locator:
+        """The prompt, identified by its message."""
+        return self.page.get_by_role("dialog").filter(has_text=self.MESSAGE)
+
+    @property
+    def discard_button(self) -> Locator:
+        """'Discard' button: drops the unsaved panel input and proceeds."""
+        return self.dialog.get_by_role("button", name="Discard", exact=True)
+
+    @property
+    def save_and_proceed_button(self) -> Locator:
+        """'Save and proceed' button."""
+        return self.dialog.get_by_role("button", name="Save and proceed", exact=True)
+
+    @step
+    def should_be_visible(self):
+        """Verify the prompt is shown with its Discard and Save and proceed buttons."""
+        expect(self.dialog).to_be_visible()
+        expect(self.discard_button).to_be_visible()
+        expect(self.save_and_proceed_button).to_be_visible()
+        return self
+
+    @step
+    def click_discard(self):
+        """Discard the unsaved panel input; the prompt closes."""
+        self.discard_button.click()
+        expect(self.dialog).to_have_count(0)
+        return self

@@ -25,6 +25,37 @@ from codemie_sdk.models.user import (
     PaginatedUserListResponse,
 )
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
+from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+
+# Every pod caches the authenticated user, roles included, for the backend's
+# AUTH_TOKEN_CACHE_TTL; a role change clears that cache only on the pod that served it.
+# The API does not expose the TTL, so a stand that changes it sets the same name in the
+# harness settings; 30 is the backend's default.
+DEFAULT_AUTH_TOKEN_CACHE_TTL_SECONDS = 30
+
+
+def auth_token_cache_ttl_seconds() -> int:
+    """The stand's auth-cache TTL from the harness settings, else the backend default."""
+    return int(
+        CredentialsManager.get_parameter(
+            "AUTH_TOKEN_CACHE_TTL", str(DEFAULT_AUTH_TOKEN_CACHE_TTL_SECONDS)
+        )
+        or DEFAULT_AUTH_TOKEN_CACHE_TTL_SECONDS
+    )
+
+
+def wait_until_auth_cache_expired(changed_at: float, margin_seconds: int = 2) -> None:
+    """Wait until every pod's cached user has expired since a role or membership change.
+
+    Each read lands on one pod, so a streak of good reads cannot prove that no other pod still
+    serves the old roles; the auth-cache TTL bounds that staleness. ``changed_at`` is
+    ``time.monotonic()`` taken right after the change returned. This is the same exception to
+    the no-fixed-sleep rule as ``CustomerConfigUtils.wait_until_applied_everywhere``.
+    """
+    deadline = changed_at + auth_token_cache_ttl_seconds() + margin_seconds
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
 
 
 class UserUtils(BaseUtils):
@@ -140,13 +171,22 @@ class UserUtils(BaseUtils):
             return e.response.status_code
 
     def wait_until_user_management_effective(
-        self, consecutive: int = 4, timeout: int = 120, interval: int = 2
+        self,
+        consecutive: int = 4,
+        timeout: int = 120,
+        interval: int = 2,
+        changed_at: Optional[float] = None,
     ) -> None:
         """Wait until this client's admin/maintainer role is active on every backend replica.
 
         Role changes reach a replica only after its user cache refreshes. The probe is 403 for
         users who cannot manage users and 404 (unknown user) for those who can; requiring several
         consecutive 404s makes it unlikely that a single fresh replica answered them all.
+
+        A streak can still be served by fresh pods only while another pod keeps the old role, so
+        a caller that knows when the role changed passes ``changed_at`` (``time.monotonic()``
+        right after the change returned): the wait then also lasts until the auth-cache TTL has
+        run out since the change (``wait_until_auth_cache_expired``).
         """
         deadline = time.monotonic() + timeout
         streak = 0
@@ -156,9 +196,12 @@ class UserUtils(BaseUtils):
             )
             streak = streak + 1 if status == 404 else 0
             if streak >= consecutive:
-                return
+                break
             time.sleep(interval)
-        raise TimeoutError("User management role did not become effective in time")
+        else:
+            raise TimeoutError("User management role did not become effective in time")
+        if changed_at is not None:
+            wait_until_auth_cache_expired(changed_at)
 
     def deactivate_user(self, user_id: str) -> None:
         self.client.users.deactivate_user(user_id=user_id)

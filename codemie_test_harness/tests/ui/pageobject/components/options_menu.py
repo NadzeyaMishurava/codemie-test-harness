@@ -19,6 +19,13 @@ import re
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.components.saved_download import (
+    SavedDownload,
+)
+
+# A download of an original takes under two seconds on the stand; this is the margin.
+DOWNLOAD_TIMEOUT_MS = 20_000
+
 
 class OptionsMenu:
     """Popup menu named "Options" (role menu) with a row per action (role menuitem)."""
@@ -92,6 +99,13 @@ class OptionsMenu:
         """Choose the row with this name."""
         self.item(name).click()
         return self
+
+    @step
+    def choose_item_to_save_file(self, name: str) -> SavedDownload:
+        """Choose the row and wait for the browser to save the file it starts."""
+        with self.page.expect_download(timeout=DOWNLOAD_TIMEOUT_MS) as saved:
+            self.item(name).click()
+        return SavedDownload(saved.value)
 
     @step
     def close(self):

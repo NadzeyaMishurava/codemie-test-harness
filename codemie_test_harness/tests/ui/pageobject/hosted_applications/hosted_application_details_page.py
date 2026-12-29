@@ -19,6 +19,9 @@ import re
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.components.favorite_star import (
+    FavoriteStar,
+)
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
@@ -135,6 +138,27 @@ class HostedApplicationDetailsPage(HostedPageBase):
         expect(self.open_button).to_be_visible(timeout=READY_TIMEOUT_MS)
         return self
 
+    @property
+    def not_available_heading(self) -> Locator:
+        """What the page says instead of an application that is missing or closed to the reader."""
+        return self.page.get_by_role(
+            "heading", name="This application is not available"
+        )
+
+    @step
+    def open_unavailable(self, app_id: str):
+        """Open the details address of an application the reader cannot see; the page says so."""
+        self.page.goto(f"/apps/{app_id}")
+        expect(self.not_available_heading).to_be_visible(timeout=READY_TIMEOUT_MS)
+        return self
+
+    @step
+    def should_offer_nothing(self, app_name: str):
+        """The page has neither Open nor the More options menu that holds the download."""
+        expect(self.open_button).to_have_count(0)
+        expect(self.more_options_button(app_name)).to_have_count(0)
+        return self
+
     @step
     def click_open(self):
         """Press Open."""
@@ -166,6 +190,60 @@ class HostedApplicationDetailsPage(HostedPageBase):
     def should_be_on_details_route(self, app_id: str):
         """The details page of the application is open."""
         expect(self.page).to_have_url(re.compile(rf"/apps/{app_id}/?$"))
+        return self
+
+    @step
+    def should_be_on_an_application_details_route(self):
+        """The details page of some application is open, as after a send from a chat."""
+        expect(self.page).to_have_url(re.compile(r"/apps/[0-9a-fA-F-]{36}/?$"))
+        return self
+
+    @step
+    def should_show_application_name(self, name: str):
+        """The page header names the application."""
+        expect(self.page.get_by_role("heading", name=name, level=1)).to_be_visible()
+        return self
+
+    @step
+    def should_list_versions(self, count: int):
+        """The Versions section counts this many versions."""
+        label = "1 version" if count == 1 else f"{count} versions"
+        expect(self.page.get_by_text(label, exact=True)).to_be_visible()
+        return self
+
+    def version_card(self, sequence: int) -> Locator:
+        """The card of one version, by its sequence number."""
+        return self.page.get_by_role("article", name=f"Version {sequence}", exact=True)
+
+    @step
+    def should_list_version(self, sequence: int):
+        """The version with this sequence number is listed."""
+        expect(self.version_card(sequence)).to_be_visible()
+        return self
+
+    @step
+    def should_have_no_active_version(self):
+        """Nothing is live: the overview says there is no active version yet."""
+        expect(
+            self.page.get_by_text("No active version yet", exact=True)
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_have_live_version(self, sequence: int):
+        """The version with this sequence number carries the Active tag."""
+        expect(
+            self.version_card(sequence).get_by_text("Active", exact=True)
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_not_have_live_version(self, sequence: int):
+        """The version with this sequence number is listed without the Active tag."""
+        expect(self.version_card(sequence)).to_be_visible()
+        expect(
+            self.version_card(sequence).get_by_text("Active", exact=True)
+        ).to_have_count(0)
         return self
 
     @step
@@ -236,4 +314,27 @@ class HostedApplicationDetailsPage(HostedPageBase):
         expect(
             self.page.get_by_text(re.compile(rf"\b{re.escape(text)}\b"))
         ).to_be_visible()
+        return self
+
+    @property
+    def favorite_star(self) -> FavoriteStar:
+        """The favorite star of the page header: the details page holds one application, so the whole page is its scope."""
+        return FavoriteStar(self.page, self.page.locator("body"))
+
+    @step
+    def favorite_application(self):
+        """Press the star of the page header and wait for the toast that says the favorite is saved."""
+        self.favorite_star.favorite()
+        return self
+
+    @step
+    def should_show_favorited(self):
+        """The star of the header reads 'Remove from favorites'."""
+        self.favorite_star.should_be_filled()
+        return self
+
+    @step
+    def should_show_not_favorited(self):
+        """The star of the header reads 'Add to favorites'."""
+        self.favorite_star.should_be_unfilled()
         return self

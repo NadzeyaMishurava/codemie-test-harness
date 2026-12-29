@@ -15,6 +15,7 @@
 import hashlib
 import hmac
 import json
+from urllib.parse import urlencode
 from typing import Any, Dict
 
 from codemie_test_harness.tests.utils.base_utils import BaseUtils, get_random_name
@@ -91,6 +92,7 @@ class WebhookUtils(BaseUtils):
         secret: str,
         event: str = "pull_request",
         payload: Dict[str, Any] = None,
+        form_encoded: bool = False,
     ):
         """Trigger a webhook with a GitHub-style delivery signed with ``secret``.
 
@@ -104,6 +106,8 @@ class WebhookUtils(BaseUtils):
                 the integration's github_webhook_secret to authenticate)
             event: Value sent in the X-GitHub-Event header
             payload: JSON body; a minimal pull_request payload when omitted
+            form_encoded: Send the delivery as GitHub's application/x-www-form-urlencoded
+                content type, with the event JSON under the ``payload`` form field
         """
         if payload is None:
             payload = {
@@ -113,6 +117,10 @@ class WebhookUtils(BaseUtils):
                 "repository": {"id": 1, "full_name": "group/test-project"},
             }
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        headers = {}
+        if form_encoded:
+            body = urlencode({"payload": body.decode("utf-8")}).encode("utf-8")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
         signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         return self.client.webhook.trigger(
             webhook_id,
@@ -121,6 +129,7 @@ class WebhookUtils(BaseUtils):
                 "X-GitHub-Event": event,
                 "X-GitHub-Delivery": get_random_name(),
                 "User-Agent": "GitHub-Hookshot/autotest",
+                **headers,
             },
             raw_body=body,
         )

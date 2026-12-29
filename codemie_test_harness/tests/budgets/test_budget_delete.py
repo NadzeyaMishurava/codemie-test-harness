@@ -99,6 +99,7 @@ def _category_budgets(group: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.parametrize(
     "budget_in_litellm_state",
@@ -161,6 +162,7 @@ def test_delete_manual_budget_removes_it_in_codemie_and_litellm(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
 @pytest.mark.api
 def test_maintainer_deletes_budget_and_admin_is_rejected(
@@ -341,8 +343,8 @@ def test_delete_unknown_budget_returns_not_found(maintainer_budget_utils):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group(name="global_budget_sync")
 @pytest.mark.budget
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_sync_does_not_recreate_a_deleted_budget(
     manual_budget, maintainer_budget_utils
@@ -351,8 +353,10 @@ def test_sync_does_not_recreate_a_deleted_budget(
 
     AC-7: the delete removes the budget in LiteLLM too, so POST /v1/admin/budgets/sync (it
     upserts only what the provider returns, budget_service.py:837) neither lists it nor
-    brings it back. Sync is global, hence not_for_parallel_run; the shared counters are not
-    asserted, only the deleted id.
+    brings it back. Sync is global, so the shared counters are not asserted, only the
+    deleted id. A sync that reads the provider just before another test deletes a budget
+    writes that budget back, so every test that syncs or checks a deleted global budget is
+    gone shares xdist_group("global_budget_sync").
     """
     budget_id = manual_budget["budget_id"]
     response = maintainer_budget_utils.delete_budget(budget_id)

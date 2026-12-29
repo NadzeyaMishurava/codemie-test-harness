@@ -15,6 +15,7 @@
 """Shared fixtures for workflow UI tests."""
 
 import logging
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -35,14 +36,17 @@ from codemie_test_harness.tests.ui.test_data.workflow_node_state_settings_test_d
 from codemie_test_harness.tests.ui.test_data.workflows_test_data import (
     MAX_UI_CATEGORIES,
     WorkflowCategoriesUiDataFactory,
+    WorkflowStartersUiDataFactory,
 )
 from codemie_sdk.models.assistant import ToolKitDetails, ToolDetails
 from codemie_sdk.models.workflow import Workflow
 
+from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import Toolkit, ProjectManagementTool
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
 from codemie_test_harness.tests.utils.yaml_utils import (
     AssistantModel,
@@ -249,6 +253,67 @@ def workflow_with_real_assistant(
         real_assistant, "Use Jira to help with tasks"
     )
     yield workflow_obj, real_assistant
+
+
+@pytest.fixture
+def create_starters_workflow(workflow_utils, default_llm):
+    """Factory for shared workflows of the default UI account seeded with conversation starters.
+
+    ``create_starters_workflow(starters_count)`` seeds that many per-run starters, a start
+    hint and a description through the API and returns ``(workflow, data)``; ``data.starters``
+    is the seeded list in order. Every workflow is deleted after the test.
+    """
+    created = []
+
+    def _create(starters_count: int = 3):
+        data = WorkflowStartersUiDataFactory.create(starters_count)
+        assistant = AssistantModel(
+            id=ASSISTANT_AND_STATE_NAME,
+            model=default_llm.base_name,
+            system_prompt="You are helpful assistant",
+        )
+        state = StateModel(
+            id=ASSISTANT_AND_STATE_NAME, assistant_id=ASSISTANT_AND_STATE_NAME
+        )
+        yaml_content = prepare_yaml_content(
+            WorkflowYamlModel(assistants=[assistant], states=[state]).model_dump(
+                exclude_none=True
+            )
+        )
+        listed = workflow_utils.create_workflow(
+            workflow_name=data.name,
+            workflow_type=WorkflowMode.SEQUENTIAL,
+            shared=True,
+            workflow_yaml=yaml_content,
+            description=data.description,
+            start_hint=data.start_hint,
+            conversation_starters=data.starters,
+        )
+        workflow = workflow_utils.get_workflow(listed.id)
+        created.append(workflow)
+        return workflow, data
+
+    yield _create
+
+    for workflow in created:
+        try:
+            workflow_utils.delete_workflow(workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {workflow.id}: {e}")
+
+
+@pytest.fixture
+def starters_non_writer(favorites_user, user_utils):
+    """The signed-in ``favorites_user`` made a plain member of the shared test project.
+
+    The member can open the project's shared workflows but has no WRITE on a workflow the
+    default account owns. The user, and the membership with it, is deleted after the test.
+    Each pod caches the signed-in user for the auth-cache TTL, so the fixture waits it out:
+    a pod that still caches the user without the project lists none of its workflows.
+    """
+    user_utils.assign_user_to_project(favorites_user.user_id, PROJECT)
+    wait_until_auth_cache_expired(time.monotonic())
+    return favorites_user
 
 
 @pytest.fixture(scope="function")

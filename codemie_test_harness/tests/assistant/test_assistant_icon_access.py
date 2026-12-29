@@ -26,8 +26,21 @@ from requests import HTTPError
 from codemie_sdk.models.assistant import AssistantUpdateRequest
 
 from codemie_test_harness.tests import PROJECT
-from codemie_test_harness.tests.utils.base_utils import assert_response
+from codemie_test_harness.tests.utils.base_utils import assert_response, poll_until
 from codemie_test_harness.tests.utils.constants import FILES_PATH
+
+# Longer than the backend's 30-second per-pod cache of the authenticated user.
+MEMBERSHIP_PROPAGATION_TIMEOUT = 45.0
+
+
+def _download_or_none(client, file_id: str) -> bytes | None:
+    """The file's bytes, or None while the server still answers 404 for this user."""
+    try:
+        return client.files.get_file(file_id)
+    except HTTPError as error:
+        if error.response is not None and error.response.status_code == 404:
+            return None
+        raise
 
 
 @pytest.mark.assistant
@@ -97,7 +110,15 @@ def test_shared_assistant_icon_downloads_for_member_not_for_outsider(
     member_id, member_client = platform_user.user_id, platform_user.client
     user_utils.assign_user_to_project(member_id, PROJECT)
 
-    member_bytes = member_client.files.get_file(icon_file_id)
+    # Each pod caches the authenticated user, project memberships included, for up to
+    # 30 seconds, and the assignment clears that cache only on the pod that handled it.
+    # A download landing on another pod may still see the user without the project.
+    member_bytes = poll_until(
+        lambda: _download_or_none(member_client, icon_file_id),
+        lambda content: content is not None,
+        timeout=MEMBERSHIP_PROPAGATION_TIMEOUT,
+        interval=2.0,
+    )
     assert_that(
         member_bytes,
         equal_to(icon_bytes),

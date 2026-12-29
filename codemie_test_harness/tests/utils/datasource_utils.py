@@ -46,6 +46,8 @@ from codemie_sdk.models.datasource import (
     UpdateAzureDevOpsWorkItemDataSourceRequest,
     XWikiDataSourceRequest,
     UpdateXWikiDataSourceRequest,
+    UpdateGitFaqDataSourceRequest,
+    DataSourceType,
 )
 from codemie_sdk.models.datasource import DataSourceStatus
 from codemie_test_harness.tests import PROJECT
@@ -183,6 +185,9 @@ class DataSourceUtils(BaseUtils):
             branch=kwargs.get("branch", "main"),
             setting_id=kwargs.get("setting_id"),
             embeddings_model=kwargs.get("embeddings_model"),
+            project_name=kwargs.get("project_name", PROJECT),
+            wait_for_completion=kwargs.get("wait_for_completion", True),
+            keep_on_failure=kwargs.get("keep_on_failure", False),
         )
 
     def update_gitlab_datasource(self, datasource_id, **kwargs):
@@ -346,6 +351,30 @@ class DataSourceUtils(BaseUtils):
 
         return self.wait_for_indexing(datasource_id)
 
+    def send_move_file_datasource_request(
+        self, datasource_id: str, new_project_name: str
+    ) -> None:
+        """Send the update request that moves a file datasource to another project.
+
+        Returns as soon as the request is answered; a rejected move (for example a 409 for a
+        name already taken in the target project) raises the SDK's HTTPError. Use
+        `move_file_datasource` when the move is expected to succeed.
+        """
+        datasource = self.get_datasource(datasource_id)
+
+        update_request_params = {
+            "name": datasource.name,
+            "project_name": datasource.project_name,
+            "description": datasource.description,
+            "project_space_visible": datasource.shared_with_project,
+            "embeddings_model": datasource.embeddings_model,
+            "skip_reindex": True,
+            "new_project_name": new_project_name,
+        }
+
+        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
+        self.client.datasources.update(datasource_id, update_datasource_request)
+
     def move_file_datasource(
         self, datasource_id: str, new_project_name: str
     ) -> DataSource:
@@ -372,20 +401,7 @@ class DataSourceUtils(BaseUtils):
             TimeoutError: If the project_name change is not reflected within timeout.
             AssertionError: If the returned datasource ID does not match the input.
         """
-        datasource = self.get_datasource(datasource_id)
-
-        update_request_params = {
-            "name": datasource.name,
-            "project_name": datasource.project_name,
-            "description": datasource.description,
-            "project_space_visible": datasource.shared_with_project,
-            "embeddings_model": datasource.embeddings_model,
-            "skip_reindex": True,
-            "new_project_name": new_project_name,
-        }
-
-        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
-        self.client.datasources.update(datasource_id, update_datasource_request)
+        self.send_move_file_datasource_request(datasource_id, new_project_name)
 
         timeout = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120"))
         start_time = time.time()
@@ -525,11 +541,21 @@ class DataSourceUtils(BaseUtils):
         return self.get_datasource(listed.id)
 
     def count_datasources_by_name(self, name: str, project_name: str = PROJECT) -> int:
-        """Number of datasources in a project whose name equals `name`."""
-        datasources = self.client.datasources.list(
-            per_page=200, projects=[project_name]
-        )
-        return len([ds for ds in datasources if ds.name == name])
+        """Number of datasources in a project whose name equals `name`.
+
+        The list call has no name filter, so every page of the project's datasources is read.
+        """
+        per_page = 200
+        count = 0
+        page = 0
+        while True:
+            datasources = self.client.datasources.list(
+                page=page, per_page=per_page, projects=[project_name]
+            )
+            count += len([ds for ds in datasources if ds.name == name])
+            if len(datasources) < per_page:
+                return count
+            page += 1
 
     def create_confluence_datasource(self, **kwargs):
         name = kwargs.get("name", get_random_name())
@@ -841,6 +867,87 @@ class DataSourceUtils(BaseUtils):
         self.client.datasources.update(datasource_id, update_datasource_request)
 
         return self.wait_for_indexing(datasource_id, timeout=240)
+
+    def send_knowledge_base_update(self, datasource_id, **kwargs) -> dict:
+        """Send an update of a Jira, Git FAQ, Google, Azure DevOps Wiki or Azure DevOps
+        Work Item datasource and return the API response without waiting for indexing.
+
+        The type's source fields are re-sent with their stored values, as the per-type
+        update helpers do; Git FAQ sends none, because its source fields require a
+        full reindex. ``embedding_model`` and ``full_reindex`` are sent only when given
+        (an empty ``embedding_model`` is sent as is).
+        """
+        datasource = self.get_datasource(datasource_id)
+        common = {
+            "name": datasource.name,
+            "project_name": datasource.project_name,
+            "description": kwargs.get("description", datasource.description),
+            "project_space_visible": datasource.shared_with_project,
+            "embedding_model": kwargs.get("embedding_model"),
+            "full_reindex": kwargs.get("full_reindex"),
+            # Updates that neither reindex nor change the model must not start a reindex.
+            "skip_reindex": None
+            if (kwargs.get("full_reindex") or kwargs.get("embedding_model"))
+            else True,
+        }
+        builders = {
+            DataSourceType.JIRA: lambda: UpdateJiraDataSourceRequest(
+                **common, jql=datasource.jira.jql
+            ),
+            DataSourceType.GIT_FAQ: lambda: UpdateGitFaqDataSourceRequest(**common),
+            DataSourceType.GOOGLE: lambda: UpdateGoogleDataSourceRequest(
+                **common, google_doc=datasource.google_doc_link
+            ),
+            DataSourceType.AZURE_DEVOPS_WIKI: lambda: (
+                UpdateAzureDevOpsWikiDataSourceRequest(
+                    **common,
+                    wiki_name=datasource.azure_devops_wiki.wiki_name,
+                    wiki_query=datasource.azure_devops_wiki.wiki_query or "",
+                )
+            ),
+            DataSourceType.AZURE_DEVOPS_WORK_ITEM: lambda: (
+                UpdateAzureDevOpsWorkItemDataSourceRequest(
+                    **common,
+                    wiql_query=datasource.azure_devops_work_item.wiql_query,
+                )
+            ),
+        }
+        return self.client.datasources.update(
+            datasource_id, builders[datasource.type]()
+        )
+
+    def wait_for_indexing_to_finish(
+        self,
+        datasource_id: str,
+        timeout: int = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120")),
+        pool_interval: int = 3,
+        initial_update_date: datetime = None,
+    ) -> DataSource:
+        """Wait until indexing stops, completed or failed, and return the datasource.
+
+        Unlike ``wait_for_indexing`` a failed run is returned, not raised: for callers
+        that check what an update stored, not whether the reindex succeeded.
+
+        With ``initial_update_date`` (the update date read before the update was sent)
+        a terminal status counts only after the run has started: the status left the
+        terminal states or the update date moved past it, so the stale state of the
+        previous run is not returned.
+        """
+        terminal = (DataSourceStatus.COMPLETED, DataSourceStatus.FAILED)
+        started = initial_update_date is None
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            sleep(pool_interval)
+            datasource = self.client.datasources.get(datasource_id)
+            if not started:
+                started = datasource.status not in terminal or (
+                    datasource.update_date > initial_update_date
+                )
+            if started and datasource.status in terminal:
+                return datasource
+        raise TimeoutError(
+            f"Datasource {datasource_id} indexing did not finish within {timeout}s."
+        )
 
     def create_code_exploration_datasource(
         self,

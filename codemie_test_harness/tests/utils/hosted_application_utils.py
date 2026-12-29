@@ -17,15 +17,18 @@ remove everything afterwards."""
 
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from codemie_sdk import CodeMieClient
+from codemie_sdk.exceptions import HostedAppError
 from codemie_sdk.models.hosted_application import (
     HostedApplication,
     HostedApplicationVersion,
     HostedApplicationVersionStart,
+    HostedApplicationWorkspaceSend,
 )
 from hamcrest import assert_that, empty, equal_to, is_not
 from requests import HTTPError
@@ -34,6 +37,7 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     MAX_APPLICATIONS,
     MAX_OPEN_UPLOADS,
     HostedArtifact,
+    HostedSite,
     html_artifact,
 )
 from codemie_test_harness.tests.utils.base_utils import (
@@ -53,6 +57,9 @@ VERSION_SETTLED_STATES = (
 )
 VERSION_WAIT_SECONDS = 240
 PURGE_WAIT_SECONDS = 180
+VALIDATION_SLOTS_FULL = "VALIDATION_CONCURRENCY_LIMIT"
+VALIDATION_SLOT_WAIT_SECONDS = 180
+VALIDATION_SLOT_INTERVAL_SECONDS = 3.0
 BULK_WORKERS = 8
 CATALOG_PAGE_SIZE = 100
 # A category name made of plain words: a browser picks it by its text, and no other
@@ -92,6 +99,15 @@ def error_text(error: HTTPError) -> str:
     )
 
 
+def refused_field_locations(error: HTTPError) -> list[tuple[str, ...]]:
+    """Where each request field a failed call refuses sits; empty when the refusal names no field."""
+    try:
+        fields = error.response.json()["error"]["details"]["fields"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+    return [tuple(field["location"]) for field in fields]
+
+
 def category_pairs(app: HostedApplication) -> list[tuple[str, str]]:
     """The ``(id, name)`` of each category of an application, in the order the platform lists them."""
     return [(category.id, category.name) for category in app.categories]
@@ -100,6 +116,16 @@ def category_pairs(app: HostedApplication) -> list[tuple[str, str]]:
 def category_ids(app: HostedApplication) -> list[str]:
     """The ids of the categories of an application, in the order the platform lists them."""
     return [category.id for category in app.categories]
+
+
+@dataclass(frozen=True)
+class DownloadedOriginal:
+    """What the platform sent for the original of a version: the file and how it was announced."""
+
+    filename: Optional[str]
+    content_type: str
+    disposition: str
+    content: bytes
 
 
 class HostedApplicationUtils(BaseUtils):
@@ -130,6 +156,45 @@ class HostedApplicationUtils(BaseUtils):
         )
         self._app_ids.append(app.id)
         return app
+
+    def track(self, app_id: str) -> None:
+        """Delete this application in ``cleanup``, for one made outside ``create_app`` (a workspace send)."""
+        if app_id not in self._app_ids:
+            self._app_ids.append(app_id)
+
+    def send_workspace(
+        self,
+        conversation_id: str,
+        mode: str,
+        paths: list[str],
+        folder: str = "",
+        project: Optional[str] = None,
+        app_id: Optional[str] = None,
+        name: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> HostedApplicationWorkspaceSend:
+        """Send files of a chat workspace as a new application in ``project``, or as a new version of ``app_id``.
+
+        An application the send creates is deleted in ``cleanup``.
+        """
+        new_app = None
+        if app_id is None:
+            new_app = {
+                "name": name or get_random_name(),
+                "description": "Application created by an automated test",
+                "project": project,
+            }
+        sent = self.service.send_workspace_artifact(
+            conversation_id,
+            mode,
+            paths,
+            folder=folder,
+            new_app=new_app,
+            app_id=app_id,
+            idempotency_key=idempotency_key,
+        )
+        self.track(sent.app_id)
+        return sent
 
     def update_categories(
         self, app_id: str, categories: list[str]
@@ -183,17 +248,39 @@ class HostedApplicationUtils(BaseUtils):
             equal_to(artifact.sha256),
             "the platform stored the bytes that were sent",
         )
-        self.service.complete_version(
-            app_id,
-            start.version_id,
-            start.upload_id,
-            receipt.sha256,
-            start.generation,
-            receipt.version_etag,
-        )
+        self.complete_when_a_validation_slot_is_free(app_id, start, receipt)
         if not wait:
             return self.service.get_version(app_id, start.version_id)
         return self.wait_for_version(app_id, start.version_id)
+
+    def complete_when_a_validation_slot_is_free(
+        self, app_id: str, start: HostedApplicationVersionStart, receipt: Any
+    ) -> None:
+        """Complete an upload; while the owner's validation slots are full, wait and ask again.
+
+        The platform validates two versions of one owner at a time and answers a third completion
+        with 409 before it changes anything, so workers sharing an account ask again once a
+        slot frees.
+        """
+        deadline = time.monotonic() + VALIDATION_SLOT_WAIT_SECONDS
+        while True:
+            try:
+                self.service.complete_version(
+                    app_id,
+                    start.version_id,
+                    start.upload_id,
+                    receipt.sha256,
+                    start.generation,
+                    receipt.version_etag,
+                )
+                return
+            except HostedAppError as refused:
+                if (
+                    refused.code != VALIDATION_SLOTS_FULL
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                time.sleep(VALIDATION_SLOT_INTERVAL_SECONDS)
 
     def wait_for_version(
         self,
@@ -220,6 +307,43 @@ class HostedApplicationUtils(BaseUtils):
             f"the version of '{artifact.filename}' is accepted",
         )
         return version
+
+    def download_original(
+        self, app_id: str, version_id: Optional[str] = None
+    ) -> DownloadedOriginal:
+        """Download the original of a version, or of the live version, and read all of it.
+
+        The SDK exposes the file name and type of the stream but not the disposition type, so
+        that header is read from the response the stream wraps.
+        """
+        with self.service.download_original(app_id, version_id) as download:
+            response = getattr(download, "_response", None)
+            assert_that(
+                response,
+                is_not(None),
+                "the SDK download stream exposes the response to read the Content-Disposition "
+                "header from; the SDK may have renamed its private '_response' attribute",
+            )
+            disposition = response.headers.get("Content-Disposition", "")
+            content = b"".join(download.iter_content())
+            return DownloadedOriginal(
+                filename=download.filename,
+                content_type=download.content_type,
+                disposition=disposition,
+                content=content,
+            )
+
+    def download_accepted_original(
+        self, app_id: str, version_id: str
+    ) -> DownloadedOriginal:
+        """Wait until the version is accepted, the state its original is served in, then download it."""
+        settled = self.wait_for_version(app_id, version_id)
+        assert_that(
+            settled.validation_state,
+            equal_to("accepted"),
+            "the version is accepted, so its original is served",
+        )
+        return self.download_original(app_id, version_id)
 
     def activate(self, app_id: str, version_id: str) -> HostedApplication:
         return self.service.activate(app_id, version_id, self.get_app(app_id).etag)
@@ -250,6 +374,12 @@ class HostedApplicationUtils(BaseUtils):
         live = self.activate(app_id, version.id)
         assert_that(live.active_version_id, equal_to(version.id), "the version is live")
         return version
+
+    def create_live_site(self, project: str, site: HostedSite) -> HostedApplication:
+        """Create an application whose live version is ``site``, routed the way the site needs."""
+        app = self.create_app(project)
+        self.go_live(app.id, site, site.routing_mode)
+        return self.get_app(app.id)
 
     def existing_category_id(self) -> str:
         """The id of a category the platform already has; the tests never delete it."""
@@ -354,14 +484,30 @@ class HostedApplicationUtils(BaseUtils):
             self.start_upload(app.id, html_artifact())
         return lambda: self.start_upload(app.id, html_artifact())
 
-    def cleanup(self) -> None:
-        """Delete every application this helper created; an application already gone is skipped."""
+    def cleanup(self, wait_for_purge: bool = False) -> None:
+        """Delete every application this helper created; an application already gone is skipped.
+
+        The platform removes a deleted application in the background, and until that is done the
+        application still blocks the deletion of its project. Pass ``wait_for_purge`` when the
+        project is deleted next.
+        """
 
         def delete(app_id: str) -> None:
             try:
                 self.delete_app(app_id)
             except Exception as error:
                 logger.warning(f"Failed to delete hosted application {app_id}: {error}")
+            if wait_for_purge:
+                wait(app_id)
+
+        def wait(app_id: str) -> None:
+            try:
+                state = self.wait_until_purged(app_id).state
+            except Exception as error:
+                logger.warning(f"No deletion status of application {app_id}: {error}")
+                return
+            if state != "purged":
+                logger.warning(f"Hosted application {app_id} is still '{state}'")
 
         with ThreadPoolExecutor(max_workers=BULK_WORKERS) as pool:
             list(pool.map(delete, list(self._app_ids)))

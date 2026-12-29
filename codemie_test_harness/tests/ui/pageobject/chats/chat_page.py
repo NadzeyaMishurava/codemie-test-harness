@@ -36,8 +36,15 @@ from playwright.sync_api import expect, Locator, Request
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    EMPTY_ANSWER_TEXT,
+    FRONTEND_ERROR_TEXT,
+    GENERATION_CANCELLED_TEXT,
+    RETRY_BUTTON_NAME,
+)
 from codemie_test_harness.tests.ui import conversation_ids
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.test_data.chat_test_data import CHAT_SEND_REQUEST_URL
 from codemie_test_harness.tests.ui.pageobject.components.export_conversation_dialog import (
     ExportConversationDialog,
 )
@@ -61,6 +68,179 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_HEADING,
     MCP_SERVER_UNAVAILABLE_SUBTITLE,
 )
+
+# Request the chat sends a message on: POST v1/conversations/{id}/messages, answered with
+# an application/x-ndjson stream (src/store/chatGeneration.ts, src/utils/api.ts stream()).
+_SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
+# Request Stop sends to stop the conversation's turn on the backend
+# (src/store/conversationStream.ts stop()).
+_STOP_URL = re.compile(r"/v1/conversations/[^/]+/stop(?:\?.*)?$")
+
+# Wraps window.fetch so that, while window.__messageFailure.mode is set, the send-message
+# request is answered in the page with a failure and is not forwarded to the server:
+# "first_read" = the NDJSON stream errors on its first read, "mid_stream" = one NDJSON line
+# whose generated_chunk is window.__messageFailure.partialReply, then the stream stays open
+# until window.__messageFailure.release() errors it, "http_500" = HTTP 500 with a JSON body
+# (the api client throws buildStreamError). With no mode set every request goes through
+# unchanged. "hold_first_text" is not a failure: the request goes to the server, and its
+# NDJSON lines are passed on until the first line that carries reply text (a non-blank
+# generated_chunk or generated); that line and everything after it are held until
+# window.__messageFailure.release() passes them on, or the request's AbortSignal (Stop) errors
+# the stream with an AbortError, the error a stopped native fetch raises. While held, no
+# reply text has reached the page (window.__messageFailure.textForwarded stays false).
+# A generated_chunk is pushed to the turn's Stream, which ChatAiMessage renders
+# while the turn streams (src/store/chatGeneration.ts _applyFrames, ChatAiMessage.tsx).
+# The api client calls the global fetch at request time (src/utils/api.ts), so wrapping it
+# in the loaded document is enough.
+_MESSAGE_FAILURE_SCRIPT = r"""
+(() => {
+  if (window.__messageFailure) return;
+  const encoder = new TextEncoder();
+  const nativeFetch = window.fetch.bind(window);
+  const state = {
+    mode: null, partialReply: null, injected: [], release: null, textForwarded: false,
+  };
+  window.__messageFailure = state;
+  const isSendMessage = (input, init) => {
+    const url = String(typeof input === 'string' ? input : (input && input.url) || input);
+    const method = String((init && init.method) || (input && input.method) || 'GET');
+    return method.toUpperCase() === 'POST'
+      && /\/conversations\/[^/]+\/messages(?:\?.*)?$/.test(url);
+  };
+  window.fetch = (input, init) => {
+    const mode = state.mode;
+    if (!mode || !isSendMessage(input, init)) return nativeFetch(input, init);
+    state.injected.push(mode);
+    if (mode === 'hold_first_text') {
+      const signal = (init && init.signal) || (input && input.signal) || null;
+      return nativeFetch(input, init).then((response) => {
+        if (!response.body) return response;
+        const upstream = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = '';
+        let holding = false;
+        let passThrough = false;
+        let releaseHeld = null;
+        const held = new Promise((resolve) => { releaseHeld = resolve; });
+        const hasReplyText = (line) => {
+          try {
+            const frame = JSON.parse(line);
+            return [frame.generated_chunk, frame.generated].some(
+              (value) => typeof value === 'string' && value.trim() !== '');
+          } catch (error) {
+            return false;
+          }
+        };
+        const body = new ReadableStream({
+          start(controller) {
+            state.release = () => { state.release = null; releaseHeld(); };
+            if (signal) {
+              signal.addEventListener('abort', () => {
+                state.release = null;
+                try {
+                  controller.error(new DOMException('The user aborted a request.', 'AbortError'));
+                } catch (error) { /* already closed */ }
+                upstream.cancel().catch(() => {});
+              }, { once: true });
+            }
+          },
+          // Loops until it has passed something on, reached the end, or been stopped: a
+          // pull that returns with nothing enqueued is not called again.
+          async pull(controller) {
+            for (;;) {
+              if (holding) {
+                await held;
+                if (signal && signal.aborted) return;
+                holding = false;
+                passThrough = true;
+                state.textForwarded = true;
+                controller.enqueue(encoder.encode(pending));
+                pending = '';
+                return;
+              }
+              const { done, value } = await upstream.read();
+              if (done) {
+                if (pending) {
+                  if (hasReplyText(pending)) state.textForwarded = true;
+                  controller.enqueue(encoder.encode(pending));
+                }
+                controller.close();
+                return;
+              }
+              if (passThrough) {
+                controller.enqueue(value);
+                return;
+              }
+              pending += decoder.decode(value, { stream: true });
+              let enqueued = false;
+              let newline = pending.indexOf('\n');
+              while (newline !== -1) {
+                const line = pending.slice(0, newline);
+                if (hasReplyText(line)) {
+                  holding = true;
+                  break;
+                }
+                controller.enqueue(encoder.encode(line + '\n'));
+                enqueued = true;
+                pending = pending.slice(newline + 1);
+                newline = pending.indexOf('\n');
+              }
+              if (enqueued) return;
+            }
+          },
+          cancel(reason) {
+            return upstream.cancel(reason);
+          },
+        });
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      });
+    }
+    if (mode === 'http_500') {
+      return Promise.resolve(new Response(JSON.stringify({ detail: 'injected failure' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    let reads = 0;
+    const partialReply = state.partialReply;
+    let releaseHeld = null;
+    const held = new Promise((resolve) => { releaseHeld = resolve; });
+    const body = new ReadableStream({
+      start(controller) {
+        if (mode !== 'mid_stream') return;
+        state.release = () => {
+          state.release = null;
+          controller.error(new Error('injected stream failure'));
+          releaseHeld();
+        };
+      },
+      pull(controller) {
+        reads += 1;
+        if (mode === 'mid_stream') {
+          if (reads === 1) {
+            const line = { time_elapsed: null, generated_chunk: partialReply, generated: null,
+              thought: null, context: null, last: false };
+            controller.enqueue(encoder.encode(JSON.stringify(line) + '\n'));
+            return undefined;
+          }
+          // Held open: no further line and no error until release() is called.
+          return held;
+        }
+        controller.error(new Error('injected stream failure'));
+        return undefined;
+      },
+    });
+    return Promise.resolve(new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    }));
+  };
+})();
+"""
 
 
 # noinspection PyArgumentList
@@ -947,8 +1127,8 @@ class ChatPage(BasePage):
     @step
     def send_message_and_capture_model_request(self, message: str, assistant_name=""):
         """
-        Send a message and capture the outgoing request to the model endpoint
-        (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model).
+        Send a message and capture the outgoing request that starts the reply
+        (POST .../conversations/{id}/messages).
 
         Returns the Playwright Request so callers can assert on
         ``request.post_data_json["skill_ids"]`` and ``request.response().status``
@@ -959,7 +1139,8 @@ class ChatPage(BasePage):
             assistant_name: assistant_name to @-mention, if any
         """
         with self.page.expect_request(
-            re.compile(r"/assistants/(?:virtual|[^/]+)/model(?:\?.*)?$"),
+            lambda request: request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
             timeout=30000,
         ) as request_info:
             self.send_message(message, assistant_name=assistant_name)
@@ -1345,6 +1526,36 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_assistant_open_in_new_chat(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that a new chat (``/chats`` without a conversation id) is open with the
+        assistant: the chat heading names it and the chat-header avatar is its icon.
+
+        The Recent Assistants row has no active marker, so the heading and the avatar in the
+        chat pane (outside the chat sidebar) are the observables."""
+        expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
+        # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        # 15s: the heading appears only once the new-chat request of the click has been answered
+        # and the pane re-rendered; it is the one assertion that follows the click's effect.
+        expect(
+            self.page.get_by_role(
+                "heading", level=1, name=assistant_name, exact=True
+            ).first
+        ).to_be_visible(timeout=15000)
+        # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
+        # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
+        expect(
+            self.page.locator(
+                '//img[contains(@class, "chat-header-assistant")]'
+                '[contains(@class, "w-[4.5rem]")]'
+                '[not(ancestor::*[@id="chat-sidebar-panel"])]'
+            ).first
+        ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
+        return self
+
+    @step
     def should_have_new_chat_button_visible(self):
         """Verify that the new chat button is visible."""
         expect(self.new_chat_button).to_be_visible()
@@ -1501,6 +1712,15 @@ class ChatPage(BasePage):
         """An assistant message shows `text` as visible text."""
         expect(self.assistant_message.filter(has_text=text).first).to_be_visible(
             timeout=timeout
+        )
+        return self
+
+    @step
+    def should_show_number_in_reply(self, number: str, timeout: int = 30000):
+        """The last assistant message shows `number` as a number of its own, not as a part
+        of a longer number or of an issue key."""
+        expect(self.assistant_message.last).to_contain_text(
+            re.compile(rf"(?<![\d-]){re.escape(number)}(?!\d)"), timeout=timeout
         )
         return self
 
@@ -2589,6 +2809,67 @@ class ChatPage(BasePage):
         expect(self.empty_description_placeholder).to_have_count(0)
         return self
 
+    # ==================== CHAT INTRO CONVERSATION STARTERS (assistant & workflow) ====================
+
+    @property
+    def conversation_starters_area(self) -> Locator:
+        """Starter buttons container of the new-chat intro area.
+
+        ChatPromptStarters.tsx renders it under the intro text, one button per starter in
+        list order, and only when the assistant or workflow has starters.
+        """
+        return self.page.locator("div.grid.justify-items-center").filter(
+            has=self.page.get_by_role("button")
+        )
+
+    @property
+    def conversation_starter_buttons(self) -> Locator:
+        """Every starter button of the new-chat intro area, in order."""
+        return self.conversation_starters_area.get_by_role("button")
+
+    def conversation_starter_button(self, starter: str) -> Locator:
+        """The starter button showing exactly ``starter``."""
+        return self.conversation_starters_area.get_by_role(
+            "button", name=starter, exact=True
+        )
+
+    @step
+    def click_conversation_starter(self, starter: str):
+        """Click the starter button showing ``starter``."""
+        self.conversation_starter_button(starter).click()
+        return self
+
+    @step
+    def should_show_conversation_starters(self, starters: list[str]):
+        """The new-chat intro shows exactly ``starters`` as buttons, in order.
+
+        15s: the intro renders the starters only once the new chat's data has loaded.
+        """
+        expect(self.conversation_starter_buttons).to_have_text(starters, timeout=15000)
+        return self
+
+    @step
+    def should_not_show_conversation_starters(self):
+        """The new-chat intro has no starter buttons and no starter area.
+
+        Assert something the same chat data renders first (the description), so the
+        absence is not checked before the intro has loaded.
+        """
+        expect(self.conversation_starters_area).to_have_count(0)
+        return self
+
+    @step
+    def should_have_prompt_text(self, text: str):
+        """The chat prompt input holds ``text``, not yet sent."""
+        expect(self.chat_input).to_have_text(text)
+        return self
+
+    @step
+    def should_have_no_user_messages(self):
+        """The chat has no user message."""
+        expect(self.user_message).to_have_count(0)
+        return self
+
     # ==================== WORKFLOW PROGRESS RESTORE AFTER RELOAD ====================
     # ChatAiMessage.tsx renders a per-thought StatusBadge as
     # <div role="status" aria-label="{label}">{label}</div> (ThoughtHeader.tsx via
@@ -2701,6 +2982,257 @@ class ChatPage(BasePage):
         self.page.route(
             f"**/v1/conversations/{conversation_id}", handle_get_conversation
         )
+        return self
+
+    # ==================== FAILED RESPONSE RECOVERY ====================
+
+    @property
+    def message_composer_container(self) -> Locator:
+        """Quill container of the message composer; carries ``ql-disabled`` while the editor is read-only."""
+        return self.page.locator('[data-onboarding="chat-input"] .ql-container:visible')
+
+    @property
+    def message_composer_editor(self) -> Locator:
+        """Quill editor of the message composer, whatever its contenteditable state.
+
+        In a new chat the element is replaced at Send, so it is always re-queried.
+        """
+        return self.page.locator('[data-onboarding="chat-input"] .ql-editor:visible')
+
+    @property
+    def new_chat_button_exact(self) -> Locator:
+        """'New Chat' button (exact name, so 'New Chat with Same Assistant' is not matched)."""
+        return self.page.get_by_role("button", name="New Chat", exact=True)
+
+    def sidebar_chat_name(self, chat_id: str) -> Locator:
+        """Name button of the chat in the sidebar list (id ``chat-name-<chat id>``, ChatListItem.tsx)."""
+        return self.page.locator(f"#chat-name-{chat_id}")
+
+    @property
+    def assistant_turn(self) -> Locator:
+        """Assistant turns of the chat in order, one per question (ChatAiMessage.tsx,
+        ``data-onboarding="chat-ai-message"``); a turn holds its reply and its "Processed in" line."""
+        return self.chat_history_container.locator(
+            '[data-onboarding="chat-ai-message"]'
+        )
+
+    @step
+    def wait_for_model_selector(self, timeout: int = 15000):
+        """Wait until the composer's model selector is shown, so a message can be sent."""
+        self.model_selector_button.wait_for(state="visible", timeout=timeout)
+        return self
+
+    @step
+    def install_message_failure_injector(self):
+        """Wrap window.fetch in the loaded page so a sent message's response can be made to fail.
+
+        Nothing fails until arm_message_failure is called.
+        """
+        self.page.evaluate(_MESSAGE_FAILURE_SCRIPT)
+        return self
+
+    @step
+    def arm_message_failure(self, mode: str, partial_reply: str | None = None):
+        """Answer the next sent messages in the page with the failure ``mode``.
+
+        Args:
+            mode: "first_read", "mid_stream", "http_500" or "hold_first_text" (see
+                _MESSAGE_FAILURE_SCRIPT; "hold_first_text" forwards the message to the
+                server and holds its reply before the first text).
+            partial_reply: The text "mid_stream" streams before it holds the stream open
+                for release_message_failure; ignored by the other modes.
+        """
+        self.page.evaluate(
+            "([mode, partialReply]) => {"
+            " window.__messageFailure.mode = mode;"
+            " window.__messageFailure.partialReply = partialReply; }",
+            [mode, partial_reply],
+        )
+        return self
+
+    @step
+    def release_message_failure(self):
+        """Error the "mid_stream" response the page is holding open after its partial reply."""
+        released = self.page.evaluate(
+            "() => { const release = window.__messageFailure.release;"
+            " if (!release) return false; release(); return true; }"
+        )
+        assert_that(
+            released,
+            equal_to(True),
+            "No mid-stream response was held open to fail",
+        )
+        return self
+
+    @step
+    def should_show_partial_reply_then_release_failure(
+        self, partial_reply: str | None, timeout: int = 30000
+    ):
+        """For a "mid_stream" failure, verify the first assistant turn shows the streamed
+        ``partial_reply`` and only then make the held stream fail.
+
+        ``partial_reply`` is None for the failure modes that stream no text: nothing to
+        check, and their response has already failed.
+        """
+        if partial_reply is None:
+            return self
+        self.should_show_text_in_assistant_turn(1, partial_reply, timeout=timeout)
+        self.release_message_failure()
+        return self
+
+    @step
+    def should_not_have_forwarded_reply_text(self):
+        """Verify a "hold_first_text" request reached the page's injector and no reply text
+        has been passed on to the chat yet (test-rig check)."""
+        self.page.wait_for_function(
+            "() => window.__messageFailure.injected.length > 0", timeout=15000
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.injected"),
+            equal_to(["hold_first_text"]),
+            "The sent message did not go through the held stream",
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.textForwarded"),
+            equal_to(False),
+            "Reply text had already reached the chat",
+        )
+        return self
+
+    @step
+    def click_stop_generation_and_wait_for_backend_stop(self, timeout: int = 30000):
+        """Click Stop and wait for the backend stop call it makes
+        (POST v1/conversations/{id}/stop, src/store/conversationStream.ts) to complete."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and bool(_STOP_URL.search(response.url)),
+            timeout=timeout,
+        ):
+            self.click_stop_generation()
+        return self
+
+    @step
+    def disarm_message_failure(self):
+        """Let sent messages reach the server again."""
+        self.page.evaluate("() => { window.__messageFailure.mode = null; }")
+        return self
+
+    @step
+    def should_have_injected_message_failure(self, mode: str):
+        """Verify exactly one sent message was answered in the page with ``mode`` (test-rig check)."""
+        self.page.wait_for_function(
+            "() => window.__messageFailure.injected.length > 0", timeout=15000
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.injected"),
+            equal_to([mode]),
+            "The sent message was not answered with the armed failure",
+        )
+        return self
+
+    @step
+    def should_have_message_composer_enabled(self):
+        """Verify the composer is interactive: no ``ql-disabled`` on the Quill container and
+        the editor is ``contenteditable="true"`` (src/components/Editor/Editor.tsx)."""
+        expect(self.message_composer_container).not_to_have_class(
+            re.compile(r"\bql-disabled\b")
+        )
+        expect(self.message_composer_editor).to_have_attribute(
+            "contenteditable", "true"
+        )
+        return self
+
+    @step
+    def reopen_chat_from_sidebar(self, chat_id: str):
+        """Leave the chat for a new one and open it again from the sidebar, without a page reload.
+
+        Opening the chat re-reads it from the server (GET v1/conversations/{id},
+        ChatPage.tsx -> chatsStore.getChat), so the history shown afterwards is the one
+        setOpenChat keeps after that refetch.
+        """
+        self.new_chat_button_exact.click()
+        expect(self.page).not_to_have_url(re.compile(re.escape(chat_id)))
+        chat_url = re.compile(rf"/v1/conversations/{re.escape(chat_id)}(?:\?.*)?$")
+        with self.page.expect_response(
+            lambda response: response.request.method == "GET"
+            and bool(chat_url.search(response.url)),
+            timeout=30000,
+        ) as response_info:
+            self.sidebar_chat_name(chat_id).click()
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "Reopening the chat did not re-read it from the server",
+        )
+        return self
+
+    @step
+    def should_send_message_to_server(self, message: str):
+        """Send ``message`` and verify the server accepted it (send-message request answered 200)."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and bool(_SEND_MESSAGE_URL.search(response.url)),
+            timeout=30000,
+        ) as response_info:
+            self.send_message(message)
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "The send-message request was not accepted by the server",
+        )
+        return self
+
+    @step
+    def should_have_assistant_message_count(self, count: int, timeout: int = 60000):
+        """Verify the chat shows exactly ``count`` assistant messages."""
+        expect(self.assistant_message).to_have_count(count, timeout=timeout)
+        return self
+
+    @step
+    def should_send_message_to_server_and_get_reply(
+        self, message: str, reply_number: int, timeout: int = 120000
+    ):
+        """Send ``message``, verify the server accepted it, and wait until its reply has finished.
+
+        The completion check is the one of send_message_and_wait_for_reply, scoped to the
+        turn of this reply: its "Processed in" line is shown, its reply text is not blank,
+        and the composer is idle again.
+
+        Args:
+            message: The message text to send
+            reply_number: Ordinal of the assistant turn answering it (1 for the first turn)
+            timeout: Timeout in milliseconds
+        """
+        self.should_send_message_to_server(message)
+        turn = self.assistant_turn.nth(reply_number - 1)
+        expect(
+            turn.locator("div.text-text-quaternary").filter(has_text="Processed in")
+        ).to_be_visible(timeout=timeout)
+        expect(
+            turn.locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        ).to_be_visible(timeout=timeout)
+        self.wait_for_idle_state(timeout=timeout)
+        return self
+
+    @step
+    def should_show_text_in_assistant_turn(
+        self, turn_number: int, text: str, timeout: int = 30000
+    ):
+        """The assistant turn ``turn_number`` (1 for the first) shows ``text``."""
+        expect(self.assistant_turn.nth(turn_number - 1)).to_contain_text(
+            text, timeout=timeout
+        )
+        return self
+
+    @step
+    def should_not_show_text_in_assistant_turn(self, turn_number: int, text: str):
+        """The assistant turn ``turn_number`` (1 for the first) does not show ``text``.
+
+        Check it only once that turn has finished, or it passes on a reply still streaming.
+        """
+        expect(self.assistant_turn.nth(turn_number - 1)).not_to_contain_text(text)
         return self
 
     # ==================== MCP AUTH GATE (discovery/sign-in failure prompts) ====================
@@ -2816,4 +3348,306 @@ class ChatPage(BasePage):
         """
         expect(self.mcp_auth_prompt).to_be_visible()
         expect(self.mcp_auth_prompt.get_by_text(heading, exact=True)).to_be_visible()
+        return self
+
+    # ==================== FAILED (EMPTY-ANSWER) TURN ====================
+    # ChatAiMessage.tsx wraps every assistant reply in <div data-onboarding="chat-ai-message">.
+    # A failed turn shows its error text in that block and, on a chat the user can write to,
+    # a "Retry" button; the shared read-only page shows the text without the button.
+
+    @property
+    def ai_message(self) -> Locator:
+        """The block of one assistant reply (reply text, status line, Retry button)."""
+        return self.page.locator('[data-onboarding="chat-ai-message"]')
+
+    @property
+    def retry_button(self) -> Locator:
+        """The "Retry" button of a failed turn, inside its assistant reply block."""
+        return self.ai_message.get_by_role("button", name=RETRY_BUTTON_NAME, exact=True)
+
+    @step
+    def should_show_error_in_ai_message(self, text: str, timeout: int = 30000):
+        """The assistant reply block shows `text` as its reply text."""
+        expect(self.ai_message.get_by_text(text, exact=True)).to_be_visible(
+            timeout=timeout
+        )
+        return self
+
+    @step
+    def should_show_empty_answer_error(self, timeout: int = 30000):
+        """The reply block shows the backend's empty-answer text and a Retry button."""
+        self.should_show_error_in_ai_message(EMPTY_ANSWER_TEXT, timeout=timeout)
+        self.should_have_retry_button(timeout=timeout)
+        return self
+
+    @step
+    def should_show_frontend_error(self, timeout: int = 30000):
+        """The reply block shows the text the frontend produces for an empty reply that has
+        no stored error status, and a Retry button."""
+        self.should_show_error_in_ai_message(FRONTEND_ERROR_TEXT, timeout=timeout)
+        self.should_have_retry_button(timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button(self, timeout: int = 30000):
+        """A button named Retry is visible in the reply block."""
+        expect(self.retry_button).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_not_have_retry_button(self):
+        """No button named Retry exists in any reply block."""
+        expect(self.retry_button).to_have_count(0)
+        return self
+
+    @step
+    def should_not_show_error_text_in_turn(
+        self, turn_number: int, timeout: int = 30000
+    ):
+        """The reply block of turn ``turn_number`` is shown and holds none of the error texts
+        (the backend's empty-answer text, the frontend's error text, the stop text). The
+        Retry button is checked separately with ``should_not_have_retry_button_in_turn``."""
+        turn = self.ai_turn(turn_number)
+        expect(turn).to_be_visible(timeout=timeout)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        expect(turn).not_to_contain_text(FRONTEND_ERROR_TEXT)
+        expect(turn).not_to_contain_text(GENERATION_CANCELLED_TEXT)
+        return self
+
+    @step
+    def click_retry(self):
+        """Click Retry on the failed turn, after closing any modal (e.g. the Guided Tour
+        dialog) that would intercept the click."""
+        self.should_have_retry_button()
+        self._dismiss_release_notification_if_present()
+        self.retry_button.click()
+        return self
+
+    @step
+    def should_have_replaced_failed_turn(
+        self, assistant_messages: int, timeout: int = 120000
+    ):
+        """After Retry: the error text is gone, the chat holds `assistant_messages` replies,
+        the last one holds text and is not the error, and the generation has finished.
+
+        The reply count is awaited before the idle check: the Send button is still shown
+        in the instant between the click and the start of the generation.
+        """
+        expect(
+            self.ai_message.get_by_text(EMPTY_ANSWER_TEXT, exact=True)
+        ).to_have_count(0, timeout=timeout)
+        expect(self.assistant_message).to_have_count(
+            assistant_messages, timeout=timeout
+        )
+        expect(self.assistant_message.last).to_have_text(
+            re.compile(r"\S"), timeout=timeout
+        )
+        self.wait_for_idle_state(timeout=timeout)
+        expect(self.assistant_message.last).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        return self
+
+    @step
+    def should_show_user_message_once(self, text: str):
+        """Exactly one user message shows `text`."""
+        expect(self.user_message.filter(has_text=text)).to_have_count(1)
+        return self
+
+    @step
+    def should_have_first_turn(self, question: str, answer: str):
+        """The first user message is `question` and the first reply is `answer`."""
+        expect(self.user_message.first).to_have_text(question)
+        expect(self.assistant_message.first).to_have_text(answer)
+        return self
+
+    @step
+    def should_have_message_counts(self, user_messages: int, assistant_messages: int):
+        """The chat holds this many user messages and assistant replies."""
+        expect(self.user_message).to_have_count(user_messages)
+        expect(self.assistant_message).to_have_count(assistant_messages)
+        return self
+
+    # ==================== FAILED TURN: ONE TURN OF SEVERAL ====================
+    # `retry_button` matches Retry in any reply block. The methods below scope Retry, the
+    # reply text and the version switcher (ChatHistoryControls.tsx: "Previous version",
+    # "N / M", "Next version") to one turn. Turns are numbered from 1 in page order; each
+    # turn shows one reply block, the variant currently selected. They also work on the
+    # shared read-only page, which has the same reply blocks.
+
+    def ai_turn(self, turn_number: int) -> Locator:
+        """The reply block of turn ``turn_number`` (1 for the first)."""
+        return self.ai_message.nth(turn_number - 1)
+
+    def retry_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Retry" button inside the reply block of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role(
+            "button", name=RETRY_BUTTON_NAME, exact=True
+        )
+
+    def previous_version_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Previous version" button of the version switcher of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role("button", name="Previous version")
+
+    def next_version_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Next version" button of the version switcher of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role("button", name="Next version")
+
+    def version_counter_in_turn(self, turn_number: int) -> Locator:
+        """The version switcher of turn ``turn_number``; its text is the counter ("2 / 2"),
+        since its two buttons hold only icons."""
+        return self.previous_version_button_in_turn(turn_number).locator("xpath=..")
+
+    @step
+    def should_show_text_in_ai_turn(
+        self, turn_number: int, text: str, timeout: int = 30000
+    ):
+        """The reply block of turn ``turn_number`` shows ``text``."""
+        expect(self.ai_turn(turn_number)).to_contain_text(text, timeout=timeout)
+        return self
+
+    @step
+    def should_have_turn_count(self, turns: int, timeout: int = 30000):
+        """The chat shows ``turns`` reply blocks, one per turn."""
+        expect(self.ai_message).to_have_count(turns, timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button_in_turn(self, turn_number: int, timeout: int = 30000):
+        """Turn ``turn_number`` shows a Retry button."""
+        expect(self.retry_button_in_turn(turn_number)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button_only_in_turn(
+        self, turn_number: int, timeout: int = 30000
+    ):
+        """Turn ``turn_number`` shows a Retry button, and no other turn shows one."""
+        self.should_have_retry_button_in_turn(turn_number, timeout=timeout)
+        expect(self.retry_button).to_have_count(1)
+        return self
+
+    @step
+    def should_not_have_retry_button_in_turn(self, turn_number: int):
+        """Turn ``turn_number`` shows no Retry button."""
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def click_retry_in_turn(self, turn_number: int):
+        """Click Retry on turn ``turn_number``, after closing any modal (e.g. the Guided Tour
+        dialog) that would intercept the click."""
+        self.should_have_retry_button_in_turn(turn_number)
+        self._dismiss_release_notification_if_present()
+        self.retry_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def click_retry_in_turn_and_capture_model_request(
+        self, turn_number: int
+    ) -> Request:
+        """Click Retry on turn ``turn_number`` and return the request that starts the reply
+        (POST .../conversations/{id}/messages)."""
+        self.should_have_retry_button_in_turn(turn_number)
+        self._dismiss_release_notification_if_present()
+        with self.page.expect_request(
+            lambda request: request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
+            timeout=30000,
+        ) as request_info:
+            self.retry_button_in_turn(turn_number).click()
+        return request_info.value
+
+    @step
+    def should_show_answer_in_turn(self, turn_number: int, timeout: int = 30000):
+        """Turn ``turn_number`` shows reply text that is neither the backend's empty-answer
+        text nor the frontend's error text, and no Retry button."""
+        turn = self.ai_turn(turn_number)
+        expect(
+            turn.locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        ).to_be_visible(timeout=timeout)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        expect(turn).not_to_contain_text(FRONTEND_ERROR_TEXT)
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_answered_retry_in_turn(
+        self, turn_number: int, turns: int, timeout: int = 120000
+    ):
+        """After Retry on turn ``turn_number``: that turn's reply has finished (its
+        "Processed in" line is shown and the composer is idle), it shows reply text that is
+        not an error, and the chat still shows ``turns`` turns."""
+        turn = self.ai_turn(turn_number)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT, timeout=timeout)
+        expect(
+            turn.locator("div.text-text-quaternary").filter(has_text="Processed in")
+        ).to_be_visible(timeout=timeout)
+        self.wait_for_idle_state(timeout=timeout)
+        self.should_show_answer_in_turn(turn_number)
+        self.should_have_turn_count(turns)
+        return self
+
+    @step
+    def should_have_no_version_switcher_in_turn(self, turn_number: int):
+        """Turn ``turn_number`` has a single variant: no version switcher, so no counter."""
+        expect(self.previous_version_button_in_turn(turn_number)).to_have_count(0)
+        expect(self.next_version_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_version_counter_in_turn(
+        self, turn_number: int, counter: str, timeout: int = 30000
+    ):
+        """The version switcher of turn ``turn_number`` shows ``counter`` (e.g. "1 / 2")."""
+        expect(self.version_counter_in_turn(turn_number)).to_have_text(
+            counter, timeout=timeout
+        )
+        return self
+
+    @step
+    def show_previous_version_in_turn(self, turn_number: int):
+        """Click "Previous version" in the version switcher of turn ``turn_number``."""
+        self._dismiss_release_notification_if_present()
+        self.previous_version_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def show_next_version_in_turn(self, turn_number: int):
+        """Click "Next version" in the version switcher of turn ``turn_number``."""
+        self._dismiss_release_notification_if_present()
+        self.next_version_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def should_hide_retry_in_turn_while_generating(
+        self, turn_number: int, timeout: int = 10000
+    ):
+        """While a reply is generating (the Stop button is shown), turn ``turn_number`` shows
+        no Retry button. The Stop button is checked again afterwards, so the absence was seen
+        during the generation and not after it ended."""
+        expect(self.stop_button).to_be_visible(timeout=timeout)
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        expect(self.stop_button).to_be_visible()
+        return self
+
+    @step
+    def get_answer_text_in_turn(self, turn_number: int) -> str:
+        """The reply text of turn ``turn_number`` (its text content, the text
+        ``should_show_text_in_ai_turn`` compares), once it is shown and not blank."""
+        answer = (
+            self.ai_turn(turn_number)
+            .locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        )
+        expect(answer).to_be_visible(timeout=30000)
+        return answer.text_content().strip()
+
+    @step
+    def should_show_user_messages_in_order(self, *messages: str):
+        """The chat shows as many user messages as given, and they contain these texts in
+        this order."""
+        expect(self.user_message).to_have_count(len(messages))
+        expect(self.user_message).to_contain_text(list(messages))
         return self

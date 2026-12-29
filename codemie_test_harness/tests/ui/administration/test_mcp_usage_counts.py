@@ -220,7 +220,7 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
     mcp_page.should_have_requested_sort(None)
     mcp_page.should_list_servers_in_order(prefix, catalog.by_name)
 
-    # The Name header drops an active usage sort and returns to the name order.
+    # The Name header drops an active usage sort and starts the name sort ascending.
     mcp_page.sort_by_assignments()
     mcp_page.should_have_requested_sort("asc")
     mcp_page.sort_by_assignments()
@@ -228,4 +228,5 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
     mcp_page.should_list_servers_in_order(prefix, catalog.descending)
     mcp_page.sort_by_name()
     mcp_page.should_have_requested_sort(None)
+    mcp_page.should_have_requested_name_sort("asc")
     mcp_page.should_list_servers_in_order(prefix, catalog.by_name)

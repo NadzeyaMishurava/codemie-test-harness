@@ -668,25 +668,35 @@ class FavoritesMetricsScenario:
 
     ``chats`` is the number of chat requests the test user sends (a user counts once
     toward ``unique_users_count`` however many requests they send), ``clones`` the
-    number of API clones made of the published assistant.
+    number of API clones made of the published assistant. ``expected_caption`` is the
+    visible text of the card's uses label.
     """
 
     chats: int
     clones: int
     expected_usage: int
     expected_clones: int
+    expected_caption: str
 
 
 FAVORITES_METRICS_SCENARIOS = [
     pytest.param(
         FavoritesMetricsScenario(
-            chats=1, clones=1, expected_usage=1, expected_clones=1
+            chats=1,
+            clones=1,
+            expected_usage=1,
+            expected_clones=1,
+            expected_caption="1 use",
         ),
         id="non-zero-metrics",
     ),
     pytest.param(
         FavoritesMetricsScenario(
-            chats=0, clones=0, expected_usage=0, expected_clones=0
+            chats=0,
+            clones=0,
+            expected_usage=0,
+            expected_clones=0,
+            expected_caption="0 uses",
         ),
         id="real-zero-metrics",
     ),
@@ -701,3 +711,14 @@ def expected_usage_label(count: int) -> str:
 def expected_clone_label(assistant_name: str, count: int) -> str:
     """Accessible name of the clone button on an assistant card."""
     return f"Clone {assistant_name}, {count}"
+
+
+# ---------------------------------------------------------------------------
+# Sharing status label on a non-global assistant card
+# ---------------------------------------------------------------------------
+
+# (shared flag the assistant is created with, status label its card shows)
+SHARING_STATUS_SCENARIOS = [
+    pytest.param(True, "Shared with project", id="shared"),
+    pytest.param(False, "Not shared with project", id="not-shared"),
+]

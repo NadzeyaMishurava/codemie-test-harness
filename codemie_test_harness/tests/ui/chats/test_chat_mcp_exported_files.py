@@ -35,7 +35,6 @@ from hamcrest import assert_that, contains_string, empty, is_not
 from requests import HTTPError
 
 from codemie_sdk.models.conversation import ConversationCreateRequest, HistoryItem
-from codemie_test_harness.rp_guard import get_rp_logger, log_with_attachment
 from codemie_test_harness.tests.enums.tools import McpServerFilesystem
 from codemie_test_harness.tests.test_data.mcp_export_files_test_data import (
     CHINESE_NAME_STEM,
@@ -54,12 +53,10 @@ from codemie_test_harness.tests.test_data.mcp_server_test_data import (
     FILESYSTEM_MCP_SERVER,
 )
 from codemie_test_harness.tests.ui.pageobject.chats.chat_page import ChatPage
-from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.sandbox_file_link_test_data import (
     build_invented_sandbox_link,
     build_issued_sandbox_link,
 )
-from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 
 @pytest.fixture
@@ -191,36 +188,6 @@ def seeded_reply_chat(client, assistant_factory, conversation_utils):
             client.conversations.delete(chat_id)
         except HTTPError:
             pass
-
-
-@pytest.fixture
-def reader_chat_page(request, new_context, platform_user):
-    """A ``ChatPage`` of a second, signed-in user in its own browser context, who is not
-    the owner of the chats the test creates.
-
-    The autouse ``screenshot_on_failure`` captures the default ``page``, which stays idle
-    here, so on failure this fixture attaches a screenshot of the reader's page.
-    """
-    reader_page = new_context().new_page()
-    LoginPage(reader_page).login_suppressing_popups(
-        platform_user.email,
-        platform_user.password,
-        platform_user.user_id,
-        CredentialsManager.get_parameter("FRONTEND_URL", ""),
-    )
-    yield ChatPage(reader_page)
-
-    if hasattr(request.node, "rep_call") and request.node.rep_call.failed:
-        test_name = request.node.name
-        log_with_attachment(
-            get_rp_logger(request.config),
-            f"Test failed - Reader screenshot captured: {test_name}",
-            {
-                "name": f"{test_name}_reader_failure_screenshot.png",
-                "data": reader_page.screenshot(full_page=True),
-                "mime": "image/png",
-            },
-        )
 
 
 # @case downloadable-chat-artifacts-mcp-files_TC_002

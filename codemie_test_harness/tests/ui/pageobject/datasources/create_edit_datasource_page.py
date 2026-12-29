@@ -16,7 +16,7 @@ import re
 from typing import Optional
 
 from hamcrest import assert_that, is_, is_not, empty, matches_regexp
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
+from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
@@ -34,6 +34,7 @@ from codemie_test_harness.tests.ui.pageobject.datasources.datasource_sidebar imp
     DataSourceSidebar,
 )
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
+    ContentProcessingStrategy,
     DataSourceType,
     GIT_INTEGRATION_PLACEHOLDER,
     SUMMARIZATION_METHODS_LIST,
@@ -61,9 +62,6 @@ class CreateEditDatasourcePage(BasePage):
     """Create Data Source page object with property-based element locators."""
 
     page_url = "/data-sources/create"
-
-    # How long to wait for the one-time 'Guided Tour Available' dialog on the edit form.
-    GUIDED_TOUR_WAIT_MS = 3000
 
     def __init__(self, page):
         super().__init__(page)
@@ -167,6 +165,17 @@ class CreateEditDatasourcePage(BasePage):
         return self.page.get_by_text("Description is required")
 
     @property
+    def content_processing_strategy_input(self):
+        """Content Processing Strategy combobox of the Git form (options Default and FAQ).
+
+        Recon: `#contentProcessingStrategy`, accessible name "Select processing strategy";
+        the id sits on the Autocomplete wrapper span, so the text input inside it is the
+        element that holds the value. The listbox opens on click followed by ArrowDown,
+        not on a plain click.
+        """
+        return self.page.locator('span#contentProcessingStrategy input[type="text"]')
+
+    @property
     def datasource_type_selector(self):
         return self.page.locator('span#indexType input[type="text"]')
 
@@ -253,6 +262,29 @@ class CreateEditDatasourcePage(BasePage):
 
         return self
 
+    @step
+    def navigate_to_edit(self, datasource_id: str):
+        """Open /data-sources/<id>/edit directly.
+
+        Leaving a form with entered values raises a 'leave site?' prompt; it is accepted so the
+        navigation goes through. Any other dialog is dismissed, as Playwright does by default.
+        """
+
+        def _leave_page(dialog):
+            if dialog.type == "beforeunload":
+                dialog.accept()
+            else:
+                dialog.dismiss()
+
+        self.page.on("dialog", _leave_page)
+        try:
+            self.page.goto(f"/data-sources/{datasource_id}/edit")
+            self.page.wait_for_load_state("domcontentloaded", timeout=30000)
+        finally:
+            self.page.remove_listener("dialog", _leave_page)
+        expect(self.file_drop_zone).to_be_visible(timeout=30000)
+        return self
+
     # -------------------------------
     # Help panel methods
     # -------------------------------
@@ -328,15 +360,6 @@ class CreateEditDatasourcePage(BasePage):
     def embeddings_model_combobox(self):
         """Picker field labelled 'Model used for embeddings'; holds the selected model."""
         return self.page.get_by_role("combobox", name="Embeddings Model Type")
-
-    @property
-    def guided_tour_dismiss_button(self):
-        """'Maybe Later' button of the 'Guided Tour Available' dialog.
-
-        The dialog can appear on the first visit to the edit form and blocks
-        every click on the form until it is dismissed.
-        """
-        return self.page.get_by_role("button", name="Maybe Later")
 
     # -------------------------------
     # Confluence DataSource Type Elements
@@ -460,10 +483,10 @@ class CreateEditDatasourcePage(BasePage):
 
     @property
     def provider_repositories_input(self):
-        """The AICE combined provider's `Repositories` field.
-        Rendered as a <textarea>, unlike the other provider fields' <input>.
+        """The AICE combined provider's `Repositories` field. Matched by id only:
+        the frontend has rendered it both as a <textarea> and as an <input>.
         """
-        return self.page.locator("textarea#repositories")
+        return self.page.locator("#repositories")
 
     @property
     def provider_graphdb_username_input(self):
@@ -591,6 +614,26 @@ class CreateEditDatasourcePage(BasePage):
     def select_datasource_type(self, value: str):
         self.datasource_type_dropdown.click()
         self.dropdown_values(value).click()
+        return self
+
+    @step
+    def select_content_processing_strategy(self, value: str):
+        """Pick a Content Processing Strategy option of the Git form."""
+        self.content_processing_strategy_input.click()
+        self.content_processing_strategy_input.press("ArrowDown")
+        self.page.get_by_role("option", name=value, exact=True).click()
+        self.should_see_content_processing_strategy(value)
+        return self
+
+    @step
+    def should_see_content_processing_strategy(self, value: str):
+        """Assert the Content Processing Strategy combobox holds the given option.
+
+        The control is a combobox like the type and embeddings-model pickers, which
+        expose their selection as the field value; the strategy decides the create route
+        (FAQ goes to the Git FAQ endpoint), so it is checked, not assumed.
+        """
+        expect(self.content_processing_strategy_input).to_have_value(value)
         return self
 
     @step
@@ -749,6 +792,41 @@ class CreateEditDatasourcePage(BasePage):
             self.select_summarization_method(summarization_method)
         if embeddings_model:
             self.select_embeddings_model(embeddings_model)
+        self.click_create()
+        return name
+
+    @step
+    def create_git_faq_datasource(
+        self,
+        name: Optional[str] = None,
+        project_name: Optional[str] = None,
+        description: Optional[str] = None,
+        shared: bool = False,
+        repo_link: Optional[str] = None,
+        branch: Optional[str] = None,
+        embeddings_model: Optional[str] = None,
+        integration: Optional[str] = None,
+    ):
+        """
+        Creates a Git FAQ DataSource: type Git with Content Processing Strategy = FAQ.
+
+        The type list has no "Git FAQ" entry; FAQ is the strategy of a Git datasource.
+        The integration pick is verified to stick after the strategy changed, because the
+        strategy switch is not observed to keep it (recon walked it only without an integration).
+        """
+        name = self._base_create_datasource(
+            name, project_name, description, DataSourceType.GIT, shared, integration
+        )
+        self.select_content_processing_strategy(ContentProcessingStrategy.FAQ.value)
+        if integration:
+            self.should_see_selected_integration(integration)
+        if repo_link:
+            self.fill_repo_link(repo_link)
+        if branch:
+            self.fill_branch(branch)
+        if embeddings_model:
+            self.select_embeddings_model(embeddings_model)
+        self.should_see_content_processing_strategy(ContentProcessingStrategy.FAQ.value)
         self.click_create()
         return name
 
@@ -925,23 +1003,6 @@ class CreateEditDatasourcePage(BasePage):
     def select_embeddings_model(self, value: str):
         self.embeddings_model_dropdown.click()
         self.dropdown_values(value).click()
-        return self
-
-    @step
-    def dismiss_guided_tour_if_shown(self):
-        """Dismiss the 'Guided Tour Available' dialog when it shows up.
-
-        The dialog appears unpredictably, so wait a bounded time for it; when it
-        never shows up there is nothing to dismiss.
-        """
-        try:
-            self.guided_tour_dismiss_button.wait_for(
-                state="visible", timeout=self.GUIDED_TOUR_WAIT_MS
-            )
-        except PlaywrightTimeoutError:
-            return self
-        self.guided_tour_dismiss_button.click()
-        expect(self.guided_tour_dismiss_button).to_be_hidden()
         return self
 
     @step
@@ -1237,7 +1298,23 @@ class CreateEditDatasourcePage(BasePage):
         The dropdown must be opened first: PrimeReact removes all [role='option']
         nodes from the DOM when the overlay is closed, so asserting hidden without
         opening the dropdown would trivially pass for any alias.
+
+        When no integration of the selected type is left for the form's project,
+        the form renders no dropdown, only 'Add User Integration' and 'Refresh';
+        then no option can carry the alias. The open dropdown panel has its own
+        'Add User Integration' button, so the empty state is decided by the
+        dropdown being absent, not by that button being visible.
+
+        Call after `reload_integration_settings()`: it waits for the settings response and
+        for Refresh to re-enable, so the form is no longer switching between the dropdown
+        and the empty state when this method decides which one it shows.
         """
+        expect(
+            self.integration_input.or_(self.add_integration_button).first
+        ).to_be_visible()
+        if self.integration_input.count() == 0:
+            expect(self.add_integration_button).to_be_visible()
+            return self
         self.integration_dropdown.click(force=True)
         try:
             expect(self.dropdown_values(alias)).not_to_be_visible()
@@ -1650,6 +1727,35 @@ class CreateEditDatasourcePage(BasePage):
         return self
 
     @step
+    def should_not_see_uploaded_file_by_name(self, file_name: str):
+        """No file chip with this name is listed in the form's file list."""
+        expect(self.uploaded_file_name(file_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_see_unsupported_file_rejected(self, file_name: str, toast_text: str):
+        """An error toast reports the selected file as unsupported, and no chip is added for it.
+
+        The toast comes first: it shows once the selection was filtered, so the chip check
+        after it cannot pass before the form had a chance to add the file.
+        """
+        self.toast.should_show(toast_text, ("error",), exact=True)
+        self.should_not_see_uploaded_file_by_name(file_name)
+        return self
+
+    @step
+    def should_see_upload_rejected(self, toast_text: str):
+        """An error toast whose whole text is `toast_text` reports the refused upload."""
+        self.toast.should_show(toast_text, ("error",), exact=True)
+        return self
+
+    @step
+    def should_stay_on_create_page(self):
+        """The form was not submitted: the page is still the create route."""
+        expect(self.page).to_have_url(re.compile(r"/data-sources/create(\?|$)"))
+        return self
+
+    @step
     def should_see_file_clone_form_without_files(
         self, description: str, file_name: str
     ):
@@ -1676,6 +1782,25 @@ class CreateEditDatasourcePage(BasePage):
             timeout=30000,
         ) as response_info:
             self.create_button.click()
+        return response_info.value.status
+
+    @step
+    def click_create_and_get_file_upload_status(self) -> int:
+        """Click Save on a File create form and return the status of its upload request."""
+        return self._click_and_get_file_upload_status(self.create_button, "POST")
+
+    @step
+    def click_save_and_get_file_upload_status(self) -> int:
+        """Click Save on a File edit form and return the status of its upload request."""
+        return self._click_and_get_file_upload_status(self.save_button, "PUT")
+
+    def _click_and_get_file_upload_status(self, button, method: str) -> int:
+        with self.page.expect_response(
+            lambda response: response.request.method == method
+            and re.search(r"/index/knowledge_base/file/?(\?|$)", response.url),
+            timeout=60000,
+        ) as response_info:
+            button.click()
         return response_info.value.status
 
     @step

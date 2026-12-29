@@ -25,7 +25,7 @@ import uuid
 import requests
 
 from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL
-from codemie_test_harness.tests.utils.base_utils import BaseUtils
+from codemie_test_harness.tests.utils.base_utils import BaseUtils, get_random_name
 
 
 class AuditorWriteCheckUtils(BaseUtils):
@@ -43,6 +43,9 @@ class AuditorWriteCheckUtils(BaseUtils):
             "Authorization": f"Bearer {client.token}",
             "Content-Type": "application/json",
         }
+        # Budgets a write attempt created by mistake (a regressed denial); the fixture
+        # deletes them, since only a maintainer can.
+        self.created_budget_ids: list[str] = []
 
     @staticmethod
     def _call(request_fn) -> "requests.Response":
@@ -200,9 +203,14 @@ class AuditorWriteCheckUtils(BaseUtils):
     # ── Budget write operations ────────────────────────────────────────────────
 
     def attempt_create_budget(self) -> int:
-        """POST /v1/admin/budgets — returns HTTP status code."""
+        """POST /v1/admin/budgets — returns HTTP status code.
+
+        A created budget (the denial regressed) is recorded in ``created_budget_ids`` so the
+        fixture can delete it.
+        """
+        budget_id = get_random_name()
         payload = {
-            "budget_id": f"auditor-forbidden-{uuid.uuid4().hex[:8]}",
+            "budget_id": budget_id,
             "name": "Auditor Forbidden Budget",
             "soft_budget": 10.0,
             "max_budget": 20.0,
@@ -217,6 +225,8 @@ class AuditorWriteCheckUtils(BaseUtils):
                 verify=VERIFY_SSL,
             )
         )
+        if resp.ok:
+            self.created_budget_ids.append(budget_id)
         return resp.status_code
 
     def attempt_edit_budget(self, budget_id: str) -> int:

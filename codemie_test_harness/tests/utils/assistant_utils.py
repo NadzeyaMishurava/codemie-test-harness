@@ -62,6 +62,11 @@ class _CloneAssistantRequest(AssistantCreateRequest):
 logger = logging.getLogger(__name__)
 
 
+def _ids_and_pagination(response) -> tuple:
+    body = response.json()
+    return [assistant["id"] for assistant in body["data"]], body["pagination"]
+
+
 class AssistantUtils(BaseUtils):
     def send_create_assistant_request(
         self,
@@ -86,6 +91,8 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
+        skip_integration_validation=False,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -121,6 +128,8 @@ class AssistantUtils(BaseUtils):
             if disabled_context_tools
             else None,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
+            skip_integration_validation=skip_integration_validation,
         )
 
         response = self.client.assistants.create(request)
@@ -150,6 +159,8 @@ class AssistantUtils(BaseUtils):
         effort=None,
         disabled_context_tools=None,
         headroom_config=None,
+        image_generation_model=None,
+        skip_integration_validation=False,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -182,6 +193,8 @@ class AssistantUtils(BaseUtils):
             effort=effort,
             disabled_context_tools=disabled_context_tools,
             headroom_config=headroom_config,
+            image_generation_model=image_generation_model,
+            skip_integration_validation=skip_integration_validation,
         )
 
         return wait_for_entity(
@@ -547,6 +560,70 @@ class AssistantUtils(BaseUtils):
             "per_page": 10,
         }
         return self._raw_api().get("/v1/assistants", params=params)
+
+    def list_assistants_in_scope_response(
+        self, scope: str, filters: Optional[str] = None, per_page: int = 12
+    ):
+        """Raw ``GET /v1/assistants`` response for a scope, first page.
+
+        ``filters`` is sent exactly as given (``"{}"``, ``"null"``) and left out of the query
+        when ``None``: ``assistants.list`` drops an empty filter object and cannot send
+        ``null``, so a test that compares those requests reads the route itself.
+        """
+        params = {"scope": scope, "page": 0, "per_page": per_page}
+        if filters is not None:
+            params["filters"] = filters
+        return self._raw_api().get("/v1/assistants", params=params)
+
+    def list_in_scope_with_stable_baseline(
+        self, scope: str, filters: Optional[str], attempts: int = 10
+    ):
+        """Return ``(baseline, response)`` read while the list did not change.
+
+        The baseline is the same request with an empty filter object. Other tests create and
+        delete assistants in the same scope, so the baseline is read before and after the
+        request, and all three are read again until both baselines are equal.
+        """
+        for _ in range(attempts):
+            before = self.list_assistants_in_scope_response(scope, filters="{}")
+            response = self.list_assistants_in_scope_response(scope, filters=filters)
+            after = self.list_assistants_in_scope_response(scope, filters="{}")
+            if before.status_code != 200:
+                return before, response
+            if after.status_code == 200 and _ids_and_pagination(
+                before
+            ) == _ids_and_pagination(after):
+                return before, response
+        raise TimeoutError(
+            f"The assistants of scope {scope} changed during each of {attempts} comparisons"
+        )
+
+    def ask_assistant_with_disable_cache(
+        self,
+        assistant,
+        user_prompt: str,
+        conversation_id: str,
+        disable_cache: bool,
+    ) -> str:
+        """Send one non-streaming chat turn with the request's ``disable_cache`` flag.
+
+        The SDK's ``AssistantChatRequest`` has no ``disable_cache`` field, so this posts the
+        request itself. ``user_prompt`` is sent unchanged; returns the generated text.
+        """
+        response = self._raw_api().post(
+            f"/v1/assistants/{assistant.id}/model",
+            json_data={
+                "conversation_id": conversation_id,
+                "text": user_prompt,
+                "stream": False,
+                "disable_cache": disable_cache,
+            },
+            stream=True,
+        )
+        assert response.status_code == 200, (
+            f"Chat with assistant {assistant.id} returned HTTP {response.status_code}: {response.text}"
+        )
+        return response.json()["generated"]
 
     def _raw_api(self) -> RequestHandler:
         return RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL)

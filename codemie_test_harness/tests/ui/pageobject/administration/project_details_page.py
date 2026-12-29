@@ -30,15 +30,16 @@ the project's admin).
 """
 
 import re
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 from playwright.sync_api import expect
 from reportportal_client import step
 
-from codemie_test_harness.tests.ui.pageobject.administration.project_activity_history_modal import (
-    ProjectActivityHistoryModal,
+from codemie_test_harness.tests.ui.pageobject.administration.project_audit_section import (
+    ProjectAuditSection,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.unified_project_budget_modal_page import (
+    CreateProjectBudgetModalPage,
     UnifiedProjectBudgetModalPage,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.project_models_section import (
@@ -50,6 +51,15 @@ from codemie_test_harness.tests.ui.pageobject.analytics.analytics_page import (
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
+)
+from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
+    PERSONAL_PROJECT_MESSAGE,
+)
+
+# Request of the audit events list; the metadata request has no query string and is not matched.
+ACTIVITY_EVENTS_LIST_URL = re.compile(r"/activity-events\?")
+ACTIVITY_EVENTS_METADATA_URL = re.compile(
+    r"/v1/projects/[^/]+/activity-events/metadata$"
 )
 
 
@@ -252,6 +262,21 @@ class ProjectDetailsPage(BasePage):
         """The 'Create Budget' control of the Active budgets section (button or link)."""
         return self.page.get_by_text("Create Budget", exact=True)
 
+    @property
+    def create_budget_button(self):
+        """'Create Budget' button that opens the Create Budget dialog, on the Overview tab
+        (Active budgets header) and on the Budgets tab (Project budget section).
+
+        Shown while the project has no budget. A single click opens the dialog (no menu);
+        `filter(visible=True).first` keeps the lookup to the one visible button if both tabs'
+        markup is in the DOM, so a hidden copy first in DOM order is never picked.
+        """
+        return (
+            self.page.get_by_role("button", name="Create Budget", exact=True)
+            .filter(visible=True)
+            .first
+        )
+
     # ── CLI Analytics status / Edit Project ───────────────────
     # FE source of truth (codemie-ui, branch for this feature):
     #   src/pages/settings/administration/projectsManagement/ProjectOverviewSection.tsx:72-77
@@ -271,9 +296,14 @@ class ProjectDetailsPage(BasePage):
         return self.page.get_by_role("button", name="Edit Project", exact=True)
 
     @property
-    def history_button(self):
-        """'History' button in the page header, next to 'Edit Project' (ProjectDetailsPage.tsx:321)."""
-        return self.page.get_by_role("button", name="History", exact=True)
+    def audit_tab(self):
+        """'Audit' tab in the 'Project sections' tablist (ProjectDetailsNavigation.tsx)."""
+        return self.page.get_by_role("tab", name="Audit", exact=True)
+
+    @property
+    def personal_project_audit_message(self):
+        """Text that replaces the tab content of a personal project (ProjectDetailsPage.tsx)."""
+        return self.page.get_by_text(PERSONAL_PROJECT_MESSAGE, exact=True)
 
     @property
     def ai_attribution_label(self):
@@ -317,11 +347,108 @@ class ProjectDetailsPage(BasePage):
         self.page.wait_for_load_state("networkidle", timeout=30000)
         return self
 
+    def _open_with_budgets_loaded(self, url: str, project_name: str):
+        """Open `url` and wait for the project's budgets request, requiring no budgets.
+
+        The FE has no DOM signal that budgets finished loading: 'Create Budget' renders
+        from the initial empty state, and 'View analytics' is not disabled meanwhile. So
+        the test waits for GET /v1/admin/project-budgets of this project, and fails when
+        that answer holds a budget, since the test is about a project without one.
+        """
+
+        def is_project_budgets_response(response) -> bool:
+            parsed = urlparse(response.url)
+            return (
+                response.request.method == "GET"
+                and parsed.path.endswith("/v1/admin/project-budgets")
+                and parse_qs(parsed.query).get("project_name") == [project_name]
+            )
+
+        with self.page.expect_response(
+            is_project_budgets_response, timeout=30000
+        ) as budgets_response:
+            self.page.goto(url)
+        response = budgets_response.value
+        assert response.ok, (
+            f"GET {response.url} should succeed, got HTTP {response.status}"
+        )
+        body = response.json()
+        budgets = body.get("items") if isinstance(body, dict) else None
+        assert isinstance(budgets, list), (
+            f"GET {response.url} should return an 'items' list, got {body!r}"
+        )
+        assert not budgets, (
+            f"Project '{project_name}' should have no budget, got {len(budgets)}"
+        )
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        return self
+
+    @step
+    def navigate_to_without_budget(self, project_name: str):
+        """Open a project's detail page once its budgets have loaded and are empty."""
+        return self._open_with_budgets_loaded(
+            f"{self.BASE_PATH}/{project_name}", project_name
+        )
+
+    @step
+    def navigate_to_members_without_budget(self, project_name: str):
+        """Open the Members tab once the project's budgets have loaded and are empty."""
+        return self._open_with_budgets_loaded(
+            f"{self.BASE_PATH}/{quote(project_name, safe='')}/members", project_name
+        )
+
     @step
     def navigate_to_members(self, project_name: str):
         """Navigate directly to the Members tab URL of a project."""
         self.page.goto(f"{self.BASE_PATH}/{quote(project_name, safe='')}/members")
         self.page.wait_for_load_state("networkidle", timeout=30000)
+        return self
+
+    @step
+    def navigate_to_audit(self, project_name: str) -> ProjectAuditSection:
+        """Open the Audit tab of a project directly by its URL (.../<project>/audit)."""
+        self.page.goto(f"{self.BASE_PATH}/{project_name}/audit")
+        self.page.wait_for_load_state("networkidle", timeout=30000)
+        return ProjectAuditSection(self.page)
+
+    @step
+    def open_audit_tab(self) -> ProjectAuditSection:
+        """Switch to the Audit tab (routes to .../audit) and return its page object."""
+        expect(self.audit_tab).to_be_visible(timeout=15000)
+        self.audit_tab.click()
+        expect(self.audit_tab).to_have_attribute("aria-selected", "true")
+        return ProjectAuditSection(self.page)
+
+    @step
+    def fail_event_requests(self):
+        """Abort every request of the audit events list made by the browser."""
+        self.page.route(ACTIVITY_EVENTS_LIST_URL, lambda route: route.abort())
+        return self
+
+    @step
+    def serve_recording_disabled(self):
+        """Serve the audit metadata as the backend does when activity recording is off.
+
+        Nothing changes on the platform: only this page sees the rewritten response. Call
+        before navigating.
+        """
+
+        def _rewrite(route):
+            if route.request.method != "GET":
+                route.fallback()
+                return
+            response = route.fetch()
+            body = response.json()
+            body.update(recording_enabled=False, domains=[], event_types=[])
+            route.fulfill(response=response, json=body)
+
+        self.page.route(ACTIVITY_EVENTS_METADATA_URL, _rewrite)
+        return self
+
+    @step
+    def restore_event_requests(self):
+        """Let the audit events list requests through again."""
+        self.page.unroute(ACTIVITY_EVENTS_LIST_URL)
         return self
 
     @step
@@ -394,6 +521,17 @@ class ProjectDetailsPage(BasePage):
         return analytics_page
 
     @step
+    def click_view_analytics_of_member(self, email: str) -> "AnalyticsPage":
+        """Open the member row's options and click 'View analytics'; navigates to /analytics."""
+        row = self.member_row(email)
+        expect(row).to_be_visible(timeout=15000)
+        row.get_by_role("button", name=re.compile(r"^More options")).click()
+        self.page.get_by_role("menuitem", name="View analytics").click()
+        analytics_page = AnalyticsPage(self.page)
+        expect(analytics_page.page_heading).to_be_visible(timeout=15000)
+        return analytics_page
+
+    @step
     def open_budget_config_modal(self) -> "UnifiedProjectBudgetModalPage":
         """Click Manage Budget → Edit Budget to open the UnifiedProjectBudgetModal."""
         expect(self.manage_budget_button).to_be_visible(timeout=15000)
@@ -403,6 +541,26 @@ class ProjectDetailsPage(BasePage):
         modal = UnifiedProjectBudgetModalPage(self.page)
         modal.should_be_visible()
         return modal
+
+    @step
+    def open_create_budget_modal(self) -> "CreateProjectBudgetModalPage":
+        """Click 'Create Budget' (Overview or Budgets tab) and return the opened dialog."""
+        self.should_offer_create_budget()
+        self.create_budget_button.click()
+        modal = CreateProjectBudgetModalPage(self.page)
+        modal.should_be_visible()
+        return modal
+
+    @step
+    def go_back_to_projects_list(self):
+        """Press the browser's Back button, which returns the app (without a reload) to the
+        Projects management list, and return that page."""
+        from codemie_test_harness.tests.ui.pageobject.administration.project_management_page import (
+            ProjectManagementPage,
+        )
+
+        self.page.go_back()
+        return ProjectManagementPage(self.page).should_see_create_button()
 
     @step
     def open_member_details(self, email: str):
@@ -417,6 +575,17 @@ class ProjectDetailsPage(BasePage):
         options_menu.should_list_item("Details")
         options_menu.choose_item("Details")
         return self
+
+    @step
+    def open_member_actions(self, email: str) -> OptionsMenu:
+        """On the Members tab, open the row action menu ('More options') of the member with this
+        e-mail and return the open 'Options' menu, without choosing an item."""
+        menu_button = self.member_row(email).get_by_role(
+            "button", name=re.compile(r"^More options")
+        )
+        expect(menu_button).to_be_visible(timeout=15000)
+        menu_button.click()
+        return OptionsMenu(self.page).should_be_open()
 
     # ── Assertions ────────────────────────────────────────────────────────────
 
@@ -455,6 +624,22 @@ class ProjectDetailsPage(BasePage):
         )
         expect(self.project_heading).to_have_text(project_name, timeout=15000)
         expect(self.members_tab).to_have_attribute(
+            "aria-selected", "true", timeout=15000
+        )
+        return self
+
+    @step
+    def should_be_on_budgets_tab(self, project_name: str):
+        """Verify the page is the Budgets tab of this project: the URL ends in .../budgets,
+        the heading is the project's name and the Budgets tab is selected."""
+        expect(self.page).to_have_url(
+            re.compile(
+                rf"/projects/{re.escape(quote(project_name, safe=''))}/budgets/?$"
+            ),
+            timeout=15000,
+        )
+        expect(self.project_heading).to_have_text(project_name, timeout=15000)
+        expect(self.budgets_tab).to_have_attribute(
             "aria-selected", "true", timeout=15000
         )
         return self
@@ -664,6 +849,12 @@ class ProjectDetailsPage(BasePage):
         return self
 
     @step
+    def should_offer_create_budget(self):
+        """Verify the 'Create Budget' button is shown."""
+        expect(self.create_budget_button).to_be_visible(timeout=15000)
+        return self
+
+    @step
     def should_show_cli_analytics_status(self, enabled: bool):
         """Verify Overview shows 'CLI Analytics: Enabled|Disabled'."""
         expect(self.ai_attribution_label).to_be_visible(timeout=15000)
@@ -724,28 +915,42 @@ class ProjectDetailsPage(BasePage):
         return self
 
     @step
-    def open_history(self) -> ProjectActivityHistoryModal:
-        """Click 'History' and return the activity history modal."""
-        expect(self.history_button).to_be_visible(timeout=15000)
-        self.history_button.click()
-        return ProjectActivityHistoryModal(self.page)
+    def should_have_audit_tab(self):
+        """Verify the details page rendered and offers the 'Audit' tab."""
+        expect(self.audit_tab).to_be_visible(timeout=15000)
+        return self
 
     @step
-    def should_have_history_button(self):
-        """Verify the page rendered and offers the 'History' button."""
-        expect(self.history_button).to_be_visible(timeout=15000)
+    def should_not_have_audit_tab(self):
+        """Verify the details page rendered its tabs and there is no 'Audit' tab.
+
+        The page is first proven rendered by its 'Overview' tab, so a page that has not
+        loaded yet cannot pass for one without the tab.
+        """
+        expect(self.overview_tab).to_be_visible(timeout=15000)
+        expect(self.audit_tab).to_have_count(0)
         return self
 
     @step
     def should_not_have_history_button(self):
-        """Verify the details page rendered and there is no 'History' button.
-
-        The page is first proven rendered by its own 'Owned by' field. The 'Project not
-        found' message is not accepted: it would also have no 'History' button.
-        """
+        """Verify the details page rendered and has no 'History' button: the history moved
+        to the 'Audit' tab."""
         expect(self.owned_by_label).to_be_visible(timeout=15000)
         expect(self.project_not_found_message).to_have_count(0)
-        expect(self.history_button).to_have_count(0)
+        expect(
+            self.page.get_by_role("button", name="History", exact=True)
+        ).to_have_count(0)
+        return self
+
+    @step
+    def should_show_audit_not_available_for_personal_project(self):
+        """Verify a personal project's '/audit' URL shows the not-available message and
+        no Audit tab or table."""
+        expect(self.personal_project_audit_message).to_be_visible(timeout=15000)
+        expect(self.audit_tab).to_have_count(0)
+        expect(
+            self.page.get_by_role("table", name="Project audit events")
+        ).to_have_count(0)
         return self
 
     @step

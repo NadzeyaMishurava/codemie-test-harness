@@ -398,6 +398,37 @@ def test_category_filter_lists_only_apps_carrying_a_selected_category(
 @pytest.mark.requires_capability(CAPABILITY)
 @pytest.mark.hosted_applications
 @pytest.mark.api
+def test_project_list_with_is_global_false_under_a_category_leaves_out_published_apps(
+    hosted_temp_category, hosted_owner, hosted_reader, hosted_project_factory
+):
+    # @case one-category-usage-count-across_TC_005
+    category = hosted_temp_category()
+    project = hosted_project_factory(hosted_owner, hosted_reader)
+    unpublished = hosted_owner.apps.create_app(
+        project, shared=True, categories=[category.id]
+    )
+    published = hosted_owner.apps.create_app(
+        project, shared=True, categories=[category.id]
+    )
+    hosted_owner.apps.publish(published.id, [category.id])
+
+    assert_that(
+        hosted_reader.apps.all_app_ids(
+            "project", category=[category.id], is_global=False
+        ),
+        contains_exactly(unpublished.id),
+        "is_global=false lists only the unpublished app of the category",
+    )
+    assert_that(
+        hosted_reader.apps.all_app_ids("project", category=[category.id]),
+        contains_inanyorder(unpublished.id, published.id),
+        "without is_global the project list keeps the published app",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.hosted_applications
+@pytest.mark.api
 def test_paging_under_a_category_filter_covers_each_app_once_and_refuses_a_foreign_cursor(
     hosted_owner, hosted_categories
 ):

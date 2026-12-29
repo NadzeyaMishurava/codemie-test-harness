@@ -247,3 +247,80 @@ POPUPS = [
     pytest.param(REPOSITORY_GROUP_POPUP, id="repository-group"),
     pytest.param(PERSON_POPUP, id="person"),
 ]
+
+# ── Cross-tab tests: the figures the Overview, People and How It Works views show ─────
+
+SUMMARY_WIDGET = "Summary"
+WHERE_THE_MONEY_GOES_WIDGET = "Where the Money Goes"
+WHO_PAYS_WIDGET = "Who Pays"
+CATEGORY_TABLE_LABEL = "CLI spend by category"
+THIS_ANALYSIS_WIDGET = "This Analysis"
+IDENTITY_RULES_TABLE_LABEL = "Identity rules"
+
+TILE_TOTAL = "Total Spend"
+TILE_WEB = "Web Platform"
+TILE_CLI = "CLI"
+TILE_CHARGED_BACK = "Charged Back"
+TILE_PRODUCTION = "CLI Production"
+TILE_EXPERIMENTS = "CLI Experiments"
+TILE_UNCLASSIFIED = "CLI Unclassified"
+TILE_NOT_IN_TOTAL = "Not in Total"
+
+# The legend of Where the Money Goes: Web Platform, then the CLI categories.
+SLICE_WEB = "Web Platform"
+SLICE_PRODUCTION = "Production"
+SLICE_LIKELY_PRODUCTION = "Likely production"
+SLICE_EXPERIMENTS = "Experiments"
+SLICE_UNCLASSIFIED = "Unclassified, other"
+PIE_SLICES = (
+    SLICE_WEB,
+    SLICE_PRODUCTION,
+    SLICE_LIKELY_PRODUCTION,
+    SLICE_EXPERIMENTS,
+    SLICE_UNCLASSIFIED,
+)
+
+# The legend of Who Pays; the amounts are written in whole dollars.
+PAYER_CHARGED_BACK = "Charged back"
+PAYER_SHARED = "Shared project, no budget"
+PAYER_PERSONAL = "Personal project"
+PAYER_UNCLASSIFIED = "Unclassified"
+PAYERS_SHOWN = (PAYER_CHARGED_BACK, PAYER_SHARED, PAYER_PERSONAL, PAYER_UNCLASSIFIED)
+
+# Rows of CLI Spend by Category; the experiment categories add up to the Experiments tile.
+CATEGORY_PRODUCTION = "Production"
+CATEGORY_UNCLASSIFIED = "Unclassified"
+EXPERIMENT_CATEGORIES = ("Learning", "Testing", "Experimental", "Pet Project")
+
+# The tabs the Usage Attribution figures are compared with, as their cards are labelled.
+INSIGHTS_CARD_TOTAL = "Total Money Spent"
+INSIGHTS_CARD_PLATFORM = "Platform LLM Cost"
+INSIGHTS_CARD_CLI = "CLI Cost"
+CLI_INSIGHTS_CARD_COST = "Total Cost"
+
+PEOPLE_PAGE_SIZE = 100
+# How many of the biggest spenders of the People table are compared with the Insights tab.
+TOP_SPENDERS_COMPARED = 10
+
+# Columns of the tables read as figures; a cell is found by the position of its column.
+CATEGORY_TABLE_COLUMNS = (
+    "Category",
+    "CLI Spend",
+    "% of CLI Spend",
+    "% of Total Spend",
+    "Charged Back",
+    "Shared Project, No Budget",
+    "Personal Project",
+    "Users",
+)
+IDENTITY_RULES_COLUMNS = ("Rule", "Case", "Values", "Repositories", "Spend")
+CATEGORIES = (
+    "Production",
+    "Learning",
+    "Testing",
+    "Experimental",
+    "Pet Project",
+    "Unclassified",
+)
+# A share of the pie is rounded to a tenth of a percent.
+SHARE_ROUNDING = 0.1

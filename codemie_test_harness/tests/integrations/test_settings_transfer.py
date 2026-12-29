@@ -682,7 +682,6 @@ def test_transfer_rejects_nonexistent_project(project, integration_utils, missin
 @pytest.mark.integration
 @pytest.mark.settings_transfer
 @pytest.mark.api
-@pytest.mark.not_for_parallel_run
 @pytest.mark.parametrize("role, expected_status", transfer_role_test_data)
 @pytest.mark.oss_standalone
 def test_transfer_requires_admin_or_maintainer_role(

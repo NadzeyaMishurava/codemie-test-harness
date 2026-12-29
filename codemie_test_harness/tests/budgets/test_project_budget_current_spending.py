@@ -13,71 +13,20 @@
 # limitations under the License.
 
 import logging
-import secrets
-from time import sleep
 
 import pytest
 from hamcrest import assert_that, close_to, greater_than, not_none
 
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.test_data.budget_test_data import (
     budget_chat_prompt,
-    BUDGET_CACHE_DELAY,
     CLI_CLIENT_HEADER,
     CLI_PROJECT_HEADER,
     PREMIUM_MODEL,
-    project_key_alias,
 )
 
 logger = logging.getLogger(__name__)
 
 _SPENDING_PROPAGATION_WAIT = 600
-
-
-@pytest.fixture(scope="function")
-def two_user_project_with_platform_budget(
-    user1_client,
-    user2_client,
-    admin_project_utils,
-    project_budget_groups,
-    lite_llm_budget_utils,
-):
-    uid = secrets.token_hex(4)
-    project_name = f"autotest-project-{uid}"
-    user1_project_utils = ProjectUtils(user1_client)
-    user1_id = user1_client.users.about_me().user_id
-    user2_id = user2_client.users.about_me().user_id
-    alias = project_key_alias(project_name, "platform")
-
-    user1_project_utils.create_project(
-        name=project_name, description="Autotest 2-user spending project"
-    )
-    user1_project_utils.enable_member_budget_tracking(project_name)
-    user1_project_utils.assign_user_to_project(
-        project_name, user2_id, is_project_admin=False
-    )
-    budget = project_budget_groups.create(
-        project_name, name_prefix="autotest-2usr-platform"
-    )
-    sleep(BUDGET_CACHE_DELAY)
-
-    yield project_name, budget.budget_ids["platform"], alias, user1_id, user2_id
-
-    try:
-        project_budget_groups.delete(budget)
-    except Exception as e:
-        logger.warning(f"Failed to delete budget group {budget.group_id}: {e}")
-    for category in ("platform", "cli", "premium_models"):
-        try:
-            lite_llm_budget_utils.delete_key_by_alias(
-                project_key_alias(project_name, category)
-            )
-        except Exception as e:
-            logger.warning(
-                f"Failed to delete LiteLLM key for project {project_name} "
-                f"category {category}: {e}"
-            )
-    admin_project_utils.delete_project_cascade(project_name)
 
 
 @pytest.mark.budget

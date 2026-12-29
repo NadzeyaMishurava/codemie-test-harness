@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -27,7 +28,7 @@ from typing import List, Optional
 
 import pytest
 from filelock import FileLock, Timeout
-from hamcrest import assert_that, equal_to, has_item, not_none
+from hamcrest import assert_that, equal_to, has_item, is_not, not_none
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.assistant import (
     ToolKitDetails,
@@ -37,6 +38,7 @@ from codemie_sdk.models.assistant import (
     ToolPermissionsConfig,
 )
 from codemie_sdk.models.datasource import DataSource
+from codemie_sdk.models.llm import ModelStatus
 from codemie_sdk.models.mcp_config import MCPConfigUpdateRequest
 from codemie_sdk.models.integration import (
     IntegrationType,
@@ -47,6 +49,9 @@ from codemie_sdk.models.integration import (
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode, Workflow
 from codemie_test_harness import capability_gate
 from codemie_test_harness.tests.utils.categories_utils import CategoriesUtils
+from codemie_test_harness.tests.utils.category_usage_utils import (
+    CategoryUsageSeeder,
+)
 from requests import HTTPError
 
 from codemie_test_harness.tests import (
@@ -55,6 +60,17 @@ from codemie_test_harness.tests import (
     TEST_USER,
     VERIFY_SSL,
     autotest_entity_prefix,
+)
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    ERROR_STATUS,
+    empty_answer_retry,
+    empty_message_history,
+    failed_attachment_only_turn_history,
+    failed_earlier_turn_history,
+    failed_turn_after_success_history,
+    failed_turn_history,
+    failed_variant_after_answer_history,
+    failed_variant_before_answer_history,
 )
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
@@ -72,6 +88,9 @@ from codemie_test_harness.tests.test_data.fixture_generator import (
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
 )
+from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
+    scheduler_credential_values,
+)
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
 from codemie_test_harness.tests.utils.admin_project_budget_utils import (
@@ -80,6 +99,9 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 from codemie_test_harness.tests.utils.admin_utils import AdminUtils
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_for_entity
+from codemie_test_harness.tests.test_data.projects_test_data import (
+    get_project_create_data,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
@@ -125,9 +147,11 @@ from codemie_test_harness.tests.utils.hosted_application_utils import (
 from codemie_test_harness.tests.utils.hosted_sharing_utils import HostedPeople
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
+from codemie_test_harness.tests.utils.jira_attachment_utils import temporary_issue
 from codemie_test_harness.tests.utils.jira_seed import (
     SeedIssue,
     resolve_seeded,
@@ -136,6 +160,11 @@ from codemie_test_harness.tests.utils.jira_seed import (
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
 from codemie_test_harness.tests.utils.llm_model_status_utils import (
     LlmModelStatusUtils,
+)
+from codemie_test_harness.tests.utils.lite_llm_model_utils import (
+    LiteLLMModelUtils,
+    add_disposable_model,
+    remove_disposable_model,
 )
 from codemie_test_harness.tests.utils.cloud_seed import (
     SeedAwsBucket,
@@ -174,6 +203,7 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
     user_email,
 )
+from codemie_test_harness.tests.utils.isolated_user import isolated_user_session
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
     CORE_GATE_MINIMUM,
@@ -201,6 +231,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_auditor_without_admin_roles,
     assert_principal_is,
     assert_stored_roles,
+    delete_projects_strict,
     wait_until_auditor_effective,
 )
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
@@ -215,6 +246,10 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.webhook_utils import WebhookUtils
 from codemie_test_harness.tests.utils.vendor_runtime_utils import VendorRuntimeUtils
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
+from codemie_test_harness.tests.utils.workspace_script_utils import (
+    parse_file_token,
+    upload_text_file,
+)
 from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     AssistantModel,
@@ -353,44 +388,27 @@ def _fetch_capabilities() -> dict[str, bool]:
     }
 
 
+RETIRED_PARALLEL_MARKER = "not_for_parallel_run"
+
+
 def pytest_collection_modifyitems(config, items):
-    """Pytest hook that modifies collected test items before execution.
+    """Fail the run if any test still carries the retired not_for_parallel_run marker.
 
-    When running in parallel mode (pytest-xdist with -n flag), this hook
-    automatically deselects tests marked with 'not_for_parallel_run'.
-
-    This ensures that:
-    1. Parallel runs (-n X) exclude sequential-only tests automatically
-    2. Sequential runs include all tests
-    3. Users don't need to manually add marker filters
+    Every test runs under -n: a test that changes shared state gets its own users and
+    projects (isolated_user, platform_user, project) or shares one worker with the tests
+    that touch that state (xdist_group with --dist=loadgroup).
     """
-    # Check if pytest-xdist is active (parallel execution)
-    is_xdist_worker = hasattr(config, "workerinput")  # Running as xdist worker
-    is_xdist_controller = config.getoption("numprocesses", default=None)  # -n flag used
-
-    # If running in parallel mode (either as controller or worker)
-    if is_xdist_controller or is_xdist_worker:
-        # Filter out tests marked with 'not_for_parallel_run'
-        deselected = []
-        remaining = []
-
-        for item in items:
-            # Check if test has the 'not_for_parallel_run' marker
-            if item.get_closest_marker("not_for_parallel_run"):
-                deselected.append(item)
-            else:
-                remaining.append(item)
-
-        if deselected:
-            config.hook.pytest_deselected(items=deselected)
-            items[:] = remaining
-
-            # Log the deselection (only on controller, not workers)
-            if is_xdist_controller and not is_xdist_worker:
-                logger.info(
-                    f"Parallel mode detected: Automatically excluded {len(deselected)} "
-                    f"tests marked with 'not_for_parallel_run'"
-                )
+    marked = [
+        item.nodeid
+        for item in items
+        if item.get_closest_marker(RETIRED_PARALLEL_MARKER)
+    ]
+    if marked:
+        raise pytest.UsageError(
+            f"@pytest.mark.{RETIRED_PARALLEL_MARKER} is retired; isolate the test with "
+            "isolated_user or fresh users/projects, or group it with xdist_group. Marked: "
+            + ", ".join(marked)
+        )
 
 
 @pytest.fixture(scope="session")
@@ -559,6 +577,12 @@ def datasource_utils(client):
     return DataSourceUtils(client)
 
 
+@pytest.fixture(scope="session")
+def scheduler_utils(client):
+    """Scheduler and scheduler-run helpers of the harness account."""
+    return SchedulerUtils(client)
+
+
 @pytest.fixture
 def created_datasources(datasource_utils):
     """List collecting datasources a test creates in its body; deleted after the test, also when it fails."""
@@ -684,9 +708,19 @@ def catalog_mcp_config(client):
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True, url=CATALOG_TEST_SERVER_URL):
+    def _create(
+        name=None,
+        is_public=True,
+        is_active=True,
+        url=CATALOG_TEST_SERVER_URL,
+        server_config=None,
+    ):
+        # server_config (an MCPServerConfigData) replaces the url-only config, e.g. a
+        # stdio server from catalog_stdio_config().
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public, url=url)
+            catalog_entry_create_request(
+                name=name, is_public=is_public, url=url, config=server_config
+            )
         )
         created.append(config)
         # Create stores is_public=True whatever the request says; update applies it.
@@ -1036,15 +1070,34 @@ def hosted_temp_category(categories_utils):
             logger.warning(f"Failed to delete category {category_id}: {error}")
 
 
+@pytest.fixture
+def category_usage(
+    categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+):
+    """Categories created for the test and the items that use them; see ``CategoryUsageSeeder``.
+
+    After the test the items are unpublished and deleted, then the categories. Category creation
+    and deletion need an administrator, which the session client is; hosted apps belong to a
+    fresh plain user from ``hosted_people``, removed after this fixture's cleanup.
+    """
+    seeder = CategoryUsageSeeder(
+        categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+    )
+    yield seeder
+    seeder.cleanup()
+
+
 # Role fixtures. Each yields a LoggedInUser (email, password, user_id, client) of a fresh
 # user, created through keycloak_utils (local IdP or Keycloak, by domain) and deleted after
 # the test. A test that needs two users of one role takes the second_* fixture as well.
 
 
 @pytest.fixture
-def platform_user(keycloak_utils):
+def platform_user(keycloak_utils, user_utils):
     """User with no platform role and no project beyond their own personal project."""
-    with new_logged_in_user(keycloak_utils, user_email("member"), admin=False) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+    ) as user:
         yield user
 
 
@@ -1078,7 +1131,8 @@ def maintainer_user(keycloak_utils, user_utils):
 def auditor_user(keycloak_utils, user_utils):
     """User with the auditor flag only, shared within a module (and xdist worker).
 
-    Read/denial-only, so one per module avoids creating a user per parametrized case.
+    Used for read and denial checks; a test may assign it to its own project and remove it
+    again. One per module avoids creating a user per parametrized case.
     """
     with new_logged_in_user(
         keycloak_utils, user_email("cliauditor"), admin=False
@@ -1118,6 +1172,29 @@ def scoped_integrations():
     factory = ScopedIntegrationFactory()
     yield factory
     factory.delete_all()
+
+
+@pytest.fixture
+def personal_scheduler(integration_utils, scoped_integrations):
+    """Factory: a USER scheduler of the harness account in the default project.
+
+    It shows in the Schedulers list, at All and User scope, and is deleted after the test.
+    The arguments are those of ``scheduler_credential_values``.
+    """
+
+    def _create(resource_type, resource_id, prompt=None, **credentials):
+        return scoped_integrations.create(
+            integration_utils,
+            IntegrationType.USER,
+            PROJECT,
+            get_random_name(),
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=scheduler_credential_values(
+                resource_type, resource_id, prompt, **credentials
+            ),
+        )
+
+    return _create
 
 
 @pytest.fixture
@@ -1273,12 +1350,15 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """
     uid = secrets.token_hex(4)
     with new_logged_in_user(
-        keycloak_utils, f"autotest_orphan_{uid}@email.com", admin=False
+        keycloak_utils,
+        f"autotest_orphan_{uid}@email.com",
+        admin=False,
+        test_budgets=False,
     ) as user:
         try:
             user_utils.update_admin_user(user.user_id, is_maintainer=True)
             UserUtils(user.client).wait_until_user_management_effective()
-            budget_id = f"autotest-orphan-{uid}"
+            budget_id = get_random_name()
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
             manual_budgets.track(budget_id)
         finally:
@@ -1349,41 +1429,68 @@ def unrelated_client(keycloak_utils):
         yield user.client
 
 
-def _module_user_client(keycloak_utils, user_utils, label, **role):
+def _module_user_client(
+    keycloak_utils, user_utils, admin_utils, project_utils, label, **role
+):
     """Generator body of the module-scoped sender fixtures: optional global role, deleted at the end."""
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
             user_utils.update_admin_user(user.user_id, **role)
-            UserUtils(user.client).wait_until_user_management_effective()
+            UserUtils(user.client).wait_until_user_management_effective(
+                changed_at=time.monotonic()
+            )
+            # The probe patches a project of its own, never one that already exists on the stand.
+            probe = get_project_create_data()["name"]
+            admin_utils.create_project(probe)
+            try:
+                ProjectUtils(user.client).wait_until_cli_analytics_setting_writable(
+                    probe
+                )
+            finally:
+                delete_projects_strict(project_utils, [probe])
         yield user.client
 
 
 @pytest.fixture(scope="module")
-def gate_admin_client(keycloak_utils, user_utils):
+def gate_admin_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped global admin (ingest senders must outlive a single test)."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gateadmin", is_admin=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gateadmin",
+        is_admin=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_maintainer_client(keycloak_utils, user_utils):
+def gate_maintainer_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped user with the maintainer flag only."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gatemaint", is_maintainer=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gatemaint",
+        is_maintainer=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_member_client(keycloak_utils, user_utils):
+def gate_member_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user (MB); gate_projects makes it a member of p_on and p_off."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gatemember")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gatemember"
+    )
 
 
 @pytest.fixture(scope="module")
-def gate_outsider_client(keycloak_utils, user_utils):
+def gate_outsider_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user with no membership in any gate project (NR)."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gateoutsider")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gateoutsider"
+    )
 
 
 @pytest.fixture
@@ -1413,9 +1520,201 @@ def verified_auditor_client(auditor_user):
     return client
 
 
+@pytest.fixture(scope="module")
+def isolated_user(keycloak_utils, user_utils, project_utils):
+    """A fresh platform admin who created two projects of its own (tests/utils/isolated_user.py).
+
+    For tests that act as a user and change or read that user's own state: chats, workflow
+    runs, "delete all my conversations", per-user analytics totals. Shared by the tests of one
+    module on one xdist worker; each worker that runs the module creates its own user. Grants
+    a platform role through the harness account, so a test that takes it is never
+    prod_regression.
+    """
+    with isolated_user_session(keycloak_utils, user_utils, project_utils) as user:
+        yield user
+
+
+@pytest.fixture
+def isolated_assistant(isolated_user, default_llm):
+    """Factory: an assistant of isolated_user; every one is deleted after the test.
+
+    Takes the keyword arguments of AssistantUtils.create_assistant. The model defaults to
+    default_llm and the project to isolated_user.project_a.
+    """
+    created = []
+
+    def _create(**kwargs):
+        kwargs.setdefault("llm_model_type", default_llm.base_name)
+        kwargs.setdefault("project_name", isolated_user.project_a)
+        created_assistant = isolated_user.assistant_utils.create_assistant(**kwargs)
+        created.append(created_assistant)
+        return created_assistant
+
+    yield _create
+    for created_assistant in created:
+        try:
+            isolated_user.assistant_utils.delete_assistant(created_assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
+
+
+@pytest.fixture
+def isolated_conversation(isolated_user):
+    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every one is deleted
+    after the test.
+
+    Take it after ``isolated_assistant`` so the conversation is deleted before its assistant.
+    """
+    created = []
+
+    def _create(assistant_id: str) -> str:
+        conversation_id = isolated_user.conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            isolated_user.conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
+
+
+@pytest.fixture
+def isolated_integration(isolated_user):
+    """Factory: an integration of isolated_user; every one is deleted after the test.
+
+    Takes the arguments of general_integration. The project defaults to
+    isolated_user.project_a. A test may delete an integration itself; its teardown then
+    ignores the 404.
+    """
+    created = []
+
+    def _create(
+        integration_type: IntegrationType,
+        credential_type: CredentialTypes,
+        credential_values: List[CredentialValues],
+        integration_alias: str = None,
+        project_name: str = None,
+        is_global: bool = False,
+    ):
+        integration = isolated_user.integration_utils.create_integration(
+            setting_type=integration_type,
+            credential_type=credential_type,
+            credential_values=credential_values,
+            integration_alias=integration_alias,
+            project_name=project_name or isolated_user.project_a,
+            is_global=is_global,
+        )
+        created.append(integration)
+        return integration
+
+    yield _create
+    for integration in created:
+        try:
+            isolated_user.integration_utils.delete_integration_if_exists(integration)
+        except Exception as e:
+            logger.warning(f"Failed to delete integration {integration.id}: {e}")
+
+
+@pytest.fixture
+def isolated_datasources(isolated_user):
+    """List collecting datasources isolated_user creates in a test body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        isolated_user.datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
+def isolated_tool_assistant(isolated_assistant):
+    """Factory: an assistant of isolated_user with one tool.
+
+    The tool resolves its integration in the platform's default order (user, global,
+    project), which the default-integration tests check, unless settings pins one on the
+    toolkit and the tool. context is one Context or a list of them, for example
+    code_context(datasource); a list gives the assistant several data sources, in that
+    order. The project defaults to isolated_user.project_a.
+
+    Create the integration the tool resolves BEFORE calling the factory: the platform
+    refuses to create a tool assistant whose integration does not resolve yet (it answers
+    without an assistant_id and create_assistant then times out).
+    """
+
+    def _create(toolkit, tool_name, context=None, project_name=None, settings=None):
+        if not context:
+            contexts = []
+        elif isinstance(context, (list, tuple)):
+            contexts = list(context)
+        else:
+            contexts = [context]
+        kwargs = {
+            "toolkits": [
+                ToolKitDetails(
+                    toolkit=toolkit,
+                    tools=[ToolDetails(name=tool_name, settings=settings)],
+                    settings=settings,
+                )
+            ],
+            "context": contexts,
+            "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
+        }
+        if project_name:
+            kwargs["project_name"] = project_name
+        return isolated_assistant(**kwargs)
+
+    return _create
+
+
+@pytest.fixture
+def isolated_workflow(isolated_user):
+    """Factory: a one-state workflow of isolated_user, the counterpart of workflow.
+
+    Created in isolated_user.project_a unless project_name is given; every workflow is
+    deleted after the test.
+    """
+    created_workflows = []
+    yield _sequential_workflow_factory(
+        isolated_user.workflow_utils, created_workflows, isolated_user.project_a
+    )
+    _delete_workflows(isolated_user.workflow_utils, created_workflows)
+
+
+@pytest.fixture
+def isolated_workflow_with_virtual_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_virtual_assistant as isolated_user, in its project_a by default.
+
+    A tool-bearing assistant needs its integration to exist first (request the
+    isolated_integration fixture before creating the workflow), otherwise the stand
+    returns no assistant id and creation times out.
+    """
+    return _virtual_assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_assistant(isolated_workflow, default_llm):
+    """Factory: workflow_with_assistant as isolated_user, in its project_a by default."""
+    return _assistant_workflow_factory(isolated_workflow, default_llm)
+
+
+@pytest.fixture
+def isolated_workflow_with_tool(isolated_workflow):
+    """Factory: workflow_with_tool as isolated_user, in its project_a by default."""
+    return _tool_workflow_factory(isolated_workflow)
+
+
 @pytest.fixture(scope="session")
 def cost_center_utils(client):
     return CostCenterUtils(client)
+
+
+@pytest.fixture(scope="session")
+def cost_center_creator(client):
+    """The harness account's profile: it creates the cost centers and projects of a test, so
+    its `user_id` is their `created_by` and its display name is their `created_by_name`."""
+    return client.users.about_me()
 
 
 @pytest.fixture(scope="function")
@@ -1521,6 +1820,86 @@ def status_test_models(llm_model_status_utils, regular_client):
     llm_model_status_utils.restore_statuses([(m.base_name, m.status) for m in models])
 
 
+@pytest.fixture(scope="session")
+def lite_llm_model_utils():
+    """LiteLLM admin helper that adds and deletes disposable models."""
+    return LiteLLMModelUtils()
+
+
+@pytest.fixture
+def disposable_chat_model(llm_model_status_utils, lite_llm_model_utils):
+    """A throwaway chat model added to LiteLLM and loaded into CodeMie as Enabled.
+
+    Named ``retire-test-<hex>`` and labelled ``Retire Test <hex>`` (no "(Autotest)"
+    suffix, so no status test picks it). It has no real backend: never chat with it.
+    Deleted from LiteLLM on teardown, whatever status the test left it in.
+    """
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
+    yield model
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture
+def disposable_model_factory(llm_model_status_utils, lite_llm_model_utils):
+    """Factory: add a throwaway model of a type ("chat", "embedding", "audio_transcription").
+
+    Each call adds a new randomly named model to LiteLLM and waits until CodeMie lists
+    it as Enabled. `supports_image_generation=True` marks it as an image generation
+    model (LiteLLM `model_info.supports_image_generation`). No real backend: never call
+    the model. Every model is deleted from LiteLLM on teardown (best effort), whatever
+    status the test left it in.
+    """
+    created = []
+
+    def _create(model_type: str = "chat", supports_image_generation: bool = False):
+        model = add_disposable_model(
+            lite_llm_model_utils,
+            llm_model_status_utils,
+            model_type,
+            supports_image_generation,
+        )
+        created.append(model)
+        return model
+
+    yield _create
+    for model in created:
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture(scope="session")
+def retired_seed_model(llm_model_status_utils, lite_llm_model_utils):
+    """A Retired chat model the tests may read: the admin list entry of a disposable model.
+
+    Retiring is irreversible, so no model the stand keeps is retired: a disposable
+    model is added to LiteLLM, set to Deprecated and retired to an Enabled "(Autotest)"
+    model (it has no assets, so nothing moves). One per worker; deleted from LiteLLM on
+    teardown. Tests only read it.
+    """
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
+    try:
+        targets = llm_model_status_utils.pick_autotest_models(1)
+        if not targets:
+            pytest.skip('No Enabled "(Autotest)" chat model on this stand')
+        llm_model_status_utils.apply_status(model.base_name, ModelStatus.DEPRECATED)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.DEPRECATED
+        )
+        llm_model_status_utils.retire_model(model.base_name, targets[0].base_name)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.RETIRED
+        )
+        seed = next(
+            entry
+            for entry in llm_model_status_utils.list_statuses()
+            if entry.base_name == model.base_name
+        )
+    except BaseException:
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+        raise
+    yield seed
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
 @pytest.fixture
 def saved_global_default(llm_model_status_utils):
     """The saved global default model (None when there is none); put back on teardown."""
@@ -1532,6 +1911,155 @@ def saved_global_default(llm_model_status_utils):
 @pytest.fixture(scope="session")
 def conversation_utils(client):
     return ConversationUtils(client)
+
+
+def _assert_seeded_turn_status(conversation_utils, conversation_id, history):
+    """Read the conversation back and check the seeded failed turn is stored as failed:
+    for each Assistant item seeded with ``ERROR_STATUS`` the turn holds a stored Assistant
+    item that carries it (a turn may hold several variants), and no User item carries it."""
+    stored = conversation_utils.get_conversation_by_id(conversation_id).history
+    stored_statuses = {}
+    for item in stored:
+        stored_statuses.setdefault((item.role, item.historyIndex), []).append(
+            item.status
+        )
+    for seeded in history:
+        statuses = stored_statuses[(seeded.role, seeded.historyIndex)]
+        if seeded.role == "Assistant" and seeded.status == ERROR_STATUS:
+            assert_that(
+                statuses,
+                has_item(ERROR_STATUS),
+                f"seeded Assistant turn {seeded.historyIndex} must be stored as failed",
+            )
+        elif seeded.role == "User":
+            assert_that(
+                statuses,
+                is_not(has_item(ERROR_STATUS)),
+                f"User item {seeded.historyIndex} must not be stored as failed",
+            )
+
+
+@pytest.fixture
+def seed_conversation_history(assistant, conversation_utils):
+    """Factory ``(history_builder) -> (assistant, conversation id, texts)``: a new
+    conversation whose stored history is ``history_builder(texts)``, written through the
+    history upsert (no LLM call), plus the assistant it belongs to.
+
+    A history that holds a turn with status ``error`` is read back after the upsert, and
+    the seed fails when that turn is not stored as failed.
+    The assistant is created once, on the first call, and every conversation seeded in the
+    same test belongs to it: the ``assistant`` factory deletes only the last assistant it
+    created, so one per call would leak the earlier ones.
+    Each conversation is deleted after the test, also when it fails.
+    """
+    created_ids = []
+    seeded_assistant = []
+
+    def _seed(history_builder):
+        if not seeded_assistant:
+            seeded_assistant.append(assistant())
+        assistant_obj = seeded_assistant[0]
+        texts = empty_answer_retry()
+        conversation_id = f"test_conv_{get_random_name()}"
+        created_ids.append(conversation_id)
+        history = history_builder(texts)
+        conversation_utils.upsert_history(
+            conversation_id, history, assistant_id=assistant_obj.id
+        )
+        if any(item.status == ERROR_STATUS for item in history):
+            _assert_seeded_turn_status(conversation_utils, conversation_id, history)
+        return assistant_obj, conversation_id, texts
+
+    yield _seed
+
+    for conversation_id in created_ids:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
+            )
+
+
+@pytest.fixture
+def failed_empty_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn failed with an empty answer, plus the assistant.
+
+    The turn is written through the history upsert (no LLM call): a User message and an
+    Assistant message with the empty-answer text and status ``error``, both at history
+    index 0. The conversation is deleted after the test, also when it fails.
+    """
+    return seed_conversation_history(failed_turn_history)
+
+
+@pytest.fixture
+def failed_turn_after_success_conversation(seed_conversation_history):
+    """A conversation with a successful turn at history index 0 and a failed empty-answer
+    turn (status ``error``) at index 1, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``; the earlier turn's texts are in the third item."""
+    return seed_conversation_history(failed_turn_after_success_history)
+
+
+@pytest.fixture
+def failed_earlier_turn_conversation(seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and a failed
+    empty-answer turn (status ``error``) at index 1 between them, plus the assistant. Same
+    shape as ``failed_empty_answer_conversation``; the later turn's texts are
+    ``later_question`` and ``later_answer``."""
+    return seed_conversation_history(failed_earlier_turn_history)
+
+
+@pytest.fixture
+def failed_variant_after_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    the answer ``earlier_answer``, then a failed empty-answer variant (status ``error``),
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_after_answer_history)
+
+
+@pytest.fixture
+def failed_variant_before_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    a failed empty-answer variant (status ``error``), then the answer ``earlier_answer``,
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_before_answer_history)
+
+
+# Fixed so every run overwrites one stored file: uploads cannot be deleted.
+RETRY_ATTACHMENT_FILE_NAME = "autotest-retry-attachment.txt"
+
+
+@pytest.fixture
+def failed_attachment_only_turn_conversation(client, seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and, between them,
+    a failed empty-answer turn whose question is an uploaded text file and no text, plus
+    the assistant and the file's name: ``(assistant, conversation id, texts, file name)``.
+
+    The backend has no delete route for uploaded files, so the file cannot be cleaned up.
+    It is uploaded under one fixed name, ``RETRY_ATTACHMENT_FILE_NAME``: the file
+    reference encodes the owner and the name, so every run overwrites the same stored
+    file and each test user keeps exactly one. The conversation is deleted after the
+    test, also when it fails.
+    """
+    file_reference = upload_text_file(
+        client, RETRY_ATTACHMENT_FILE_NAME, "attachment for a retried turn"
+    )
+    # The name the chat shows on the file chip is the one the reference carries.
+    _mime_type, _owner, file_name = parse_file_token(file_reference)
+    assistant_obj, conversation_id, texts = seed_conversation_history(
+        lambda seeded_texts: failed_attachment_only_turn_history(
+            seeded_texts, file_reference
+        )
+    )
+    return assistant_obj, conversation_id, texts, file_name
+
+
+@pytest.fixture
+def empty_message_conversation(seed_conversation_history):
+    """A conversation whose only turn has an Assistant message that is an empty string
+    and no stored status, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(empty_message_history)
 
 
 @pytest.fixture(scope="session")
@@ -1591,6 +2119,24 @@ def gitlab_integration(
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture(scope="session")
+def gitlab_repo_link():
+    """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def github_repo_link():
+    """URL of the GitHub test repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITHUB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def gitlab_server_url():
+    """Scheme and host of the GitLab server the `gitlab_integration` points at, without a trailing slash."""
+    return CredentialsManager.get_parameter("GITLAB_URL").rstrip("/")
 
 
 @pytest.fixture(scope="session")
@@ -1957,6 +2503,13 @@ def jira_integration(integration_utils, jira_seed_issue):
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture
+def jira_issue():
+    """A fresh Jira issue, deleted after the test."""
+    with temporary_issue() as issue:
+        yield issue
 
 
 @pytest.fixture(scope="function")
@@ -2604,9 +3157,15 @@ def ownership_project(project, project_utils):
         logger.warning(f"Failed to restore ownership of project {created.name}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow(workflow_utils):
-    created_workflows: list[Workflow] = []
+def _sequential_workflow_factory(
+    workflow_utils, created_workflows, default_project_name=None
+):
+    """Factory creating a one-state SEQUENTIAL workflow through workflow_utils.
+
+    Every workflow it creates is appended to created_workflows, for the calling fixture's
+    teardown (_delete_workflows). project_name falls back to default_project_name; None
+    leaves the choice to WorkflowUtils.
+    """
 
     def _create_workflow(
         workflow_name=None,
@@ -2638,14 +3197,17 @@ def workflow(workflow_utils):
             description=description,
             shared=True,
             workflow_yaml=yaml_content,
-            project_name=project_name,
+            project_name=project_name or default_project_name,
         )
         created_workflows.append(created_workflow)
         return created_workflow
 
-    yield _create_workflow
-    # A test may create several workflows and every one is deleted; a failure (a test may
-    # have deleted one itself) is logged so it cannot skip the cleanup of the others.
+    return _create_workflow
+
+
+def _delete_workflows(workflow_utils, created_workflows):
+    """Delete every workflow of the list; a failure (a test may have deleted one itself) is
+    logged so it cannot skip the cleanup of the others."""
     for created_workflow in created_workflows:
         try:
             workflow_utils.delete_workflow(created_workflow)
@@ -2653,9 +3215,8 @@ def workflow(workflow_utils):
             logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
-@pytest.fixture(scope="function")
-def workflow_with_virtual_assistant(workflow, default_llm):
-    """Create workflow with virtual assistant"""
+def _virtual_assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an inline (virtual) assistant."""
 
     def _create_workflow(
         assistant_and_state_name,
@@ -2701,7 +3262,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
             task=task,
         )
 
-        return workflow(
+        return create_workflow(
             assistant_model=assistant,
             state_model=state,
             project_name=project_name,
@@ -2711,9 +3272,8 @@ def workflow_with_virtual_assistant(workflow, default_llm):
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_assistant(workflow, default_llm):
-    """Create workflow with specific assistant id"""
+def _assistant_workflow_factory(create_workflow, default_llm):
+    """Factory: a one-state workflow whose state runs an existing assistant."""
 
     def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
@@ -2727,7 +3287,7 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(
+        return create_workflow(
             assistant_model=assistant_model,
             state_model=state_model,
             project_name=project_name,
@@ -2736,9 +3296,8 @@ def workflow_with_assistant(workflow, default_llm):
     return _create_workflow
 
 
-@pytest.fixture(scope="function")
-def workflow_with_tool(workflow):
-    """Create workflow with tool"""
+def _tool_workflow_factory(create_workflow):
+    """Factory: a one-state workflow whose state calls one tool directly."""
 
     def _create_workflow(
         tool_and_state_name,
@@ -2747,6 +3306,7 @@ def workflow_with_tool(workflow):
         integration=None,
         datasource_ids=None,
         project_name=None,
+        pass_user_input=None,
     ):
         state_model = StateModel(id=tool_and_state_name, tool_id=tool_and_state_name)
 
@@ -2756,13 +3316,39 @@ def workflow_with_tool(workflow):
             integration_alias=integration.alias if integration else None,
             tool_args=tool_args,
             datasource_ids=datasource_ids,
+            pass_user_input=pass_user_input,
         )
 
-        return workflow(
+        return create_workflow(
             tool_model=tool_model, state_model=state_model, project_name=project_name
         )
 
     return _create_workflow
+
+
+@pytest.fixture(scope="function")
+def workflow(workflow_utils):
+    created_workflows: list[Workflow] = []
+    yield _sequential_workflow_factory(workflow_utils, created_workflows)
+    _delete_workflows(workflow_utils, created_workflows)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_virtual_assistant(workflow, default_llm):
+    """Create workflow with virtual assistant"""
+    return _virtual_assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_assistant(workflow, default_llm):
+    """Create workflow with specific assistant id"""
+    return _assistant_workflow_factory(workflow, default_llm)
+
+
+@pytest.fixture(scope="function")
+def workflow_with_tool(workflow):
+    """Create workflow with tool"""
+    return _tool_workflow_factory(workflow)
 
 
 @pytest.fixture(scope="function")
@@ -2833,13 +3419,26 @@ def xwiki_basic_datasource(datasource_utils, xwiki_basic_integration, xwiki_seed
 
 @pytest.fixture(scope="function")
 def ado_work_items_datasource(datasource_utils, ado_integration, ado_seed):
-    """Create an Azure DevOps Work Items datasource for testing."""
+    """Azure DevOps Work Items datasource over the seed work items only."""
     datasource = datasource_utils.create_azure_devops_work_items_datasource(
-        setting_id=ado_integration.id
+        setting_id=ado_integration.id,
+        wiql_query=ado_seed.work_items_wiql(),
     )
     yield datasource
     if datasource:
         datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture(scope="function")
+def git_faq_datasource(datasource_utils, gitlab_integration):
+    """Indexed Git FAQ datasource on the GitLab test project, deleted in teardown."""
+    datasource = datasource_utils.create_git_faq_datasource(
+        link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        setting_id=gitlab_integration.id,
+    )
+    yield datasource
+    datasource_utils.safe_delete_datasource(datasource)
 
 
 @pytest.fixture(scope="session")
@@ -3044,7 +3643,7 @@ def pytest_sessionfinish(session):
     missed. Every call is independently wrapped so one failure doesn't
     block the rest.
 
-    Assistants/datasources/workflows/integrations/projects are all scoped
+    Assistants/datasources/workflows/integrations/projects/MCP configs/budgets are all scoped
     to entities whose name contains THIS session's own random prefix
     (autotest_entity_prefix), so they can never touch another
     concurrently-running session's in-progress data — the project sweep
@@ -3142,6 +3741,12 @@ def pytest_sessionfinish(session):
 
     if has_full_platform:
         try:
+            # After the asset and project sweeps: a config an asset still links answers 409.
+            cleanup_utils.delete_mcp_configs(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up MCP configs: {e}")
+
+        try:
             cleanup_utils.delete_providers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup providers: {e}")
@@ -3150,6 +3755,11 @@ def pytest_sessionfinish(session):
             cleanup_utils.delete_cost_centers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup cost centers: {e}")
+
+        try:
+            cleanup_utils.delete_test_budgets(client, prefix=prefix)
+        except Exception as e:
+            logger.error(f"Failed to clean up budgets: {e}")
 
     logger.info("Session cleanup completed.")
 

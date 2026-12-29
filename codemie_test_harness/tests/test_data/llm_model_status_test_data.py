@@ -14,7 +14,10 @@
 
 """Test data for the model status API tests."""
 
-from codemie_sdk.models.admin import LLMModelStatusBulkItem
+from dataclasses import dataclass
+
+import pytest
+from codemie_sdk.models.admin import AdminLLMModel, LLMModelStatusBulkItem
 from codemie_sdk.models.llm import ModelStatus
 
 from codemie_test_harness.tests.utils.base_utils import get_random_name
@@ -69,6 +72,10 @@ ADMIN_STATUS_ROUTES = {
     "post_bulk_status": lambda admin, base_name: admin.bulk_set_llm_model_statuses(
         [LLMModelStatusBulkItem(base_name=base_name, status=ModelStatus.DISABLED)]
     ),
+    # @case model-retirement-with-asset-migration_TC_009
+    "post_retire": lambda admin, base_name: admin.retire_llm_model(
+        base_name, f"{base_name}-target"
+    ),
 }
 
 
@@ -120,3 +127,141 @@ DEFAULT_REFUSAL_REASON = {
     ModelStatus.DEPRECATED: DEPRECATED_REASON,
     ModelStatus.DISABLED: UNAVAILABLE_REASON,
 }
+
+
+# ── Retiring a model ──────────────────────────────────────────────────────────
+
+# The status endpoints refuse `retired`; only the retire operation sets it (admin.py).
+RETIRED_NOT_SETTABLE_MESSAGE = (
+    "Status 'retired' cannot be set through the status endpoints"
+)
+
+# Statuses an administrator might try to give a Retired model.
+NON_RETIRED_STATUSES = [
+    ModelStatus.ENABLED,
+    ModelStatus.DISABLED,
+    ModelStatus.DEPRECATED,
+]
+
+
+def retired_status_locked_message(base_name: str) -> str:
+    """What the platform answers when the status of a Retired model is changed or retired again."""
+    return f"Model '{base_name}' is retired; its status cannot be changed"
+
+
+@dataclass(frozen=True)
+class RetireRejection:
+    """A retire request the platform must refuse before it changes anything.
+
+    The two pool models are set to `first_status` and `second_status` first. `source`
+    and `target` name the models of the request: "first", "second", "embedding",
+    "audio_transcription", "router" or "unknown" (see `retire_request_names`).
+
+    `disposable` lists the kinds ("embedding", "audio_transcription") the test adds as
+    disposable LiteLLM models instead of taking one the stand keeps; each is set to
+    `first_status` too. A source is always disposable: it is set to Deprecated, so a
+    retire the platform wrongly accepts would retire it.
+    """
+
+    first_status: ModelStatus
+    second_status: ModelStatus
+    source: str
+    target: str
+    status_code: int
+    message: str
+    disposable: tuple[str, ...] = ()
+
+
+SOURCE_NOT_DEPRECATED = "Source model is not deprecated"
+TARGET_NOT_ENABLED = "Target model is not enabled"
+UNSUPPORTED_MODEL_TYPE = "Unsupported model type"
+MODEL_NOT_FOUND = "Model not found"
+SAME_SOURCE_AND_TARGET = "Source and target are the same model"
+
+_DEPRECATED, _ENABLED = ModelStatus.DEPRECATED, ModelStatus.ENABLED
+
+RETIRE_REJECTIONS = {
+    "source_enabled": RetireRejection(
+        _ENABLED, _ENABLED, "first", "second", 409, SOURCE_NOT_DEPRECATED
+    ),
+    "target_deprecated": RetireRejection(
+        _DEPRECATED, _DEPRECATED, "first", "second", 409, TARGET_NOT_ENABLED
+    ),
+    "target_disabled": RetireRejection(
+        _DEPRECATED, ModelStatus.DISABLED, "first", "second", 409, TARGET_NOT_ENABLED
+    ),
+    "embedding_source": RetireRejection(
+        _DEPRECATED,
+        _ENABLED,
+        "embedding",
+        "second",
+        400,
+        UNSUPPORTED_MODEL_TYPE,
+        disposable=("embedding",),
+    ),
+    "embedding_target": RetireRejection(
+        _DEPRECATED, _ENABLED, "first", "embedding", 400, UNSUPPORTED_MODEL_TYPE
+    ),
+    "speech_to_text_source": RetireRejection(
+        _DEPRECATED,
+        _ENABLED,
+        "audio_transcription",
+        "second",
+        400,
+        UNSUPPORTED_MODEL_TYPE,
+        disposable=("audio_transcription",),
+    ),
+    "speech_to_text_target": RetireRejection(
+        _DEPRECATED,
+        _ENABLED,
+        "first",
+        "audio_transcription",
+        400,
+        UNSUPPORTED_MODEL_TYPE,
+    ),
+    "router_target": RetireRejection(
+        _DEPRECATED, _ENABLED, "first", "router", 400, UNSUPPORTED_MODEL_TYPE
+    ),
+    "unknown_source": RetireRejection(
+        _DEPRECATED, _ENABLED, "unknown", "second", 404, MODEL_NOT_FOUND
+    ),
+    "same_model": RetireRejection(
+        _DEPRECATED, _ENABLED, "first", "first", 400, SAME_SOURCE_AND_TARGET
+    ),
+}
+
+
+def retire_request_names(
+    models: list[AdminLLMModel],
+    first: str,
+    second: str,
+    *keys: str,
+    disposable: dict[str, str] | None = None,
+) -> list[str]:
+    """Base names for the keys of a `RetireRejection`, from the admin list.
+
+    `disposable` maps a kind to the base name of the disposable model the test added
+    for it; that name is used instead of a model of the stand. The test is skipped
+    when the stand has no model of another needed kind.
+    """
+    kinds = {
+        "embedding": lambda m: m.model_type == "embedding",
+        "audio_transcription": lambda m: m.model_type == "audio_transcription",
+        "router": lambda m: m.model_type == "chat" and m.router_type is not None,
+    }
+    fixed = {
+        "first": first,
+        "second": second,
+        "unknown": unknown_model_name(),
+        **(disposable or {}),
+    }
+    names = []
+    for key in keys:
+        if key in fixed:
+            names.append(fixed[key])
+            continue
+        model = next((m for m in models if m.enabled and kinds[key](m)), None)
+        if model is None:
+            pytest.skip(f"No {key} model on this stand")
+        names.append(model.base_name)
+    return names
