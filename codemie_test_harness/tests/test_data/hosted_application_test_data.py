@@ -136,6 +136,177 @@ def spa_artifact(bundle: SpaBundle) -> HostedArtifact:
     return zip_artifact(entries, marker)
 
 
+@dataclass(frozen=True)
+class HostedSite(HostedArtifact):
+    """A ZIP application of several pages, each with a heading of its own, and how it is routed."""
+
+    routing_mode: str = "static"
+
+    def heading(self, name: str) -> str:
+        """The heading of the page called ``name``; no other page or site has it."""
+        return f"{self.marker}-{name}"
+
+
+@dataclass(frozen=True)
+class SitePage:
+    """A page inside an application.
+
+    ``address`` is its path, query and fragment, empty for the start page; ``heading`` names the
+    heading it shows (``HostedSite.heading``); ``control`` is the link or button that opens it.
+    """
+
+    address: str
+    heading: str
+    control: str = ""
+
+
+START_PAGE = SitePage("", "start", "home-root")
+ABOUT_PAGE = SitePage("/about.html", "about", "about")
+GUIDE_PAGE = SitePage("/docs/guide.html", "guide", "guide")
+# Routes of the single-page application, changed with history.pushState.
+REPORTS_ROUTE = SitePage("/reports", "reports", "go-reports")
+SETTINGS_ROUTE = SitePage("/settings", "settings", "go-settings")
+# Other controls on every page of the multi-page site.
+HOME_INDEX_LINK = "home-index"
+GO_ABOUT_BUTTON = "go-about"
+OPEN_WINDOW_BUTTON = "open-window"
+OPEN_NAMED_WINDOW_BUTTON = "open-named-window"
+# Elements the pages report themselves in.
+SHOWN_ADDRESS_ID = "shown-address"
+LOAD_MARK_ID = "load-mark"
+NOTE_FIELD = "note"
+
+# The longest page a launch and a viewer address may name: path, query and fragment together
+# (backend src/codemie/service/hosted_applications/launch.py:59, frontend
+# src/utils/hostedApplicationWindows.ts:23).
+MAX_PAGE_LENGTH = 4096
+PADDED_PAGE_START = f"{ABOUT_PAGE.address}?q="
+BACKSLASH_PAGE = f"{PADDED_PAGE_START}a\\b"
+PUSH_BACKSLASH_BUTTON = "push-backslash"
+PUSHED_LENGTHS = (MAX_PAGE_LENGTH - 1, MAX_PAGE_LENGTH, MAX_PAGE_LENGTH + 1)
+
+# Pages the viewer address carries as ?path=: the start page with a query or fragment, a "#/" route,
+# and a query that uses a name the viewer reads for itself. Each is a link named by its address.
+FALLBACK_PAGES = [
+    SitePage(address, heading, address)
+    for address, heading in (
+        ("/?x=1", START_PAGE.heading),
+        ("/#top", START_PAGE.heading),
+        ("/about.html#/reports", ABOUT_PAGE.heading),
+        ("/about.html?version=2", ABOUT_PAGE.heading),
+        ("/about.html?path=a", ABOUT_PAGE.heading),
+        ("/about.html?opener=a", ABOUT_PAGE.heading),
+    )
+]
+
+
+def padded_page(length: int) -> str:
+    """The address of the about page, padded in its query to exactly ``length`` characters."""
+    return PADDED_PAGE_START + "a" * (length - len(PADDED_PAGE_START))
+
+
+def push_button(length: int) -> str:
+    """The button that pushes ``padded_page(length)`` to the history."""
+    return f"push-{length}"
+
+
+# Writes the page's own address and a value that changes with every load of the document.
+_SITE_SCRIPT = f"""
+function showAddress() {{
+  document.getElementById('{SHOWN_ADDRESS_ID}').textContent =
+    location.pathname + location.search + location.hash;
+}}
+function push(address) {{ history.pushState({{}}, '', address); showAddress(); }}
+addEventListener('popstate', showAddress);
+addEventListener('hashchange', showAddress);
+showAddress();
+document.getElementById('{LOAD_MARK_ID}').textContent = Math.random().toString(36).slice(2);
+"""
+_SITE_REPORT = (
+    f'<p id="{SHOWN_ADDRESS_ID}"></p><p id="{LOAD_MARK_ID}"></p>'
+    f"<script>{_SITE_SCRIPT}</script>"
+)
+
+
+def _link(name: str, address: str) -> str:
+    return f'<p><a href="{address}">{name}</a></p>'
+
+
+def _button(name: str, action: str) -> str:
+    return f'<button onclick="{action}">{name}</button>'
+
+
+def multi_page_site() -> HostedSite:
+    """A static site of three pages; every page links to the others and holds the same controls."""
+    marker = get_random_name()
+    about = ABOUT_PAGE.address
+    links = [
+        _link(START_PAGE.control, "/"),
+        _link(HOME_INDEX_LINK, "/index.html"),
+        *[_link(page.control, page.address) for page in (ABOUT_PAGE, GUIDE_PAGE)],
+        *[_link(page.control, page.address) for page in FALLBACK_PAGES],
+    ]
+    buttons = [
+        _button(GO_ABOUT_BUTTON, f"location.href='{about}'"),
+        _button(OPEN_WINDOW_BUTTON, f"window.open('{about}')"),
+        _button(OPEN_NAMED_WINDOW_BUTTON, f"window.open('{about}', 'report')"),
+        *[
+            _button(
+                push_button(length),
+                f"push('{PADDED_PAGE_START}' + 'a'.repeat({length - len(PADDED_PAGE_START)}))",
+            )
+            for length in PUSHED_LENGTHS
+        ],
+        # The script needs the backslash escaped once more.
+        _button(
+            PUSH_BACKSLASH_BUTTON,
+            "push('" + BACKSLASH_PAGE.replace("\\", "\\\\") + "')",
+        ),
+    ]
+    body = "".join([*links, *buttons, _SITE_REPORT])
+    files: list[tuple[zipfile.ZipInfo | str, bytes]] = [
+        (name, html_page(f"{marker}-{heading}", body).encode())
+        for name, heading in (
+            ("index.html", START_PAGE.heading),
+            (ABOUT_PAGE.address.lstrip("/"), ABOUT_PAGE.heading),
+            (GUIDE_PAGE.address.lstrip("/"), GUIDE_PAGE.heading),
+        )
+    ]
+    return HostedSite("site.zip", "zip", build_zip(files), marker)
+
+
+def single_page_site() -> HostedSite:
+    """A single-page application: one document whose heading follows the route it shows.
+
+    The heading of ``/`` is ``start``; of ``/dashboard/settings``, ``dashboard-settings``.
+    """
+    marker = get_random_name()
+    script = f"""
+function showRoute() {{
+  var route = location.pathname === '/' ? '{START_PAGE.heading}'
+    : location.pathname.slice(1).split('/').join('-');
+  document.getElementById('marker').textContent = '{marker}-' + route;
+}}
+addEventListener('popstate', showRoute);
+showRoute();
+"""
+    body = "".join(
+        [
+            f'<input aria-label="{NOTE_FIELD}">',
+            *[
+                _button(route.control, f"push('{route.address}'); showRoute()")
+                for route in (REPORTS_ROUTE, SETTINGS_ROUTE)
+            ],
+            _SITE_REPORT,
+            f"<script>{script}</script>",
+        ]
+    )
+    entry = html_page(f"{marker}-{START_PAGE.heading}", body).encode()
+    return HostedSite(
+        "site.zip", "zip", build_zip([("index.html", entry)]), marker, "spa_history"
+    )
+
+
 def two_root_zip() -> HostedArtifact:
     """A ZIP holding two sites: the owner has to choose which one is the application."""
     marker = get_random_name()
@@ -312,6 +483,17 @@ HIDDEN_REQUESTS = [
     ReaderRequest(
         "preview-launch",
         lambda service, app_id: service.launch(app_id, "owner_preview"),
+    ),
+    # @case hosted-app-page-addresses_TC_020
+    # The start page with a query, a page every version serves, and a page this one does not:
+    # the refusal must not tell them apart.
+    ReaderRequest(
+        "view-launch-at-a-served-page",
+        lambda service, app_id: service.launch(app_id, path="/?x=1"),
+    ),
+    ReaderRequest(
+        "view-launch-at-a-missing-page",
+        lambda service, app_id: service.launch(app_id, path="/missing.html"),
     ),
 ]
 NOT_FOUND_CODE = "NOT_FOUND"
@@ -778,3 +960,66 @@ DOWNLOAD_RECIPIENTS = [
         "marketplace-viewer", "marketplace_viewer", "project_admin", published=True
     ),
 ]
+
+
+# Launching an application at one of its pages.
+INVALID_LAUNCH_STATUS = 422
+INVALID_LAUNCH_CODE = "INVALID_LAUNCH"
+
+
+@dataclass(frozen=True)
+class SiteLaunch:
+    """A launch of a site at ``path``, and the page it opens when the launch is accepted."""
+
+    id: str
+    build: Callable[[], HostedSite]
+    path: str | None
+    served: str = "/"
+    heading: str = START_PAGE.heading
+
+
+UNSERVED_LAUNCHES = [
+    SiteLaunch("static-missing-page", multi_page_site, "/missing.html"),
+    SiteLaunch(
+        "static-missing-page-with-query-and-fragment",
+        multi_page_site,
+        "/missing.html?x=1#/2",
+    ),
+    SiteLaunch("static-extensionless-route", multi_page_site, "/reports/42"),
+    SiteLaunch("spa-missing-file", single_page_site, "/reports/42.json"),
+]
+# The fragment never reaches the content host, so the page is requested without it.
+SERVED_LAUNCHES = [
+    SiteLaunch(
+        "static-page-with-query-and-fragment",
+        multi_page_site,
+        "/about.html?x=1#/3",
+        "/about.html?x=1",
+        ABOUT_PAGE.heading,
+    ),
+    SiteLaunch("spa-route", single_page_site, SPA_CLIENT_ROUTE, SPA_CLIENT_ROUTE),
+    SiteLaunch("no-path", multi_page_site, None),
+]
+
+
+@dataclass(frozen=True)
+class MalformedPath:
+    """A launch path of the wrong shape; the page it points at exists, so only the shape is refused."""
+
+    id: str
+    path: str
+
+
+MALFORMED_PATHS = [
+    MalformedPath("one-character-too-long", padded_page(MAX_PAGE_LENGTH + 1)),
+    MalformedPath("no-leading-slash", "about.html"),
+    MalformedPath("two-leading-slashes", "//about.html"),
+    MalformedPath("space", f"{PADDED_PAGE_START}a b"),
+    MalformedPath("backslash", BACKSLASH_PAGE),
+    MalformedPath("non-ascii", f"{PADDED_PAGE_START}\u00e9"),
+]
+LONGEST_PATH_LENGTHS = [MAX_PAGE_LENGTH - 1, MAX_PAGE_LENGTH]
+
+# Addresses of the web application itself. The web server never looks at the id.
+UNKNOWN_APP_ID = "00000000-0000-0000-0000-000000000000"
+WEB_APPLICATION_ROOT = '<div id="app">'

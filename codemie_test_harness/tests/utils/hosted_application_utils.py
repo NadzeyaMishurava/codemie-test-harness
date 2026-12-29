@@ -37,6 +37,7 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     MAX_APPLICATIONS,
     MAX_OPEN_UPLOADS,
     HostedArtifact,
+    HostedSite,
     html_artifact,
 )
 from codemie_test_harness.tests.utils.base_utils import (
@@ -373,6 +374,12 @@ class HostedApplicationUtils(BaseUtils):
         live = self.activate(app_id, version.id)
         assert_that(live.active_version_id, equal_to(version.id), "the version is live")
         return version
+
+    def create_live_site(self, project: str, site: HostedSite) -> HostedApplication:
+        """Create an application whose live version is ``site``, routed the way the site needs."""
+        app = self.create_app(project)
+        self.go_live(app.id, site, site.routing_mode)
+        return self.get_app(app.id)
 
     def existing_category_id(self) -> str:
         """The id of a category the platform already has; the tests never delete it."""

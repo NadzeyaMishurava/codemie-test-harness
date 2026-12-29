@@ -40,17 +40,33 @@ def ui_origin() -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def web_application_response(client, path: str) -> requests.Response:
+    """What the web server answers for an address of the CodeMie web application.
+
+    The address belongs to the web server, not to the API, so the SDK has no call for it. A sign-in
+    proxy may stand in front of it, so the request carries the token of ``client``.
+    """
+    return requests.get(
+        ui_origin() + path,
+        headers={"Authorization": f"Bearer {client.token}", "Accept": PAGE_ACCEPT},
+        allow_redirects=False,
+        verify=VERIFY_SSL,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+
+
 class HostedContentSession:
     """A viewing session of one user on one version of an application.
 
     ``embedded`` is how the web application opens it, inside a frame; the cookie it gets works
-    for every later request of the session.
+    for every later request of the session. ``location`` is where redeeming the ticket redirects:
+    a page that opens the launched one when embedded, else the launched page on the viewer origin.
     """
 
     def __init__(self, launch: HostedApplicationLaunch, embedded: bool = True):
         self.launch = launch
         self.origin = launch.content_origin.rstrip("/")
-        self._cookie = self._redeem(launch, embedded)
+        self._cookie, self.location = self._redeem(launch, embedded)
 
     @classmethod
     def open(
@@ -59,12 +75,14 @@ class HostedContentSession:
         app_id: str,
         purpose: str = "published_view",
         path: Optional[str] = None,
+        embedded: bool = True,
     ) -> "HostedContentSession":
         """Launch the application as the user behind ``service`` and redeem the ticket."""
-        return cls(service.launch(app_id, purpose, path=path))
+        return cls(service.launch(app_id, purpose, path=path), embedded)
 
     @staticmethod
-    def _redeem(launch: HostedApplicationLaunch, embedded: bool) -> str:
+    def _redeem(launch: HostedApplicationLaunch, embedded: bool) -> tuple[str, str]:
+        """The cookie pair of the viewing session, and the address the redirect leads to."""
         response = requests.post(
             launch.action,
             data={"ticket": launch.ticket},
@@ -96,7 +114,13 @@ class HostedContentSession:
             contains_string("="),
             "the viewing-session cookie carries a name and a value",
         )
-        return pair
+        return pair, response.headers.get("Location", "")
+
+    @property
+    def location_page(self) -> str:
+        """``location`` without its origin: path, query and fragment."""
+        parsed = urlparse(self.location)
+        return self.location.removeprefix(f"{parsed.scheme}://{parsed.netloc}")
 
     def request(
         self,

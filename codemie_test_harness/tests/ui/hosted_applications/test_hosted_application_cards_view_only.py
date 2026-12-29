@@ -21,6 +21,10 @@ each application with, so the user can view an application but not manage it.
 
 import pytest
 
+from codemie_test_harness.tests.test_data.hosted_application_test_data import (
+    ABOUT_PAGE,
+    multi_page_site,
+)
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_application_details_page import (
     HostedApplicationDetailsPage,
 )
@@ -32,6 +36,10 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applica
     HostedApplicationsPage,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
+from codemie_test_harness.tests.ui.test_data.hosted_application_page_address_test_data import (
+    MISSING_PAGE,
+    SHARED_PAGES,
+)
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 CAPABILITY = "features:hostedApplications"
@@ -131,3 +139,43 @@ def test_view_only_card_without_a_live_version_is_marked_and_cannot_open(
     menu = applications.open_card_menu(app.name)
     menu.should_list_only_items(["Open", "Details"])
     menu.should_have_item_disabled_with_tooltip("Open", NO_ACTIVE_VERSION)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize("shared", SHARED_PAGES, ids=[item.id for item in SHARED_PAGES])
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_view_only_user_opens_a_copied_page_address_on_that_page(
+    page, ui_owner_apps, ui_project, share_with_recipient, shared
+):
+    # @case hosted-app-page-addresses_TC_002
+    site = shared.build()
+    app = share_with_recipient(ui_owner_apps.create_live_site(ui_project, site))
+
+    viewer = HostedApplicationViewerPage(page).open_page(app.id, shared.page.address)
+
+    viewer.should_show_own_address(app.name, shared.page.address)
+    viewer.should_show_page(app, site, shared.page)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "address",
+    [ABOUT_PAGE.address, MISSING_PAGE],
+    ids=["served-page", "missing-page"],
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_user_without_access_sees_the_same_refusal_for_a_page_address(
+    page, ui_owner_apps, ui_project, address
+):
+    # @case hosted-app-page-addresses_TC_010
+    app = ui_owner_apps.create_live_site(ui_project, multi_page_site())
+    viewer = HostedApplicationViewerPage(page).open(app.id)
+    viewer.should_not_be_available()
+
+    viewer.open_page(app.id, address)
+
+    viewer.should_not_be_available()
