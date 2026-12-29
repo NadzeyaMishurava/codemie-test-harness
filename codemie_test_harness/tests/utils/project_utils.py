@@ -182,7 +182,6 @@ class ProjectUtils(BaseUtils):
         cost_center_ids: Optional[List[UUID]] = None,
         cli_analytics_enabled: Optional[bool] = None,
         max_pages: Optional[int] = None,
-        budget_category: Optional[str] = None,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
 
@@ -203,7 +202,6 @@ class ProjectUtils(BaseUtils):
             cost_center_ids: Return only projects assigned to any of these cost centers
             cli_analytics_enabled: Return only projects whose AI Attribution setting matches
             max_pages: Most pages the walk may request before it fails (None = no cap)
-            budget_category: Return only projects with an assigned budget in this category
 
         Returns:
             All matching projects, collected across every page
@@ -226,7 +224,6 @@ class ProjectUtils(BaseUtils):
                 sort_order=sort_order,
                 cost_center_ids=cost_center_ids,
                 cli_analytics_enabled=cli_analytics_enabled,
-                budget_category=budget_category,
             )
             all_projects.extend(response.data)
             # An empty page ends the walk too: a total larger than the rows that exist would

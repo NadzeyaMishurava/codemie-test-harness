@@ -21,7 +21,7 @@ CLI = "cli"
 PREMIUM = "premium_models"
 
 # Distinct hard limits per category, so a swapped or dropped row changes a project's expected
-# rows, and a duplicated row changes their count.
+# rows.
 # Zero spend only: no LLM traffic is generated.
 _PLATFORM_LIMIT = {PLATFORM: {"max_budget": 10.0, "soft_budget": 5.0}}
 _CLI_LIMIT = {CLI: {"max_budget": 20.0, "soft_budget": 10.0}}

@@ -20,7 +20,7 @@ are created through the API with zero spend (no LLM traffic) and removed by the 
 """
 
 import pytest
-from hamcrest import assert_that, equal_to, has_length
+from hamcrest import assert_that, contains_inanyorder, equal_to
 
 from codemie_test_harness.tests.test_data.project_budget_category_filter_test_data import (
     CATEGORY_FILTERS,
@@ -59,9 +59,16 @@ def filter_utils(
         utils.cleanup()
 
 
-def _listed_labels(filter_utils, listing):
-    by_name = {name: label for label, name in filter_utils.names.items()}
-    return {by_name[name] for name in listing if name in by_name}
+def _assert_lists_exactly(filter_utils, listing, labels, reason):
+    """The listing holds each project of ``labels`` once and no other project of the test."""
+    assert_that(
+        [project.name for project in listing.data],
+        contains_inanyorder(*[filter_utils.names[label] for label in labels]),
+        reason,
+    )
+    assert_that(
+        listing.pagination.total, equal_to(len(labels)), f"pagination total: {reason}"
+    )
 
 
 # @case projects-budget-category-filter_TC_001
@@ -72,17 +79,17 @@ def _listed_labels(filter_utils, listing):
 @pytest.mark.parametrize("budget_category", CATEGORY_FILTERS)
 def test_category_filter_lists_only_matching_projects(filter_utils, budget_category):
     # Every project is in the unfiltered list, so one missing below was removed by the filter.
-    assert_that(
-        _listed_labels(filter_utils, filter_utils.list_projects()),
-        equal_to(set(PROJECT_BUDGETS)),
+    _assert_lists_exactly(
+        filter_utils,
+        filter_utils.list_projects(),
+        PROJECT_BUDGETS,
         "projects listed without a filter",
     )
 
-    listing = filter_utils.list_projects(budget_category)
-
-    assert_that(
-        _listed_labels(filter_utils, listing),
-        equal_to(EXPECTED_LISTED_BY_FILTER[budget_category]),
+    _assert_lists_exactly(
+        filter_utils,
+        filter_utils.list_projects(budget_category),
+        EXPECTED_LISTED_BY_FILTER[budget_category],
         f"projects listed under budget_category={budget_category}",
     )
 
@@ -98,23 +105,14 @@ def test_category_filter_keeps_each_projects_rows_and_hard_limits(
     filter_utils, budget_category, label
 ):
     name = filter_utils.names[label]
-    rows = filter_utils.budget_rows
-
-    unfiltered = rows(filter_utils.list_projects()[name])
-    filtered_project = filter_utils.list_projects(budget_category)[name]
 
     assert_that(
-        filtered_project.budgets,
-        has_length(len(PROJECT_BUDGETS[label])),
-        f"one row per assigned category of {label} under budget_category={budget_category}",
-    )
-    assert_that(
-        rows(filtered_project),
-        equal_to(unfiltered),
-        f"budget rows of {label} under budget_category={budget_category}",
-    )
-    assert_that(
-        rows(filtered_project),
+        filter_utils.listed_budget_rows(name),
         equal_to(EXPECTED_ROWS[label]),
-        f"expected rows and hard limits of {label} under budget_category={budget_category}",
+        f"budget rows of {label} without a filter",
+    )
+    assert_that(
+        filter_utils.listed_budget_rows(name, budget_category),
+        equal_to(EXPECTED_ROWS[label]),
+        f"budget rows of {label} under budget_category={budget_category}",
     )
