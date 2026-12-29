@@ -14,6 +14,7 @@
 
 from operator import methodcaller
 from time import sleep
+from urllib.parse import urlparse
 
 import pytest
 from hamcrest import assert_that, has_item
@@ -259,7 +260,12 @@ def chat_with_attach_file_disabled(assistant):
         chat_id = created_conversation.get("id")
         chat_page = ChatPage(page)
         page.set_viewport_size({"width": 1920, "height": 980})
-        chat_page.navigate_to(chat_id)
+        # The page shows the Attach File control until it has read the assistant's settings.
+        with page.expect_response(
+            lambda r: r.request.method == "GET"
+            and urlparse(r.url).path.endswith(f"/v1/assistants/id/{test_assistant.id}")
+        ):
+            chat_page.navigate_to(chat_id)
         chat_page.chat_input.wait_for(state="visible", timeout=15000)
         return chat_page
 

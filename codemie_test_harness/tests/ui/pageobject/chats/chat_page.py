@@ -583,6 +583,11 @@ class ChatPage(BasePage):
         )
 
     @property
+    def enabled_add_attachment_button(self) -> Locator:
+        """Add attachment button, only while a user can click it."""
+        return self.add_attachment_button.and_(self.page.locator(":enabled"))
+
+    @property
     def file_input(self) -> Locator:
         """Native hidden file input backing the attach-file control."""
         return self.page.locator('input[type="file"]')
@@ -1363,10 +1368,7 @@ class ChatPage(BasePage):
         The control may either be entirely absent from the DOM or rendered
         but non-interactive (disabled) — both satisfy "not available".
         """
-        if self.add_attachment_button.count() == 0:
-            expect(self.add_attachment_button).to_have_count(0)
-        else:
-            expect(self.add_attachment_button).to_be_disabled()
+        expect(self.enabled_add_attachment_button).to_have_count(0)
         return self
 
     @step
@@ -1378,8 +1380,8 @@ class ChatPage(BasePage):
         AC-2 allows the control to be either entirely absent from the DOM or
         present-but-disabled. Both branches must evaluate a real, verifiable
         expectation rather than silently short-circuiting:
-          - If the control is absent, assert that absence explicitly (there
-            is nothing to click, and the assertion records that fact).
+          - If the control is absent, there is nothing to click: the check that
+            no enabled control is shown has recorded that fact.
           - If the control is present but disabled, a real trusted Playwright
             click is issued with ``force=True`` (bypassing only the
             actionability check that would otherwise refuse to click a
@@ -1392,8 +1394,8 @@ class ChatPage(BasePage):
             timeout: Milliseconds to wait for a 'filechooser' page event before
                 concluding that none was requested.
         """
+        self.should_have_add_attachment_button_hidden_or_disabled()
         if self.add_attachment_button.count() == 0:
-            expect(self.add_attachment_button).to_have_count(0)
             return self
         try:
             with self.page.expect_file_chooser(timeout=timeout):
