@@ -15,7 +15,8 @@
 """UI tests for Run now on the Schedulers page. Runs as the harness account (default login).
 
 Each scheduler is a USER scheduler of the harness account created through the API, so it shows
-on the User tab the page opens on; the page is filtered by its name. Run Details reads the run
+in the list the page opens on (scope All holds the caller's own User schedulers); the page is
+filtered by its name. Run Details reads the run
 once when it opens, so it is reloaded after the run finished (polled through the API).
 """
 

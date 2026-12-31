@@ -101,6 +101,7 @@ def new_user(
     project_name: Optional[str] = None,
     strict: bool = False,
     external: bool = False,
+    personal_project_name: Optional[str] = None,
 ) -> Iterator[str]:
     """Create the user `email`, yield its password, delete the user on leaving the block.
 
@@ -109,6 +110,8 @@ def new_user(
     platform role (create_platform_user). Nothing logs in here; on Keycloak the backend user
     appears on the first login. A failed deletion is logged, or raised when `strict`.
     `external` True: an external account (create_external_user), which is never an admin.
+    `personal_project_name` (plain user only): the spelling of the user's personal project,
+    default the e-mail; see KeycloakUtils.create_platform_user.
     """
     if external:
         password = user_lifecycle.create_external_user(email=email)
@@ -117,7 +120,9 @@ def new_user(
             email=email, project_name=project_name or email
         )
     else:
-        password = user_lifecycle.create_platform_user(email=email)
+        password = user_lifecycle.create_platform_user(
+            email=email, personal_project_name=personal_project_name
+        )
     try:
         yield password
     finally:
@@ -176,6 +181,7 @@ def new_logged_in_user(
     strict: bool = False,
     admin_users=None,
     test_budgets: bool = True,
+    personal_project_name: Optional[str] = None,
 ) -> Iterator[LoggedInUser]:
     """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails.
 
@@ -188,7 +194,12 @@ def new_logged_in_user(
     it the cleanup is the identity delete alone.
     """
     with new_user(
-        user_lifecycle, email, admin=admin, project_name=project_name, strict=strict
+        user_lifecycle,
+        email,
+        admin=admin,
+        project_name=project_name,
+        strict=strict,
+        personal_project_name=personal_project_name,
     ) as password:
         user_id = None
         try:

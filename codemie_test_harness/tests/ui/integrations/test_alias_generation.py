@@ -38,6 +38,9 @@ from codemie_test_harness.tests.ui.pageobject.integrations.create_integration_pa
 from codemie_test_harness.tests.ui.pageobject.integrations.integrations_page import (
     IntegrationsPage,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.integrations_list_page import (
+    IntegrationsListPage,
+)
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import DataSourceType
 from codemie_test_harness.tests.ui.test_data.integration_test_data import (
     IntegrationTestDataFactory,
@@ -45,7 +48,10 @@ from codemie_test_harness.tests.ui.test_data.integration_test_data import (
 from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data import (
     SAVED_TOAST,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.base_utils import (
+    get_random_mixed_case_name,
+    get_random_name,
+)
 
 # Alias pattern: type-YYYY-MM-DD_HH-MM  (e.g., git-2026-06-01_16-45)
 ALIAS_PATTERN = r"^[a-z0-9-]+-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}$"
@@ -172,7 +178,7 @@ def test_manual_alias_override_retained(page):
     create_integration_page.navigate_to_user_integration_creation()
     create_integration_page.select_project(integration_test_data.project)
     create_integration_page.select_credential_type(CredentialTypes.GIT)
-    page.wait_for_timeout(500)
+    create_integration_page.should_wait_for_alias_auto_population()
 
     # Clear the pre-populated alias and enter a custom value
     create_integration_page.fill_alias(custom_alias)
@@ -191,6 +197,38 @@ def test_manual_alias_override_retained(page):
     integrations_page.should_be_on_integrations_page().should_see_specific_integration(
         custom_alias
     )
+
+
+# @case consistent-case-datasource-integration-names_TC_004
+@pytest.mark.integration
+@pytest.mark.ui
+@pytest.mark.prod_regression
+@pytest.mark.oss_standalone
+def test_mixed_case_alias_is_saved_and_listed_as_entered(
+    page, integration_utils, scoped_integrations
+):
+    """An alias with upper-case letters is saved unchanged and the list shows it in the same case."""
+    create_integration_page = CreateIntegrationPage(page)
+    integrations_page = IntegrationsPage(page)
+    list_page = IntegrationsListPage(page)
+    integration_test_data = IntegrationTestDataFactory.git_integration()
+    alias = scoped_integrations.track_alias(
+        integration_utils, get_random_mixed_case_name()
+    )
+
+    create_integration_page.navigate_to_user_integration_creation()
+    create_integration_page.select_project(integration_test_data.project)
+    create_integration_page.select_credential_type(CredentialTypes.GIT)
+    create_integration_page.should_wait_for_alias_auto_population()
+    create_integration_page.fill_alias(alias)
+    create_integration_page.should_have_alias(alias)
+    create_integration_page.fill_url(integration_test_data.fields["url"])
+    create_integration_page.fill_token(integration_test_data.fields["token"])
+    create_integration_page.create_integration()
+
+    integrations_page.toast.should_show_success(SAVED_TOAST)
+    integrations_page.should_be_on_integrations_page()
+    list_page.should_show_alias_exactly(alias)
 
 
 @pytest.mark.sanity

@@ -13,8 +13,10 @@
 # limitations under the License.
 
 import logging
+import mimetypes
 import time
 from typing import Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -39,6 +41,8 @@ logger = logging.getLogger(__name__)
 WRITE_API = "/rest/api/2"
 SEED_SEARCH_TIMEOUT_SECONDS = 60
 SEED_SEARCH_POLL_SECONDS = 3
+# One upload of a file just over 25 MiB has to fit in it.
+UPLOAD_TIMEOUT_SECONDS = 180
 
 
 class JiraUtils:
@@ -142,6 +146,47 @@ class JiraUtils:
 
     def update_issue_fields(self, key: str, fields: dict) -> None:
         self._request("PUT", f"/issue/{key}", api=WRITE_API, json={"fields": fields})
+
+    def upload_attachment(self, key: str, name: str, content: bytes) -> dict:
+        """Attach a file to an issue; returns Jira's metadata (``id``, ``filename``, ``content``, ...)."""
+        # Jira refuses an upload without this header, and the JSON Content-Type of the
+        # other calls would replace the multipart one.
+        headers = {k: v for k, v in self.headers.items() if k != "Content-Type"}
+        headers["X-Atlassian-Token"] = "no-check"
+        mime_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        response = requests.post(
+            f"{self.jira_url}{WRITE_API}/issue/{key}/attachments",
+            headers=headers,
+            auth=self.auth,
+            files={"file": (name, content, mime_type)},
+            verify=True,
+            timeout=UPLOAD_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        return response.json()[0]
+
+    def attachment_names(self, key: str) -> list[str]:
+        """File names of every attachment of an issue."""
+        attachments = self.get_issue_fields(key, ["attachment"]).get("attachment") or []
+        return [attachment["filename"] for attachment in attachments]
+
+    def relative_link(self, url: str) -> str:
+        """Path of a link into this Jira, relative to its base URL (``/secure/attachment/...``)."""
+        base_path = urlparse(self.jira_url).path.rstrip("/")
+        return urlparse(url).path.removeprefix(base_path)
+
+    def delete_issue(self, key: str) -> None:
+        """Delete an issue and check it is gone; unlike ``delete_jira_item`` a failure is raised."""
+        url = f"{self.jira_url}{self.jira_api}/issue/{key}"
+        request = {"headers": self.headers, "auth": self.auth, "timeout": 60}
+        response = requests.delete(url, **request)
+        if response.status_code != 404:
+            response.raise_for_status()
+        status = requests.get(url, **request).status_code
+        if status != 404:
+            raise RuntimeError(
+                f"Jira issue {key} is still served after its deletion (HTTP {status})"
+            )
 
     def find_seed_issue_key(self) -> Optional[str]:
         return find_seed_issue_key(self.search_issues(build_seed_jql(self.project_key)))

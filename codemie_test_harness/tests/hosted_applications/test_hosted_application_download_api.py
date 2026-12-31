@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Hosted applications API: a manager downloads the original of a version, everyone else is refused.
+"""Hosted applications API: who downloads the original of a version, and who is refused.
 
-The original is the file the owner uploaded. Only a manager of the application (its creator or an
-admin of its project) gets it; a version that was not accepted has no original to serve.
+The original is the file the owner uploaded. A manager of the application (its creator or an admin
+of its project) gets the original of any accepted version; a version that was not accepted has none
+to serve. A person a manager allowed to download gets the original of the live version only.
+Everyone else is refused.
 """
 
 from uuid import uuid4
@@ -24,22 +26,28 @@ import pytest
 from hamcrest import (
     assert_that,
     equal_to,
+    has_entries,
+    has_key,
     is_,
+    is_not,
     none,
-    starts_with,
 )
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
-    APPLICATION_NOT_FOUND_MESSAGE,
-    ATTACHMENT_DISPOSITION,
+    APP_SUSPENDED_CODE,
+    APP_SUSPENDED_STATUS,
     DOWNLOAD_MANAGERS,
+    DOWNLOAD_RECIPIENTS,
     DOWNLOAD_REFUSED_PERSONAS,
     HIDDEN_FROM_READER,
     HTML_CONTENT_TYPE,
     NO_LIVE_VERSION_CODE,
+    NO_LIVE_VERSION_MESSAGE,
     NOT_DOWNLOADABLE_UPLOADS,
     NOT_FOUND_CODE,
+    SHARE_SUSPENDED_MESSAGE,
+    SHARING_SUSPENSION_REASON,
     VERSION_NOT_DOWNLOADABLE_CODE,
     ZIP_CONTENT_TYPE,
     html_artifact,
@@ -47,57 +55,20 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
 )
 from codemie_test_harness.tests.utils.hosted_application_utils import (
     error_code,
-    error_message,
     error_status,
+)
+from codemie_test_harness.tests.utils.hosted_content_utils import (
+    HostedContentSession,
+)
+from codemie_test_harness.tests.utils.hosted_sharing_utils import download_flags
+from codemie_test_harness.tests.utils.hosted_verification_utils import (
+    should_be_hidden,
+    should_be_the_original,
+    should_refuse,
+    should_refuse_download,
 )
 
 CAPABILITY = "features:hostedApplications"
-JSON_CONTENT_TYPE = "application/json"
-
-
-def should_be_the_original(downloaded, artifact, content_type: str, what: str) -> None:
-    """The download is the uploaded file: its bytes, its name, its kind as the type, as an attachment."""
-    assert_that(downloaded.content, equal_to(artifact.content), f"{what}: the bytes")
-    assert_that(downloaded.filename, equal_to(artifact.filename), f"{what}: the name")
-    assert_that(
-        downloaded.content_type,
-        starts_with(content_type),
-        f"{what}: the type follows the kind of the artifact",
-    )
-    assert_that(
-        downloaded.disposition,
-        starts_with(ATTACHMENT_DISPOSITION),
-        f"{what}: the file is sent as an attachment",
-    )
-
-
-def should_be_hidden(call, what: str) -> None:
-    """``call`` is answered as if the application did not exist: 404 NOT_FOUND, a JSON error, no file."""
-    with pytest.raises(HTTPError) as hidden:
-        with call():
-            pass
-    response = hidden.value.response
-    assert_that(
-        error_status(hidden.value), equal_to(HIDDEN_FROM_READER), f"{what}: status"
-    )
-    assert_that(
-        error_code(hidden.value), equal_to(NOT_FOUND_CODE), f"{what}: error code"
-    )
-    assert_that(
-        error_message(hidden.value),
-        equal_to(APPLICATION_NOT_FOUND_MESSAGE),
-        f"{what}: the refusal does not tell the application exists",
-    )
-    assert_that(
-        response.headers.get("Content-Type", ""),
-        starts_with(JSON_CONTENT_TYPE),
-        f"{what}: the answer is a JSON error",
-    )
-    assert_that(
-        response.headers.get("Content-Disposition"),
-        none(),
-        f"{what}: no file is announced",
-    )
 
 
 def should_be_hidden_on_both_routes(service, app_id: str, version_id: str) -> None:
@@ -277,4 +248,171 @@ def test_unknown_version_original_is_not_found(hosted_live_app, hosted_owner):
         error_code(refused.value),
         equal_to(NOT_FOUND_CODE),
         "the refusal is a plain not-found, not a not-downloadable version",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "recipient", DOWNLOAD_RECIPIENTS, ids=[item.id for item in DOWNLOAD_RECIPIENTS]
+)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_person_allowed_to_download_opens_the_application_and_gets_the_live_original(
+    sharing_world, recipient
+):
+    # @case grant-download-of-hosted-app_TC_009
+    world = sharing_world(shared=recipient.shared, published=recipient.published)
+    sharer = world.person(recipient.sharer)
+    person = world.person(recipient.role)
+    viewer = world.people.user()
+    world.creator.service.share_with_users(world.app_id, [viewer.user_id])
+
+    allowed = sharer.service.allow_download(world.app_id, [person.user_id])
+
+    assert_that(
+        download_flags(allowed),
+        has_entries({person.user_id: True}),
+        "the answer lists the person as allowed to download",
+    )
+    seen = person.service.get_application(world.app_id)
+    assert_that(
+        seen.can_download_live, is_(True), "the person is told they can download"
+    )
+    assert_that(
+        seen.active_version_id, none(), "the person is not told the managers' fields"
+    )
+    HostedContentSession.open(person.service, world.app_id).should_serve(
+        world.artifact.marker
+    )
+    should_be_the_original(
+        person.apps.download_original(world.app_id),
+        world.artifact,
+        HTML_CONTENT_TYPE,
+        "the live original",
+    )
+    assert_that(
+        download_flags(sharer.service.shared_with(world.app_id)),
+        equal_to({person.user_id: True, viewer.user_id: False}),
+        "the sharer sees who may download and who may only view",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_download_access_follows_the_live_version_and_never_reaches_a_named_version(
+    sharing_world,
+):
+    # @case grant-download-of-hosted-app_TC_010
+    world = sharing_world()
+    zip_artifact = single_page_zip()
+    zip_version = world.creator.apps.upload_accepted_version(world.app_id, zip_artifact)
+    person = world.person("download_grantee")
+
+    should_be_hidden(
+        lambda: person.service.download_original(world.app_id, world.version.id),
+        "the live version by its id",
+    )
+    should_be_hidden(
+        lambda: person.service.download_original(world.app_id, zip_version.id),
+        "the version that is not live by its id",
+    )
+    should_be_the_original(
+        person.apps.download_original(world.app_id),
+        world.artifact,
+        HTML_CONTENT_TYPE,
+        "the live original",
+    )
+
+    world.creator.apps.activate(world.app_id, zip_version.id)
+
+    should_be_the_original(
+        person.apps.download_original(world.app_id),
+        zip_artifact,
+        ZIP_CONTENT_TYPE,
+        "the live original after another version went live",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize("role", ["download_grantee", "creator"])
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_without_a_live_version_a_person_with_download_access_gets_the_managers_reason(
+    sharing_world, role
+):
+    # @case grant-download-of-hosted-app_TC_011
+    world = sharing_world(live=False)
+    person = world.person(role)
+
+    assert_that(
+        person.service.get_application(world.app_id).can_download_live,
+        is_(False),
+        "there is nothing live to download",
+    )
+    should_refuse_download(
+        lambda: person.service.download_original(world.app_id),
+        HIDDEN_FROM_READER,
+        NO_LIVE_VERSION_CODE,
+        NO_LIVE_VERSION_MESSAGE,
+        "the live original",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_suspended_application_refuses_download_access_but_lets_managers_stop_it_and_download(
+    sharing_world,
+):
+    # @case grant-download-of-hosted-app_TC_012
+    world = sharing_world()
+    stopped = world.person("download_grantee")
+    removed = world.people.user()
+    world.creator.service.allow_download(world.app_id, [removed.user_id])
+    viewer = world.person("named_grantee")
+    reviewer = world.people.user(admin=True)
+    reviewer.service.suspend_application(world.app_id, SHARING_SUSPENSION_REASON)
+
+    should_be_hidden(
+        lambda: stopped.service.download_original(world.app_id),
+        "the live original of a suspended application",
+    )
+    should_be_the_original(
+        world.creator.apps.download_original(world.app_id),
+        world.artifact,
+        HTML_CONTENT_TYPE,
+        "the creator's live original",
+    )
+    should_be_the_original(
+        world.creator.apps.download_original(world.app_id, world.version.id),
+        world.artifact,
+        HTML_CONTENT_TYPE,
+        "the creator's original of the live version by its id",
+    )
+    should_refuse(
+        lambda: world.creator.service.allow_download(world.app_id, [viewer.user_id]),
+        APP_SUSPENDED_STATUS,
+        APP_SUSPENDED_CODE,
+        SHARE_SUSPENDED_MESSAGE,
+        "allowing download of a suspended application",
+    )
+    assert_that(
+        world.download_flags(),
+        equal_to({stopped.user_id: True, removed.user_id: True, viewer.user_id: False}),
+        "the refused call allowed nobody",
+    )
+
+    after_stop = world.creator.service.stop_download(world.app_id, [stopped.user_id])
+    after_removal = world.creator.service.unshare(world.app_id, [removed.user_id])
+
+    assert_that(
+        download_flags(after_stop),
+        has_entries({stopped.user_id: False}),
+        "the person keeps the view access without the download",
+    )
+    assert_that(
+        download_flags(after_removal),
+        is_not(has_key(removed.user_id)),
+        "the removed person is no longer listed",
     )

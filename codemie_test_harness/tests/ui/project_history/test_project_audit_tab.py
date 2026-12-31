@@ -23,6 +23,7 @@ Covers:
     empty state; there is no Domain filter
     Paging keeps the applied filter and the total
     A failed request shows an error with Retry
+    A notice replaces the table when activity recording is off
     The events reload after the project is saved
     The Who column shows the actor's name over their e-mail
     A Values cell shows no Actor ID row (the actor is in the Who column)
@@ -439,6 +440,22 @@ def test_failed_events_request_shows_error_with_retry_and_retry_restores_the_tab
 
     details_page.open_members_tab()
     details_page.should_have_members_tab_selected()
+
+
+# @case audit-durability-and-retention_TC_009
+@AS_PROJECT_ADMIN
+@pytest.mark.activity
+@pytest.mark.project
+@pytest.mark.ui
+def test_audit_tab_shows_a_notice_instead_of_the_table_when_recording_is_off(
+    page, history_trail
+):
+    details_page = ProjectDetailsPage(page)
+    details_page.serve_recording_disabled()
+
+    audit = details_page.navigate_to_audit(history_trail.project.name)
+
+    audit.should_show_recording_disabled_instead_of_table()
 
 
 # @case project-audit-tab_TC_013

@@ -13,13 +13,15 @@
 # limitations under the License.
 
 """
-UI tests: "Download all" in the agent workspace popup of a chat.
+UI tests: the agent workspace popup of a chat, "Download all" and the files it lists.
 
-Covers:
+"Download all" covers:
   TC_001  Download all is disabled on an empty workspace; the archive then holds the
           generated Python script and the uploaded file under their own names
   TC_002  Archive entries are byte-identical to the uploaded binary and text files
   TC_003  The archive of one chat does not include the files of another chat
+
+The last test covers a Jira attachment the assistant retrieved for a plain question.
 
 Gates of the flow: the chat header shows "Browse files" only after the first message,
 and an uploaded file reaches the workspace only when the message carrying it is sent.
@@ -27,6 +29,13 @@ and an uploaded file reaches the workspace only when the message carrying it is 
 
 import pytest
 
+from codemie_test_harness.tests.enums.tools import ProjectManagementTool, Toolkit
+from codemie_test_harness.tests.test_data.jira_attachments_test_data import (
+    EXCEL_CELL_VALUE,
+    EXCEL_FILE,
+    excel_question,
+    stored_path_pattern,
+)
 from codemie_test_harness.tests.ui.test_data.workspace_download_test_data import (
     BINARY_SAMPLE_FILE,
     GENERATE_SCRIPT_PROMPT,
@@ -127,3 +136,26 @@ def test_download_all_archive_excludes_files_of_another_chat(open_workspace_chat
     popup.should_have_archive_named(archive)
     popup.should_have_archive_entry(archive, TEXT_SAMPLE_FILE)
     popup.should_not_have_archive_entry(archive, OTHER_TEXT_SAMPLE_FILE)
+
+
+# @case retrieve-analyze-jira-issue-attachments_TC_001
+@pytest.mark.chat
+@pytest.mark.jira
+@pytest.mark.timeout(600)
+@pytest.mark.ui
+def test_jira_excel_question_is_answered_and_stored_file_is_listed(
+    jira_integration, jira_issue, assistant, open_assistant_chat
+):
+    attached = jira_issue.attach(EXCEL_FILE)
+    jira_assistant = assistant(
+        Toolkit.PROJECT_MANAGEMENT,
+        ProjectManagementTool.JIRA,
+        settings=jira_integration,
+    )
+    chat_page = open_assistant_chat(jira_assistant)
+
+    chat_page.send_message_and_wait_for_reply(excel_question(jira_issue.key), 1)
+    chat_page.should_show_number_in_reply(EXCEL_CELL_VALUE)
+
+    popup = chat_page.open_workspace_browser()
+    popup.should_list_one_attachment(stored_path_pattern(attached.id, attached.name))

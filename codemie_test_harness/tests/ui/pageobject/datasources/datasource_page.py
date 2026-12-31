@@ -375,6 +375,18 @@ class DataSourcePage(BasePage):
         return self
 
     @step
+    def should_see_name_exactly(self, name: str):
+        """The row's name cell shows the name as given, letter case included.
+
+        `get_table_row_by_name` matches by `filter(has_text=)`, which ignores case, so a row
+        shown in a different case is still found; this compares the cell text itself, and
+        `to_have_text` with a string is case-sensitive.
+        """
+        row = self.get_table_row_by_name(name)
+        expect(row.locator("button.font-bold")).to_have_text(name)
+        return self
+
+    @step
     def should_see_edit_dropdown_values(self):
         expect(self.row_menu_view_details_button).to_be_visible()
         expect(self.row_menu_edit_button).to_be_visible()

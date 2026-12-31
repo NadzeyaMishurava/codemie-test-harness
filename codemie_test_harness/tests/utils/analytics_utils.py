@@ -1709,6 +1709,23 @@ class AnalyticsUtils(BaseUtils):
             trace_id, lambda session: session.input_tokens > 0, "usage", timeout
         )
 
+    def wait_for_cli_session_cost(
+        self,
+        trace_id: str,
+        cost_usd: float,
+        tolerance: float,
+        timeout: float = CLI_SESSION_ROLLUP_TIMEOUT,
+    ) -> float | None:
+        """Poll the cost of a session until it is ``cost_usd``. Returns the last cost
+        whether or not it was (None if the session never rolled up); the caller asserts."""
+        session = poll_until(
+            lambda: self.find_cli_analytics_session(trace_id),
+            lambda row: row is not None and abs(row.cost_usd - cost_usd) <= tolerance,
+            timeout=timeout,
+            interval=5,
+        )
+        return None if session is None else session.cost_usd
+
     def wait_for_cli_session_end(
         self, trace_id: str, timeout: float = CLI_SESSION_ROLLUP_TIMEOUT
     ) -> CliAnalyticsSessionRow:

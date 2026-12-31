@@ -99,6 +99,9 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 from codemie_test_harness.tests.utils.admin_utils import AdminUtils
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_for_entity
+from codemie_test_harness.tests.test_data.projects_test_data import (
+    get_project_create_data,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
@@ -148,6 +151,7 @@ from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
+from codemie_test_harness.tests.utils.jira_attachment_utils import temporary_issue
 from codemie_test_harness.tests.utils.jira_seed import (
     SeedIssue,
     resolve_seeded,
@@ -227,6 +231,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_auditor_without_admin_roles,
     assert_principal_is,
     assert_stored_roles,
+    delete_projects_strict,
     wait_until_auditor_effective,
 )
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
@@ -1088,9 +1093,11 @@ def category_usage(
 
 
 @pytest.fixture
-def platform_user(keycloak_utils):
+def platform_user(keycloak_utils, user_utils):
     """User with no platform role and no project beyond their own personal project."""
-    with new_logged_in_user(keycloak_utils, user_email("member"), admin=False) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+    ) as user:
         yield user
 
 
@@ -1171,8 +1178,8 @@ def scoped_integrations():
 def personal_scheduler(integration_utils, scoped_integrations):
     """Factory: a USER scheduler of the harness account in the default project.
 
-    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
-    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    It shows in the Schedulers list, at All and User scope, and is deleted after the test.
+    The arguments are those of ``scheduler_credential_values``.
     """
 
     def _create(resource_type, resource_id, prompt=None, **credentials):
@@ -1422,7 +1429,9 @@ def unrelated_client(keycloak_utils):
         yield user.client
 
 
-def _module_user_client(keycloak_utils, user_utils, label, **role):
+def _module_user_client(
+    keycloak_utils, user_utils, admin_utils, project_utils, label, **role
+):
     """Generator body of the module-scoped sender fixtures: optional global role, deleted at the end."""
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
@@ -1430,35 +1439,58 @@ def _module_user_client(keycloak_utils, user_utils, label, **role):
             UserUtils(user.client).wait_until_user_management_effective(
                 changed_at=time.monotonic()
             )
+            # The probe patches a project of its own, never one that already exists on the stand.
+            probe = get_project_create_data()["name"]
+            admin_utils.create_project(probe)
+            try:
+                ProjectUtils(user.client).wait_until_cli_analytics_setting_writable(
+                    probe
+                )
+            finally:
+                delete_projects_strict(project_utils, [probe])
         yield user.client
 
 
 @pytest.fixture(scope="module")
-def gate_admin_client(keycloak_utils, user_utils):
+def gate_admin_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped global admin (ingest senders must outlive a single test)."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gateadmin", is_admin=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gateadmin",
+        is_admin=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_maintainer_client(keycloak_utils, user_utils):
+def gate_maintainer_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped user with the maintainer flag only."""
     yield from _module_user_client(
-        keycloak_utils, user_utils, "gatemaint", is_maintainer=True
+        keycloak_utils,
+        user_utils,
+        admin_utils,
+        project_utils,
+        "gatemaint",
+        is_maintainer=True,
     )
 
 
 @pytest.fixture(scope="module")
-def gate_member_client(keycloak_utils, user_utils):
+def gate_member_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user (MB); gate_projects makes it a member of p_on and p_off."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gatemember")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gatemember"
+    )
 
 
 @pytest.fixture(scope="module")
-def gate_outsider_client(keycloak_utils, user_utils):
+def gate_outsider_client(keycloak_utils, user_utils, admin_utils, project_utils):
     """Module-scoped plain user with no membership in any gate project (NR)."""
-    yield from _module_user_client(keycloak_utils, user_utils, "gateoutsider")
+    yield from _module_user_client(
+        keycloak_utils, user_utils, admin_utils, project_utils, "gateoutsider"
+    )
 
 
 @pytest.fixture
@@ -1598,23 +1630,35 @@ def isolated_datasources(isolated_user):
 
 @pytest.fixture
 def isolated_tool_assistant(isolated_assistant):
-    """Factory: an assistant of isolated_user with one tool and no integration attached.
+    """Factory: an assistant of isolated_user with one tool.
 
     The tool resolves its integration in the platform's default order (user, global,
-    project), which the default-integration tests check. context is one Context, for
-    example code_context(datasource). The project defaults to isolated_user.project_a.
+    project), which the default-integration tests check, unless settings pins one on the
+    toolkit and the tool. context is one Context or a list of them, for example
+    code_context(datasource); a list gives the assistant several data sources, in that
+    order. The project defaults to isolated_user.project_a.
 
     Create the integration the tool resolves BEFORE calling the factory: the platform
     refuses to create a tool assistant whose integration does not resolve yet (it answers
     without an assistant_id and create_assistant then times out).
     """
 
-    def _create(toolkit, tool_name, context=None, project_name=None):
+    def _create(toolkit, tool_name, context=None, project_name=None, settings=None):
+        if not context:
+            contexts = []
+        elif isinstance(context, (list, tuple)):
+            contexts = list(context)
+        else:
+            contexts = [context]
         kwargs = {
             "toolkits": [
-                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+                ToolKitDetails(
+                    toolkit=toolkit,
+                    tools=[ToolDetails(name=tool_name, settings=settings)],
+                    settings=settings,
+                )
             ],
-            "context": [context] if context else [],
+            "context": contexts,
             "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
         }
         if project_name:
@@ -2084,6 +2128,12 @@ def gitlab_repo_link():
 
 
 @pytest.fixture(scope="session")
+def github_repo_link():
+    """URL of the GitHub test repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITHUB_PROJECT")
+
+
+@pytest.fixture(scope="session")
 def gitlab_server_url():
     """Scheme and host of the GitLab server the `gitlab_integration` points at, without a trailing slash."""
     return CredentialsManager.get_parameter("GITLAB_URL").rstrip("/")
@@ -2453,6 +2503,13 @@ def jira_integration(integration_utils, jira_seed_issue):
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture
+def jira_issue():
+    """A fresh Jira issue, deleted after the test."""
+    with temporary_issue() as issue:
+        yield issue
 
 
 @pytest.fixture(scope="function")

@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import io
 import re
+import zipfile
 
 import pytest
 from hamcrest import assert_that, equal_to
@@ -33,12 +35,18 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceFilterType,
     DataSourceStatus,
     GIT_REPO_LINK_PLACEHOLDER,
+    MP4_BUNDLE_MP4_ENTRIES,
+    MP4_BUNDLE_REJECTED_TOAST,
+    MP4_BUNDLE_ZIP_NAME,
     SUBTITLE_CREATE_DATASOURCE,
     TITLE_CREATE_DATASOURCE,
     UNSUPPORTED_FILE_NAME,
     UNSUPPORTED_FILE_TYPE_TOAST,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.base_utils import (
+    get_random_mixed_case_name,
+    get_random_name,
+)
 from codemie_test_harness.tests.utils.constants import FILES_PATH
 
 TXT_FILE_NAME = "test.txt"
@@ -49,6 +57,21 @@ def unsupported_file(tmp_path):
     """A few-byte file with an extension the File datasource refuses; only the name is checked."""
     path = tmp_path / UNSUPPORTED_FILE_NAME
     path.write_bytes(b"\x00\x00\x00")
+    return str(path)
+
+
+@pytest.fixture
+def mp4_bundle_zip(tmp_path):
+    """ZIP with a text file, MP4 files in two folders and a nested ZIP holding one more."""
+    nested = io.BytesIO()
+    with zipfile.ZipFile(nested, "w") as archive:
+        archive.writestr("inner.mp4", b"\x00\x00\x00")
+    path = tmp_path / MP4_BUNDLE_ZIP_NAME
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("doc.txt", "A supported text file")
+        for entry in MP4_BUNDLE_MP4_ENTRIES:
+            archive.writestr(entry, b"\x00\x00\x00")
+        archive.writestr("nested.zip", nested.getvalue())
     return str(path)
 
 
@@ -220,6 +243,69 @@ def test_create_git_datasource(page, gitlab_integration, cleanup_file_datasource
         type_=DataSourceFilterType.CODE,
         created_by=TEST_USER,
     )
+
+
+# @case consistent-case-datasource-integration-names_TC_001
+@pytest.mark.gitlab
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_git_datasource_with_mixed_case_name_is_listed_as_entered(
+    page, gitlab_integration, cleanup_file_datasources
+):
+    """The create form sends the Git datasource name as typed; the list shows it in the same case."""
+    datasource_page = DataSourcePage(page)
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_mixed_case_name()
+
+    create_page.navigate_to()
+    datasource = create_page.create_git_datasource(
+        name=name,
+        project_name=PROJECT,
+        repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        integration=gitlab_integration.alias,
+    )
+    cleanup_file_datasources.append(datasource)
+
+    datasource_page.should_see_table_row_with_values(
+        name=datasource,
+        status=DataSourceStatus.COMPLETED,
+        project=PROJECT,
+        type_=DataSourceFilterType.CODE,
+        created_by=TEST_USER,
+    )
+    datasource_page.should_see_name_exactly(name)
+
+
+# @case consistent-case-datasource-integration-names_TC_002
+@pytest.mark.gitlab
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_git_faq_datasource_with_mixed_case_name_is_listed_as_entered(
+    page, gitlab_integration, cleanup_file_datasources
+):
+    """A Git FAQ datasource (Git type, Content Processing Strategy FAQ) keeps its mixed-case name in the list."""
+    datasource_page = DataSourcePage(page)
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_mixed_case_name()
+
+    create_page.navigate_to()
+    datasource = create_page.create_git_faq_datasource(
+        name=name,
+        project_name=PROJECT,
+        repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        integration=gitlab_integration.alias,
+    )
+    cleanup_file_datasources.append(datasource)
+
+    datasource_page.should_see_table_row_with_values(
+        name=datasource,
+        status=DataSourceStatus.COMPLETED,
+        project=PROJECT,
+        created_by=TEST_USER,
+    )
+    datasource_page.should_see_name_exactly(name)
 
 
 @pytest.mark.confluence
@@ -433,3 +519,94 @@ def test_file_datasource_form_rejects_unsupported_file_type(
         UNSUPPORTED_FILE_NAME, UNSUPPORTED_FILE_TYPE_TOAST
     )
     create_page.should_see_uploaded_file_by_name(TXT_FILE_NAME)
+
+
+# @case file-datasource-accepts-unsupported-files_TC_001
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_file_datasource_rejects_zip_holding_unsupported_files(
+    page,
+    datasource_utils,
+    mp4_bundle_zip,
+    txt_file_datasource,
+    cleanup_file_datasources,
+):
+    """A ZIP holding MP4 files is refused on File datasource create and update.
+
+    The error toast names every MP4 entry with its path inside the archive, the MP4 in the
+    nested ZIP is not listed, nothing is created and the existing datasource keeps its files.
+    """
+    create_page = CreateEditDatasourcePage(page)
+    name = get_random_name()
+    cleanup_file_datasources.append(name)
+
+    # Steps:
+    # 1. Open the create page and select the File datasource type
+    # 2. Fill the required fields and stage a text file and the ZIP holding MP4 files
+    # 3. Save: the create request answers 422 and the toast names every MP4 entry
+    # 4. No datasource with this name exists
+    # 5. Read the existing File datasource
+    # 6. Open its edit page and stage the same ZIP
+    # 7. Save: the update request answers 422 with the same toast
+    # 8. The existing datasource keeps its files
+
+    # Step 1: open the create page
+    create_page.navigate_to()
+    create_page.dismiss_guided_tour_if_shown()
+    create_page.select_project(PROJECT)
+    create_page.select_datasource_type(DataSourceFilterType.FILE)
+    create_page.should_see_file_fields()
+
+    # Step 2: fill the form and stage both files
+    create_page.fill_name(name)
+    create_page.fill_description("[Autotest] File datasource from a ZIP holding MP4")
+    create_page.select_file(str(FILES_PATH / TXT_FILE_NAME))
+    create_page.should_see_uploaded_file_by_name(TXT_FILE_NAME)
+    create_page.select_file(mp4_bundle_zip)
+    create_page.should_see_uploaded_file_by_name(MP4_BUNDLE_ZIP_NAME)
+
+    # Step 3: save the new datasource
+    create_status = create_page.click_create_and_get_file_upload_status()
+    assert_that(create_status, equal_to(422), "The ZIP holding MP4 files is accepted")
+    create_page.should_see_upload_rejected(MP4_BUNDLE_REJECTED_TOAST)
+    create_page.should_stay_on_create_page()
+
+    # Step 4: nothing is created
+    assert_that(
+        datasource_utils.count_datasources_by_name(name, PROJECT),
+        equal_to(0),
+        "A File datasource is created although its ZIP was refused",
+    )
+
+    # Step 5: read the existing datasource
+    before = datasource_utils.get_datasource(txt_file_datasource.id)
+    assert_that(
+        before.processing_info.processed_documents_count,
+        equal_to(1),
+        "The existing datasource does not hold exactly its one text file",
+    )
+
+    # Step 6: stage the ZIP on the edit page
+    create_page.navigate_to_edit(txt_file_datasource.id)
+    create_page.dismiss_guided_tour_if_shown()
+    create_page.should_see_uploaded_file_by_name(TXT_FILE_NAME)
+    create_page.select_file(mp4_bundle_zip)
+    create_page.should_see_uploaded_file_by_name(MP4_BUNDLE_ZIP_NAME)
+
+    # Step 7: save the existing datasource
+    update_status = create_page.click_save_and_get_file_upload_status()
+    assert_that(update_status, equal_to(422), "The ZIP holding MP4 files is accepted")
+    create_page.should_see_upload_rejected(MP4_BUNDLE_REJECTED_TOAST)
+
+    # Step 8: the existing datasource is unchanged
+    after = datasource_utils.get_datasource(txt_file_datasource.id)
+    assert_that(
+        after.processed_documents,
+        equal_to(before.processed_documents),
+        "A rejected update changed the datasource's files",
+    )
+    assert_that(
+        after.processing_info.processed_documents_count,
+        equal_to(before.processing_info.processed_documents_count),
+        "A rejected update changed the number of indexed documents",
+    )

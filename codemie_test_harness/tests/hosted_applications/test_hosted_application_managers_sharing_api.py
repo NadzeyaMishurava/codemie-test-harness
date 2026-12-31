@@ -16,7 +16,8 @@
 
 The managers are its creator, the admins of its project, platform admins and maintainers. Anyone
 else is refused on every sharing route, and a suspended application takes no new access while its
-managers may still take access away. The activity log names the manager who acted.
+managers may still take access away. The same people allow and stop the download of the original.
+The activity log names the manager who acted.
 """
 
 from functools import partial
@@ -29,23 +30,28 @@ from hamcrest import (
     contains_string,
     empty,
     equal_to,
+    has_entries,
     has_item,
+    has_properties,
     is_,
     is_not,
     not_none,
 )
-from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     APP_SUSPENDED_CODE,
     APP_SUSPENDED_STATUS,
     CAN_SHARE_PERSONAS,
+    DOWNLOAD_ACCESS_ROUTES,
+    DOWNLOAD_ALLOWED_EVENT,
+    DOWNLOAD_STOPPED_EVENT,
     GRANT_ADDED_EVENT,
     GRANT_REMOVALS,
     GRANT_REMOVED_EVENT,
     LINK_CREATED_EVENT,
     LINK_REVOKED_EVENT,
     NON_CREATOR_MANAGERS,
+    REFUSED_ALLOW_DOWNLOAD_INPUTS,
     REFUSED_SHARE_INPUTS,
     REVOCATION_WAIT_SECONDS,
     SESSION_ENDED_STATUS,
@@ -57,28 +63,20 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.hosted_application_utils import (
-    error_code,
-    error_message,
-    error_status,
+    refused_field_locations,
 )
 from codemie_test_harness.tests.utils.hosted_content_utils import (
     HostedContentSession,
 )
 from codemie_test_harness.tests.utils.hosted_sharing_utils import (
     activity_event,
+    activity_events,
+    download_flags,
     shared_ids,
 )
+from codemie_test_harness.tests.utils.hosted_verification_utils import should_refuse
 
 CAPABILITY = "features:hostedApplications"
-
-
-def should_refuse(call, status: int, code, message: str, what: str) -> None:
-    """``call`` fails with exactly this status, platform error code and message."""
-    with pytest.raises(HTTPError) as refused:
-        call()
-    assert_that(error_status(refused.value), equal_to(status), f"{what}: the status")
-    assert_that(error_code(refused.value), equal_to(code), f"{what}: the error code")
-    assert_that(error_message(refused.value), equal_to(message), f"{what}: the message")
 
 
 def page_after_revocation(session: HostedContentSession):
@@ -91,9 +89,9 @@ def page_after_revocation(session: HostedContentSession):
     )
 
 
-def should_refuse_every_sharing_route(service, app_id: str, user_id: str, refusal):
-    """Each sharing route answers the caller behind ``service`` with the refusal of ``refusal``."""
-    for route in SHARING_ROUTES:
+def should_refuse_routes(routes, service, app_id: str, user_id: str, refusal):
+    """Each of ``routes`` answers the caller behind ``service`` with the refusal of ``refusal``."""
+    for route in routes:
         should_refuse(
             partial(route.call, service, app_id, user_id),
             refusal.status,
@@ -296,26 +294,40 @@ def test_manager_reuses_and_revokes_the_creators_share_link_and_the_log_names_th
 @pytest.mark.api
 def test_non_manager_is_refused_on_every_sharing_route(sharing_world, refusal):
     # @case hosted-app-managers-share_TC_005
+    # @case grant-download-of-hosted-app_TC_013
     world = sharing_world(shared=refusal.shared, published=refusal.published)
     bystander = world.people.user()
     world.creator.service.share_with_users(world.app_id, [bystander.user_id])
     world.creator.service.create_share_link(world.app_id)
     outsider = world.person(refusal.role)
     grants_before = world.shared_with_ids()
+    flags_before = world.download_flags()
     link_before = world.live_link_token()
     assert_that(
         grants_before, has_item(bystander.user_id), "the application has a grant"
     )
     assert_that(link_before, not_none(), "the application has a live link")
 
-    should_refuse_every_sharing_route(
-        outsider.service, world.app_id, bystander.user_id, refusal
+    should_refuse_routes(
+        SHARING_ROUTES, outsider.service, world.app_id, bystander.user_id, refusal
+    )
+    should_refuse_routes(
+        DOWNLOAD_ACCESS_ROUTES,
+        outsider.service,
+        world.app_id,
+        outsider.user_id,
+        refusal,
     )
 
     assert_that(
         world.shared_with_ids(),
         equal_to(grants_before),
         "the refused calls left the grants as they were",
+    )
+    assert_that(
+        world.download_flags(),
+        equal_to(flags_before),
+        "the refused calls changed nobody's download access",
     )
     assert_that(
         world.live_link_token(),
@@ -440,4 +452,115 @@ def test_suspended_application_refuses_new_access_and_lets_a_manager_remove_acce
         manager.service.get_share_link(world.app_id).link,
         is_(None),
         "no live link remains",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "allow_input",
+    REFUSED_ALLOW_DOWNLOAD_INPUTS,
+    ids=[item.id for item in REFUSED_ALLOW_DOWNLOAD_INPUTS],
+)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_allowing_download_for_the_creator_or_an_invalid_list_of_people_is_refused_whole(
+    sharing_world, allow_input
+):
+    # @case grant-download-of-hosted-app_TC_017
+    world = sharing_world()
+    project_admin = world.person("project_admin")
+    person = world.people.user()
+    user_ids = allow_input.recipients(world)
+
+    refusal = should_refuse(
+        lambda: project_admin.service.allow_download(world.app_id, user_ids),
+        allow_input.status,
+        allow_input.code,
+        allow_input.message(user_ids),
+        f"allowing download for '{allow_input.id}'",
+    )
+    assert_that(
+        refused_field_locations(refusal),
+        equal_to(list(allow_input.refused_fields)),
+        "the request fields the refusal names",
+    )
+
+    assert_that(
+        world.shared_with_ids(),
+        empty(),
+        "nobody named in the refused request is granted",
+    )
+    allowed = project_admin.service.allow_download(world.app_id, [person.user_id])
+    assert_that(
+        download_flags(allowed),
+        equal_to({person.user_id: True}),
+        "the same manager allows one valid person",
+    )
+
+
+def should_be_recorded_once(events, actor, person, before: bool, after: bool, what):
+    """``events`` is one event: ``actor`` changed the download of ``person``, at a recorded time."""
+    assert_that(
+        events,
+        contains_exactly(
+            has_properties(
+                actor_id=actor.user_id,
+                created_at=not_none(),
+                attributes=has_entries(
+                    principal_id=person.user_id,
+                    before=before,
+                    after=after,
+                    occurred_at=not_none(),
+                ),
+            )
+        ),
+        what,
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_activity_log_records_each_change_of_download_access_once(
+    sharing_world, hosted_activity
+):
+    # @case grant-download-of-hosted-app_TC_014
+    world = sharing_world()
+    project_admin = world.person("project_admin")
+    person = world.people.user()
+
+    project_admin.service.allow_download(world.app_id, [person.user_id])
+    project_admin.service.allow_download(world.app_id, [person.user_id])
+    world.creator.service.stop_download(world.app_id, [person.user_id])
+    world.creator.service.stop_download(world.app_id, [person.user_id])
+    project_admin.service.unshare(world.app_id, [person.user_id])
+
+    # The removal is the last change: once it is in the log, so is every earlier event.
+    removed = activity_event(
+        hosted_activity,
+        world.app_id,
+        GRANT_REMOVED_EVENT,
+        principal_id=person.user_id,
+    )
+    assert_that(removed, not_none(), "the activity log records the removal")
+    assert_that(
+        removed.actor_id,
+        equal_to(project_admin.user_id),
+        "the removal names the manager who removed the person",
+    )
+    should_be_recorded_once(
+        activity_events(hosted_activity, world.app_id, DOWNLOAD_ALLOWED_EVENT),
+        project_admin,
+        person,
+        before=False,
+        after=True,
+        what="allowing twice is recorded once",
+    )
+    should_be_recorded_once(
+        activity_events(hosted_activity, world.app_id, DOWNLOAD_STOPPED_EVENT),
+        world.creator,
+        person,
+        before=True,
+        after=False,
+        what="stopping twice is recorded once",
     )

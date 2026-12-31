@@ -26,6 +26,7 @@ from collections.abc import Callable
 
 import pytest
 from hamcrest import assert_that, contains_string, equal_to, is_not
+from requests import HTTPError
 
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import Default
@@ -34,6 +35,7 @@ from codemie_test_harness.tests.test_data.google_datasource_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import (
     assert_tool_triggered,
+    get_random_mixed_case_name,
     get_random_name,
 )
 from codemie_test_harness.tests.utils.constants import FILES_PATH, test_project_name
@@ -283,3 +285,50 @@ def test_assistant_searches_file_datasource_after_project_transfer(
     finally:
         if ds:
             datasource_utils.delete_datasource(ds)
+
+
+# @case consistent-case-datasource-integration-names_TC_006
+@pytest.mark.datasource
+@pytest.mark.file
+@pytest.mark.api
+def test_file_datasource_move_rejected_when_target_project_has_name_differing_only_in_case(
+    datasource_utils, created_datasources
+):
+    """Moving a file datasource to a project that holds the same name in another letter case is a 409."""
+    name = get_random_mixed_case_name()
+    lower_case_name = name.lower()
+    target_datasource = datasource_utils.create_file_datasource(
+        name=name,
+        files=[str(FILES_PATH / _TXT_FILE)],
+        project_name=test_project_name,
+    )
+    created_datasources.append(target_datasource)
+    moved_datasource = datasource_utils.create_file_datasource(
+        name=lower_case_name,
+        files=[str(FILES_PATH / _TXT_FILE)],
+    )
+    created_datasources.append(moved_datasource)
+    assert_that(moved_datasource.project_name, equal_to(PROJECT))
+
+    with pytest.raises(HTTPError) as move_error:
+        datasource_utils.send_move_file_datasource_request(
+            moved_datasource.id, test_project_name
+        )
+    assert_that(
+        move_error.value.response.status_code,
+        equal_to(409),
+        "A move into a project holding the same name in another letter case must be rejected",
+    )
+
+    assert_that(
+        datasource_utils.get_datasource(moved_datasource.id).project_name,
+        equal_to(PROJECT),
+        "A rejected move changed the project of the datasource",
+    )
+    assert_that(
+        datasource_utils.count_datasources_by_name(
+            lower_case_name, project_name=test_project_name
+        ),
+        equal_to(0),
+        "A rejected move left a copy in the target project",
+    )

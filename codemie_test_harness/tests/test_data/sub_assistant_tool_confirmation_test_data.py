@@ -114,6 +114,22 @@ def read_then_create_request(delegate: str, seed, summary: str) -> str:
     )
 
 
+def read_then_download_request(
+    delegate: str, issue_key: str, attachment_id: str
+) -> str:
+    """User message: the sub-assistant reads a Jira issue, then retrieves its attachment."""
+    url = f"/rest/api/2/issue/{issue_key}"
+    return (
+        f"Delegate this task to your sub-assistant '{delegate}', which must do two "
+        "steps strictly in order. Step 1: call the Generic Jira Tool with "
+        f"relative_url={url} method=GET params={{'fields': 'summary'}} and without "
+        "download_attachment, and wait for its result. Step 2: only after step 1 has "
+        f"returned, call the Generic Jira Tool with relative_url={url} method=GET and "
+        f"download_attachment={attachment_id}. Do not start step 2 before step 1 has "
+        "returned."
+    )
+
+
 # Every tool-call policy a sub-assistant can carry (the orchestrator must keep it).
 sub_assistant_policies = [
     pytest.param(ToolCallPolicy.AUTO_APPROVE, id="auto_approve"),

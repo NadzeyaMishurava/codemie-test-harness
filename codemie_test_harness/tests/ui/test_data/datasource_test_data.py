@@ -50,6 +50,16 @@ class DataSourceType(str, Enum):
         return self.value
 
 
+class ContentProcessingStrategy(str, Enum):
+    """Options of the Git form's Content Processing Strategy; FAQ makes it a Git FAQ datasource."""
+
+    DEFAULT = "Default"
+    FAQ = "FAQ"
+
+    def __str__(self):
+        return self.value
+
+
 class DataSourceFilterStatus(str, Enum):
     COMPLETED = "Completed"
     FAILED = "Failed"
@@ -148,6 +158,16 @@ UNSUPPORTED_FILE_NAME = "video.mp4"
 UNSUPPORTED_FILE_TYPE_TOAST = (
     f"Unsupported file type: {UNSUPPORTED_FILE_NAME}. "
     "Files with extension .mp4 cannot be indexed and were not added."
+)
+
+# A ZIP passes the form's file-type filter, so the MP4 entries inside it are refused by
+# the server on save. The toast lists them in archive order; the nested ZIP is skipped.
+MP4_BUNDLE_ZIP_NAME = "mp4_bundle.zip"
+MP4_BUNDLE_MP4_ENTRIES = ("a/clip.mp4", "b/clip.mp4", "b/Intro.MP4")
+MP4_BUNDLE_REJECTED_TOAST = (
+    "Files with extension .mp4 are not supported and cannot be indexed: "
+    + ", ".join(f"{MP4_BUNDLE_ZIP_NAME}: {entry}" for entry in MP4_BUNDLE_MP4_ENTRIES)
+    + "."
 )
 EMPTY_GOOGLE_LINK_ERROR = "Google Docs link is required"
 EMPTY_INTEGRATION_ERROR = "Integration is required for this data source type"

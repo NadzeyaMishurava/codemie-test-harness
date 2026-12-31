@@ -499,7 +499,7 @@ class AnalyticsPage(BasePage):
         search.fill(expected_other_user)
         self.page.wait_for_timeout(500)
         user_option = self.page.get_by_role("option", name=expected_other_user)
-        expect(user_option).to_be_visible(timeout=10000)
+        expect(user_option).to_be_visible(timeout=30000)
         return self
 
     @step

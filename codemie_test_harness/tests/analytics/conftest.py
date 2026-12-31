@@ -166,10 +166,12 @@ def gate_projects(
     real-roles precondition (an unrelated user gets 404, i.e. the BE is not ENV=local)
     before any grant.
     """
-    names = [get_project_create_data()["name"] for _ in range(2)]
+    names = []  # a name is recorded only once its project exists
     try:
-        for name, enabled in zip(names, (True, False)):
+        for enabled in (True, False):
+            name = get_project_create_data()["name"]
             admin_utils.create_project(name)
+            names.append(name)
             ProjectUtils(gate_admin_client).update_project(
                 name, cli_analytics_enabled=enabled
             )
@@ -250,12 +252,14 @@ def lifecycle_projects(
     gate_member_client,
 ):
     """Two fresh projects X and Y, both enabled, the member sender granted in both."""
-    names = [get_project_create_data()["name"] for _ in range(2)]
+    names = []  # a name is recorded only once its project exists
     admin = ProjectUtils(gate_admin_client)
     try:
         member_id = gate_member_client.users.about_me().user_id
-        for name in names:
+        for _ in range(2):
+            name = get_project_create_data()["name"]
             admin_utils.create_project(name)
+            names.append(name)
             admin.update_project(name, cli_analytics_enabled=True)
             user_utils.assign_user_to_project(member_id, name)
         wait_until_accessible(gate_member_client, names)

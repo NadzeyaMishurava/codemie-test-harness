@@ -356,8 +356,8 @@ def workspace_assistant(assistant):
 
 
 @pytest.fixture
-def open_workspace_chat(page, workspace_assistant):
-    """Factory ``() -> ChatPage``: a fresh conversation with the workspace assistant, opened in the UI.
+def open_assistant_chat(page):
+    """Factory ``(assistant) -> ChatPage``: a fresh conversation with the assistant, opened in the UI.
 
     Every call creates a separate chat (its own workspace). The conversation id is
     registered right after creation, so teardown deletes all of them even when opening
@@ -365,11 +365,9 @@ def open_workspace_chat(page, workspace_assistant):
     """
     created_ids = []
 
-    def _open() -> ChatPage:
+    def _open(chat_assistant) -> ChatPage:
         conversation = get_client().conversations.create(
-            ConversationCreateRequest(
-                initial_assistant_id=workspace_assistant.id, folder=""
-            )
+            ConversationCreateRequest(initial_assistant_id=chat_assistant.id, folder="")
         )
         chat_id = conversation.get("id")
         created_ids.append(chat_id)
@@ -386,6 +384,12 @@ def open_workspace_chat(page, workspace_assistant):
             get_client().conversations.delete(chat_id)
         except Exception as e:
             logger.warning(f"Failed to delete conversation {chat_id}: {e}")
+
+
+@pytest.fixture
+def open_workspace_chat(workspace_assistant, open_assistant_chat):
+    """Factory ``() -> ChatPage``: a fresh conversation with the workspace assistant, opened in the UI."""
+    return lambda: open_assistant_chat(workspace_assistant)
 
 
 @pytest.fixture
@@ -492,7 +496,7 @@ def isolated_owner_apps(isolated_user):
     """Hosted-application helper of ``isolated_user``; deletes what the test created."""
     apps = HostedApplicationUtils(isolated_user.client)
     yield apps
-    apps.cleanup()
+    apps.cleanup(wait_for_purge=True)
 
 
 @pytest.fixture

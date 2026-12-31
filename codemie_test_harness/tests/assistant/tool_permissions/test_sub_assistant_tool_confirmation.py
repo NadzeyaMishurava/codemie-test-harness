@@ -63,13 +63,16 @@ from codemie_test_harness.tests.test_data.sub_assistant_tool_confirmation_test_d
     WAITING_MESSAGE,
     create_ticket_request,
     read_then_create_request,
+    read_then_download_request,
     refused_resume_requests,
     sub_assistant_policies,
     unique_ticket_summary,
 )
+from codemie_test_harness.tests.test_data.jira_attachments_test_data import EXCEL_FILE
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
 from codemie_test_harness.tests.utils.tool_confirmation_utils import (
+    downloads_attachment,
     error_message,
     final_reply,
     is_delegation_step,
@@ -376,6 +379,62 @@ def test_approve_for_me_sub_assistant_runs_read_call_and_pauses_on_write_call(
         {jira_call_method(t) for t in waiting_thoughts(chunks)},
         equal_to({"POST"}),
         "Only the write call may be waiting",
+    )
+
+
+# ---------------------------------------------------------------------------
+# approve-for-me: a GET that downloads an attachment waits, a plain GET does not
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.assistant
+@pytest.mark.sub_assistant
+@pytest.mark.jira
+@pytest.mark.api
+def test_approve_for_me_sub_assistant_pauses_on_attachment_download(
+    client, sub_assistant_chain, jira_issue
+):
+    # @case retrieve-analyze-jira-issue-attachments_TC_017
+    attached = jira_issue.attach(EXCEL_FILE)
+    chain = sub_assistant_chain(policy=ToolCallPolicy.APPROVE_FOR_ME)
+
+    chunks = start_turn(
+        client,
+        chain.root.id,
+        chain.conversation_id,
+        read_then_download_request(chain.writer.name, jira_issue.key, attached.id),
+    )
+
+    calls = [
+        t for t in thoughts_by_id(chunks).values() if jira_call_method(t) is not None
+    ]
+    downloads = [t for t in calls if downloads_attachment(t, attached.id)]
+    plain_reads = [t for t in calls if t not in downloads]
+    assert_that(
+        {jira_call_method(t) for t in calls},
+        equal_to({"GET"}),
+        "Both Jira calls are GET requests, so the method alone cannot tell them apart",
+    )
+    assert_that(
+        plain_reads,
+        is_not(empty()),
+        "The plain read of the issue must be called",
+    )
+    assert_that(
+        [t for t in plain_reads if not _is_executed_jira_call(t)],
+        empty(),
+        "The plain read must run to completion without asking",
+    )
+    assert_that(
+        [(t.get("interrupted"), t.get("message")) for t in downloads],
+        equal_to([(True, WAITING_MESSAGE)]),
+        "The attachment download must be called once and wait for approval",
+    )
+    workspace = client.workspaces.create(chain.conversation_id)
+    assert_that(
+        client.workspaces.list_files(workspace.id),
+        empty(),
+        "Nothing may be stored while the download waits",
     )
 
 
