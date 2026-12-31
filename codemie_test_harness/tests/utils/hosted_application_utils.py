@@ -37,6 +37,7 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     MAX_APPLICATIONS,
     MAX_OPEN_UPLOADS,
     HostedArtifact,
+    HostedSite,
     html_artifact,
 )
 from codemie_test_harness.tests.utils.base_utils import (
@@ -96,6 +97,15 @@ def error_text(error: HTTPError) -> str:
     return " | ".join(
         [error_message(error), *(str(field.get("message", "")) for field in fields)]
     )
+
+
+def refused_field_locations(error: HTTPError) -> list[tuple[str, ...]]:
+    """Where each request field a failed call refuses sits; empty when the refusal names no field."""
+    try:
+        fields = error.response.json()["error"]["details"]["fields"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+    return [tuple(field["location"]) for field in fields]
 
 
 def category_pairs(app: HostedApplication) -> list[tuple[str, str]]:
@@ -365,6 +375,12 @@ class HostedApplicationUtils(BaseUtils):
         assert_that(live.active_version_id, equal_to(version.id), "the version is live")
         return version
 
+    def create_live_site(self, project: str, site: HostedSite) -> HostedApplication:
+        """Create an application whose live version is ``site``, routed the way the site needs."""
+        app = self.create_app(project)
+        self.go_live(app.id, site, site.routing_mode)
+        return self.get_app(app.id)
+
     def existing_category_id(self) -> str:
         """The id of a category the platform already has; the tests never delete it."""
         if self._category_id is None:
@@ -468,14 +484,30 @@ class HostedApplicationUtils(BaseUtils):
             self.start_upload(app.id, html_artifact())
         return lambda: self.start_upload(app.id, html_artifact())
 
-    def cleanup(self) -> None:
-        """Delete every application this helper created; an application already gone is skipped."""
+    def cleanup(self, wait_for_purge: bool = False) -> None:
+        """Delete every application this helper created; an application already gone is skipped.
+
+        The platform removes a deleted application in the background, and until that is done the
+        application still blocks the deletion of its project. Pass ``wait_for_purge`` when the
+        project is deleted next.
+        """
 
         def delete(app_id: str) -> None:
             try:
                 self.delete_app(app_id)
             except Exception as error:
                 logger.warning(f"Failed to delete hosted application {app_id}: {error}")
+            if wait_for_purge:
+                wait(app_id)
+
+        def wait(app_id: str) -> None:
+            try:
+                state = self.wait_until_purged(app_id).state
+            except Exception as error:
+                logger.warning(f"No deletion status of application {app_id}: {error}")
+                return
+            if state != "purged":
+                logger.warning(f"Hosted application {app_id} is still '{state}'")
 
         with ThreadPoolExecutor(max_workers=BULK_WORKERS) as pool:
             list(pool.map(delete, list(self._app_ids)))

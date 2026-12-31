@@ -138,6 +138,27 @@ class HostedApplicationDetailsPage(HostedPageBase):
         expect(self.open_button).to_be_visible(timeout=READY_TIMEOUT_MS)
         return self
 
+    @property
+    def not_available_heading(self) -> Locator:
+        """What the page says instead of an application that is missing or closed to the reader."""
+        return self.page.get_by_role(
+            "heading", name="This application is not available"
+        )
+
+    @step
+    def open_unavailable(self, app_id: str):
+        """Open the details address of an application the reader cannot see; the page says so."""
+        self.page.goto(f"/apps/{app_id}")
+        expect(self.not_available_heading).to_be_visible(timeout=READY_TIMEOUT_MS)
+        return self
+
+    @step
+    def should_offer_nothing(self, app_name: str):
+        """The page has neither Open nor the More options menu that holds the download."""
+        expect(self.open_button).to_have_count(0)
+        expect(self.more_options_button(app_name)).to_have_count(0)
+        return self
+
     @step
     def click_open(self):
         """Press Open."""

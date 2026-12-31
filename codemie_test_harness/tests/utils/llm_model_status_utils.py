@@ -23,6 +23,7 @@ one must restore it in a fixture teardown and carry
 ``xdist_group(name="model_status")`` so that such tests never overlap.
 """
 
+import math
 import time
 
 from hamcrest import assert_that, empty, greater_than_or_equal_to
@@ -30,6 +31,7 @@ from hamcrest import assert_that, empty, greater_than_or_equal_to
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.admin import (
     AdminLLMModel,
+    AdminModelCost,
     GlobalDefaultLLMModel,
     LLMModelRetireResult,
     LLMModelStatusBulkItem,
@@ -61,6 +63,18 @@ CONSISTENT_CATALOG_READS = 4
 # and reading again, up to this many times, this many seconds apart.
 MODEL_RELOAD_ATTEMPTS = 12
 MODEL_RELOAD_INTERVAL = 3.0
+
+# A price must reach every instance, not just most of them: CLI Analytics stores a
+# session's cost with the model list of whichever instance refreshes it, and re-prices
+# a stored cost only when the session's token counts change. A reload reaches only the
+# instance that serves it, and a read shows only the price of the instance that serves
+# it. So the wait reloads and reads until this many reads in a row show the price. With
+# reads spread at random over N instances, one instance still at the old price goes
+# unread that long with a chance of ((N-1)/N)^reads: about 1 in a million for 2 instances, 1 in 3,000 for 3
+# and 1 in 300 for 4. Raise it on a stand with more instances.
+ALL_INSTANCES_CONSISTENT_READS = 20
+ALL_INSTANCES_RELOAD_ATTEMPTS = 60
+ALL_INSTANCES_RELOAD_INTERVAL = 1.0
 
 # Model types the SDK can list as a user sees them (`typed_catalog_of`). Any other
 # type (audio_transcription) is only visible in the admin status list.
@@ -144,24 +158,39 @@ class LlmModelStatusUtils(BaseUtils):
         """Make the instance serving the call reload its models from the proxy (admin only)."""
         return self.client.admin.reload_llm_models()
 
-    def _wait_after_reloads(self, is_done, wanted: str) -> None:
-        """Reload and read until `is_done()` holds on several reads in a row, or fail.
+    def _wait_after_reloads(
+        self,
+        is_done,
+        wanted: str,
+        reads: int = CONSISTENT_CATALOG_READS,
+        attempts: int = MODEL_RELOAD_ATTEMPTS,
+        interval: float = MODEL_RELOAD_INTERVAL,
+    ) -> None:
+        """Reload and read until `is_done()` holds on `reads` reads in a row, or fail.
 
-        Raises an AssertionError naming `wanted` when the attempts run out.
+        A failed read breaks the row like a read that does not show `wanted`. Raises an
+        AssertionError naming `wanted` when the `attempts` run out.
         """
         streak = 0
-        for attempt in range(MODEL_RELOAD_ATTEMPTS):
+        for attempt in range(attempts):
             if attempt:
-                time.sleep(MODEL_RELOAD_INTERVAL)
+                time.sleep(interval)
             try:
                 self.reload_models()
             except Exception as e:
                 logger.warning(f"Model reload failed on attempt {attempt + 1}: {e}")
-            streak = streak + 1 if is_done() else 0
-            if streak >= CONSISTENT_CATALOG_READS:
+            try:
+                done = is_done()
+            except Exception as e:
+                logger.warning(f"Model list read failed on attempt {attempt + 1}: {e}")
+                done = False
+            streak = streak + 1 if done else 0
+            if streak >= reads:
+                logger.info(f"After {attempt + 1} reloads: done waiting for {wanted}")
                 return
         raise AssertionError(
-            f"after {MODEL_RELOAD_ATTEMPTS} reloads still waiting for {wanted}"
+            f"after {attempts} reloads still waiting for {wanted} "
+            f"({reads} reads in a row)"
         )
 
     def _own_catalog_names(self, model_type: str) -> set[str] | None:
@@ -187,6 +216,55 @@ class LlmModelStatusUtils(BaseUtils):
         self._wait_after_reloads(
             lambda: self._is_loaded(base_name, model_type),
             f"the admin list and the {model_type} catalog to list {base_name}",
+        )
+
+    def served_cost(
+        self, base_name: str, model_type: str = "chat"
+    ) -> AdminModelCost | None:
+        """Input and output rates of a model as the instance serving the call holds them.
+
+        The admin list is built from that instance's own model list, so the cost is the
+        price that instance prices with. None when it does not list the model or has no
+        price for it.
+        """
+        return next(
+            (
+                m.cost
+                for m in self.list_statuses()
+                if m.base_name == base_name and m.model_type == model_type
+            ),
+            None,
+        )
+
+    def wait_until_price_served(
+        self,
+        base_name: str,
+        input_price: float,
+        output_price: float,
+        model_type: str = "chat",
+        reads: int = ALL_INSTANCES_CONSISTENT_READS,
+    ) -> None:
+        """Reload until every instance serves the model at these input and output rates.
+
+        For a price a test will make CodeMie price with (see
+        `ALL_INSTANCES_CONSISTENT_READS`): `reads` reads in a row must show it.
+        """
+
+        def served() -> bool:
+            cost = self.served_cost(base_name, model_type)
+            return (
+                cost is not None
+                and math.isclose(cost.input, input_price, rel_tol=1e-9)
+                and math.isclose(cost.output, output_price, rel_tol=1e-9)
+            )
+
+        self._wait_after_reloads(
+            served,
+            f"every instance to serve {base_name} at input {input_price} "
+            f"and output {output_price} per token",
+            reads=reads,
+            attempts=max(ALL_INSTANCES_RELOAD_ATTEMPTS, 3 * reads),
+            interval=ALL_INSTANCES_RELOAD_INTERVAL,
         )
 
     def wait_until_model_unloaded(

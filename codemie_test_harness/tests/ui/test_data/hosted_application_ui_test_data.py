@@ -34,6 +34,7 @@ MANAGEMENT_ROUTE = "/v1/hosted-applications/capabilities"
 # Sharing by the app's managers. Texts of the share dialog and the details page.
 SHARE_MENU_ITEM = "Share"
 SUSPEND_MENU_ITEM = "Suspend"
+REINSTATE_MENU_ITEM = "Reinstate"
 REVOKE_LINK_MENU_ITEM = "Revoke share link"
 # Frontend src/components/sharing/SharePopup.tsx:266.
 SEARCH_EMPTY_TEXT = "Type to search users"
@@ -60,7 +61,8 @@ class HostedSharingView:
     """The person the browser signs in as, and the application they look at.
 
     ``role`` is a ``SharingWorld`` role; ``shared`` is the application's "Shared with project"
-    switch; ``collection`` is the Applications tab that lists the application for the person;
+    switch; with ``live`` off the application has an accepted version but no live one;
+    ``collection`` is the Applications tab that lists the application for the person;
     ``hint`` is the access hint the details page shows them.
     """
 
@@ -69,6 +71,7 @@ class HostedSharingView:
     shared: bool = True
     collection: str = "project"
     hint: str = ""
+    live: bool = True
 
 
 SHARE_MANAGER_VIEWS = [
@@ -87,6 +90,28 @@ NON_MANAGER_VIEWS = [
         hint=NON_MANAGER_HINT,
     ),
 ]
+CREATOR_VIEWS = [HostedSharingView("creator", "creator")]
+# Who allows people to download: the creator, and a manager who is not the creator.
+DOWNLOAD_SHARER_VIEWS = [*CREATOR_VIEWS, *SHARE_DIALOG_VIEWS]
+# A project admin manages an application that is not shared with the project, so the only way in
+# for everyone else is a grant by name.
+PRIVATE_APP_SHARER_VIEWS = [
+    HostedSharingView("project_admin", "project_admin", shared=False)
+]
+DOWNLOAD_GRANTEE_VIEWS = [
+    HostedSharingView(
+        "download_grantee", "download_grantee", shared=False, collection="shared"
+    )
+]
+DOWNLOAD_GRANTEE_NO_LIVE_VIEWS = [
+    HostedSharingView(
+        "download_grantee",
+        "download_grantee",
+        shared=False,
+        collection="shared",
+        live=False,
+    )
+]
 PRIVATE_APP_HINT_VIEWS = [
     HostedSharingView("creator", "creator", shared=False, hint=CREATOR_PRIVATE_HINT),
     HostedSharingView(
@@ -98,6 +123,38 @@ PRIVATE_APP_HINT_VIEWS = [
 # Downloading the original file. Menu items: frontend hostedAccess.ts and HostedVersionList.tsx.
 DOWNLOAD_LIVE_ITEM = "Download live version"
 DOWNLOAD_VERSION_ITEM = "Download"
+
+# The access of a person in the share dialog (frontend src/components/sharing/SharedWithList.tsx:42)
+# and the confirmation of a download (HostedSharePopup.tsx:39 and SharePopup.tsx:348).
+VIEW_ONLY = "View only"
+VIEW_AND_DOWNLOAD = "View and download"
+VIA_LINK_BADGE = "via link"
+ALLOW_DOWNLOAD_TITLE = "Allow download?"
+ALLOW_DOWNLOAD_CONFIRMATION = (
+    "This person will be able to download the full original upload of the live version and of "
+    "every future live version, including files the live site does not serve."
+)
+# After Cancel in the confirmation the visible access is right, but the access input keeps the
+# refused choice and the live region still announces it (frontend
+# src/components/form/Select/Select.tsx, handleChange announces a choice before it is accepted).
+CANCELLED_ACCESS_STILL_ANNOUNCED_BUG = (
+    "known bug: share-dialog-tells-screen-readers-a-cancelled-download-access"
+)
+# Frontend src/store/hostedApplications.ts:139.
+ALLOW_DOWNLOAD_SUSPENDED_MESSAGE = (
+    "This application is suspended. Download access cannot be allowed."
+)
+# What a window that makes a version live says about downloads (frontend DownloadReminder.tsx).
+DOWNLOAD_REMINDER = (
+    "People with download access can download this version's full original upload, including "
+    "files the live site does not serve."
+)
+DOWNLOAD_REMINDER_INTRO = "The following users will have access to downloading:"
+# The windows of the download flow stay narrow: none is wider than the share dialog.
+MAX_DIALOG_WIDTH_PX = 560
+REINSTATE_REASON = "Reviewed and safe, reinstated by an automated test"
+# Enough people for the list in the activation window to overflow its height.
+MANY_DOWNLOADERS = [f"Download Person {number:02d}" for number in range(1, 26)]
 
 
 @dataclass(frozen=True)

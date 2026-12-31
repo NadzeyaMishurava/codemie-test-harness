@@ -58,6 +58,9 @@ from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
 
 # Request of the audit events list; the metadata request has no query string and is not matched.
 ACTIVITY_EVENTS_LIST_URL = re.compile(r"/activity-events\?")
+ACTIVITY_EVENTS_METADATA_URL = re.compile(
+    r"/v1/projects/[^/]+/activity-events/metadata$"
+)
 
 
 class ProjectDetailsPage(BasePage):
@@ -420,6 +423,26 @@ class ProjectDetailsPage(BasePage):
     def fail_event_requests(self):
         """Abort every request of the audit events list made by the browser."""
         self.page.route(ACTIVITY_EVENTS_LIST_URL, lambda route: route.abort())
+        return self
+
+    @step
+    def serve_recording_disabled(self):
+        """Serve the audit metadata as the backend does when activity recording is off.
+
+        Nothing changes on the platform: only this page sees the rewritten response. Call
+        before navigating.
+        """
+
+        def _rewrite(route):
+            if route.request.method != "GET":
+                route.fallback()
+                return
+            response = route.fetch()
+            body = response.json()
+            body.update(recording_enabled=False, domains=[], event_types=[])
+            route.fulfill(response=response, json=body)
+
+        self.page.route(ACTIVITY_EVENTS_METADATA_URL, _rewrite)
         return self
 
     @step

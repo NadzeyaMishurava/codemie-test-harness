@@ -343,6 +343,15 @@ class AssistantsPage(BasePage):
         return ShareAssistantPopup(self.page)
 
     @step
+    def open_share_popup_with_people(self, name: str):
+        """Open the 'Share assistant' dialog; return it and the people it loaded."""
+        with self.page.expect_response(
+            lambda response: response.url.endswith("/shared-with")
+        ) as loaded:
+            popup = self.open_share_popup(name)
+        return popup, loaded.value.json()["shared_with"]
+
+    @step
     def open_assistant_details(self, name: str):
         """Open assistant details page by clicking on the assistant card and return the view page."""
         self.click_assistant_card(name)

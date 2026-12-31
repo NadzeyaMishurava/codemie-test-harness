@@ -54,6 +54,24 @@ class BudgetUtils(BaseUtils):
     def get_budget_row_for_premium(self, email: str) -> dict | None:
         return self.get_budget_row_for_project(f"{email} (premium)")
 
+    def wait_for_own_spending_above(
+        self, row_label: str, threshold: float, timeout: int = 600
+    ) -> float | None:
+        """Poll the caller's own budget usage row until its spending exceeds threshold.
+
+        Needs no admin rights: it reads the usage of the user the client is logged in as.
+        On timeout it returns the latest figure (None if there was none), so the caller's
+        assertion shows the real value.
+        """
+        return poll_until(
+            lambda: (self.get_budget_row_for_project(row_label) or {}).get(
+                "current_spending"
+            ),
+            lambda spending: spending is not None and spending > threshold,
+            timeout=timeout,
+            interval=_POLL_INTERVAL,
+        )
+
     def get_member_project_spending(
         self, user_id: str, project_name: str, category: str = "platform"
     ) -> float:

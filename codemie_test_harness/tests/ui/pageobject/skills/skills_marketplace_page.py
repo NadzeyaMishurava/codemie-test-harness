@@ -18,17 +18,34 @@ Skills Marketplace Page Object following Page Object Model (POM) best practices.
 This class encapsulates all interactions with the Skills Marketplace page.
 """
 
+import json
 import re
+from urllib.parse import parse_qs, urlparse
+
 from playwright.sync_api import expect, Locator
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 
 
+def _is_skills_list_request(request) -> bool:
+    return request.method == "GET" and urlparse(request.url).path.endswith("/v1/skills")
+
+
+def _is_created_by_list_request(request) -> bool:
+    """A skills list request that asks for the skills of chosen authors."""
+    if not _is_skills_list_request(request):
+        return False
+    filters = parse_qs(urlparse(request.url).query).get("filters", ["{}"])[0]
+    return bool(json.loads(filters).get("created_by"))
+
+
 class SkillsMarketplacePage(BasePage):
     """Page object for the Skills Marketplace page."""
 
     page_url = "/skills/marketplace"
+    # One request for a changed filter; a few more are tolerated. A request loop sends far more.
+    MAX_LIST_REQUESTS_PER_FILTER = 5
 
     def __init__(self, page):
         """Initialize the Skills Marketplace page object."""
@@ -194,6 +211,31 @@ class SkillsMarketplacePage(BasePage):
             self.created_by_me_checkbox.uncheck()
         self.page.wait_for_timeout(500)
         return self
+
+    @step("Filter by 'Created By Me' and count the list requests")
+    def count_list_requests_after_created_by_me(
+        self, observation_ms: int = 2000
+    ) -> int:
+        """Tick 'Me' and return how many list requests the page sends in the observation time.
+
+        Raises a Playwright timeout when no list request for the chosen author is sent.
+        """
+        sent = []
+
+        def _record(request):
+            if _is_skills_list_request(request):
+                sent.append(request.url)
+
+        self.page.on("request", _record)
+        try:
+            with self.page.expect_request(_is_created_by_list_request):
+                # Not check(): a request loop flips the box, and check() then fails on its state.
+                self.created_by_me_checkbox.click()
+            # A fixed time on purpose: the check is that requests stop.
+            self.page.wait_for_timeout(observation_ms)
+        finally:
+            self.page.remove_listener("request", _record)
+        return len(sent)
 
     @step("Filter by created by user")
     def filter_by_created_by_user(self, username: str):

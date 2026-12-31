@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Hosted applications API: the security headers every content response carries, and what the
-content host does with a top-level document request."""
+"""Hosted applications API: the security headers every content response carries, what the content
+host does with a top-level document request, and how the web server answers a page address."""
 
 from urllib.parse import urlparse
 
@@ -21,15 +21,19 @@ import pytest
 from hamcrest import all_of, assert_that, contains_string, equal_to, is_not
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
+    ABOUT_PAGE,
     CONTENT_REQUESTS,
     CSP_DIRECTIVES,
     DENIED_FEATURES,
     FIXED_CONTENT_HEADERS,
     FULLSCREEN_DELEGATION,
+    UNKNOWN_APP_ID,
+    WEB_APPLICATION_ROOT,
 )
 from codemie_test_harness.tests.utils.hosted_content_utils import (
     HostedContentSession,
     ui_origin,
+    web_application_response,
 )
 
 CAPABILITY = "features:hostedApplications"
@@ -121,4 +125,39 @@ def test_top_level_document_request_is_handed_to_the_viewer_origin(content_sessi
         response.text,
         is_not(contains_string(artifact.marker)),
         "the redirect carries no bytes of the application",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "address",
+    [ABOUT_PAGE.address, "/missing.html"],
+    ids=["about-page", "missing-page"],
+)
+@pytest.mark.hosted_applications
+@pytest.mark.api
+def test_web_server_answers_an_html_page_address_with_the_uncached_web_application(
+    client, address
+):
+    # @case hosted-app-page-addresses_TC_021
+    index = web_application_response(client, "/")
+    assert_that(index.status_code, equal_to(200), "the web application is served")
+    assert_that(
+        index.text,
+        contains_string(WEB_APPLICATION_ROOT),
+        "the root address holds the web application, not a sign-in page",
+    )
+
+    response = web_application_response(client, f"/apps/{UNKNOWN_APP_ID}/view{address}")
+
+    assert_that(response.status_code, equal_to(200), "the page address is served")
+    assert_that(
+        response.text,
+        equal_to(index.text),
+        "the page address gets the web application, which opens the viewer",
+    )
+    assert_that(
+        response.headers.get("Cache-Control"),
+        equal_to("no-store"),
+        "the browser keeps no copy of it",
     )

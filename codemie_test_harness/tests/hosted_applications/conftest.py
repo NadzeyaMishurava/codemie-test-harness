@@ -52,10 +52,10 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
 logger = logging.getLogger(__name__)
 
 
-def cleanup_applications(user: HostedUser) -> None:
+def cleanup_applications(user: HostedUser, wait_for_purge: bool = False) -> None:
     """Delete the applications ``user`` created; a failure is logged and never stops the teardown."""
     try:
-        user.apps.cleanup()
+        user.apps.cleanup(wait_for_purge)
     except Exception as error:
         logger.warning(f"Failed to clean up applications of {user.email}: {error}")
 
@@ -131,7 +131,7 @@ def hosted_project_factory(hosted_user_factory, admin_utils, project_utils, user
     yield create
     for name, users in projects:
         for user in users:
-            cleanup_applications(user)
+            cleanup_applications(user, wait_for_purge=True)
         try:
             project_utils.delete_project_with_all_members(name)
         except Exception as error:
@@ -153,12 +153,16 @@ def external_account_hosted(keycloak_utils):
 def sharing_world(hosted_people):
     """Factory: a live application of a plain user in a fresh shared project; see ``SharingWorld``.
 
-    ``shared`` and ``published`` shape the application; the people in each role are created on
-    first use and removed after the test.
+    ``shared``, ``published`` and ``live`` shape the application; the people in each role are
+    created on first use and removed after the test.
     """
 
-    def create(shared: bool = True, published: bool = False) -> SharingWorld:
-        return SharingWorld(hosted_people, shared=shared, published=published)
+    def create(
+        shared: bool = True, published: bool = False, live: bool = True
+    ) -> SharingWorld:
+        return SharingWorld(
+            hosted_people, shared=shared, published=published, live=live
+        )
 
     return create
 

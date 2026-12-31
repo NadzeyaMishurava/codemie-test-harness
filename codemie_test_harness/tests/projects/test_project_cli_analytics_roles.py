@@ -64,10 +64,7 @@ from codemie_test_harness.tests.test_data.project_cli_analytics_test_data import
     WRITER_ROLES,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.project_utils import (
-    ProjectUtils,
-    requires_ai_attribution_list_filter,
-)
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.project_visibility_utils import (
     CLI_ANALYTICS_KEY as KEY,
     assert_view,
@@ -416,7 +413,6 @@ SESSION_SCOPE = f"autotest-{autotest_entity_prefix}"
 SCOPED_MAX_PAGES = 100
 
 
-@requires_ai_attribution_list_filter
 def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change(
     roles_world,
 ):
@@ -465,7 +461,6 @@ def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change
     )
 
 
-@requires_ai_attribution_list_filter
 def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
     roles_world,
 ):
@@ -552,7 +547,6 @@ def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
 
 @pytest.mark.parametrize("role_api", ["project_admin"], indirect=True)
 @pytest.mark.parametrize("filter_value,lists_target", PROJECT_ADMIN_FILTER_CASES)
-@requires_ai_attribution_list_filter
 def test_project_admin_filtered_list_holds_only_the_administered_project(
     roles_world, role_api, filter_value, lists_target
 ):
@@ -582,7 +576,6 @@ def test_project_admin_filtered_list_holds_only_the_administered_project(
 @pytest.mark.parametrize(
     "filter_value,listed_which,left_out_which", GLOBAL_SCOPE_FILTER_CASES
 )
-@requires_ai_attribution_list_filter
 def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
     roles_world, role_api, filter_value, listed_which, left_out_which
 ):
@@ -617,7 +610,6 @@ def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
 
 @pytest.mark.parametrize("role_api", ["member", "auditor"], indirect=True)
 @pytest.mark.parametrize("filter_value", FILTER_VALUES)
-@requires_ai_attribution_list_filter
 def test_plain_member_and_auditor_filtered_list_is_empty(
     roles_world, role_api, filter_value
 ):

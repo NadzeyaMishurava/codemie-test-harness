@@ -14,19 +14,15 @@
 
 """Utility functions for project management tests."""
 
-import inspect
 import json
 import logging
 import time
-from functools import cache
 from typing import Callable, List, Optional
 from uuid import UUID
 
-import pytest
 import requests
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
-from codemie_sdk.services.project import ProjectService
 from codemie_sdk.models.project import (
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
@@ -52,28 +48,6 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 _BUDGET_SPENDING_POLL_INTERVAL = 10
 _USERS_PER_PAGE = 100
 logger = logging.getLogger(__name__)
-
-
-@cache
-def sdk_lists_projects_by_ai_attribution() -> bool:
-    """Whether the installed SDK's `list_projects` accepts the `cli_analytics_enabled` filter.
-
-    Read once from the signature, so a test that needs the filter is skipped on an SDK release
-    that predates it and runs unchanged as soon as the installed SDK has the parameter."""
-    return (
-        "cli_analytics_enabled"
-        in inspect.signature(ProjectService.list_projects).parameters
-    )
-
-
-# Marker for the tests that send the `cli_analytics_enabled` list filter through the SDK.
-requires_ai_attribution_list_filter = pytest.mark.skipif(
-    not sdk_lists_projects_by_ai_attribution(),
-    reason=(
-        "installed codemie-sdk-python's list_projects has no cli_analytics_enabled; "
-        "needs the SDK release that includes it"
-    ),
-)
 
 
 class ProjectUtils(BaseUtils):
@@ -123,6 +97,7 @@ class ProjectUtils(BaseUtils):
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
         cli_analytics_enabled: Optional[bool] = None,
+        budget_category: Optional[str] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -140,12 +115,14 @@ class ProjectUtils(BaseUtils):
             cli_analytics_enabled: Return only projects whose AI Attribution (CLI analytics)
                 setting matches; the setting is visible to the caller only for the projects in
                 their scope. None sends no filter
+            budget_category: Return only projects with an assigned budget in this category
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids and cli_analytics_enabled parameters.
+        # release that predates the cost_center_ids, cli_analytics_enabled and budget_category
+        # parameters.
         optional_filters = {
             **({"cost_center_ids": cost_center_ids} if cost_center_ids else {}),
             **(
@@ -153,6 +130,7 @@ class ProjectUtils(BaseUtils):
                 if cli_analytics_enabled is not None
                 else {}
             ),
+            **({"budget_category": budget_category} if budget_category else {}),
         }
         return self.client.projects.list_projects(
             search=search,
@@ -488,6 +466,38 @@ class ProjectUtils(BaseUtils):
         detail = body.get("error") if isinstance(body, dict) else None
         message = detail.get("message") if isinstance(detail, dict) else None
         return message if isinstance(message, str) and message else None
+
+    def wait_until_cli_analytics_setting_writable(
+        self,
+        project_name: str,
+        consecutive: int = 4,
+        timeout: int = 120,
+        interval: int = 2,
+    ) -> None:
+        """Wait until this client's admin/maintainer role lets it change the CLI analytics setting.
+
+        A replica that still caches the user without the role answers PATCH
+        /v1/projects/{name} with 403. The probe patches `project_name`, which the caller
+        created for it and deletes afterwards, so it never touches a project the test does not
+        own. Only a successful PATCH counts: a 401 or a gateway 5xx says nothing about the
+        role. Several in a row make it unlikely that one fresh replica gave them all.
+        """
+        deadline = time.monotonic() + timeout
+        streak = 0
+        status = None
+        while time.monotonic() < deadline:
+            try:
+                self.update_project(project_name, cli_analytics_enabled=True)
+                status = 200
+            except requests.HTTPError as e:
+                status = e.response.status_code
+            streak = streak + 1 if status == 200 else 0
+            if streak >= consecutive:
+                return
+            time.sleep(interval)
+        raise TimeoutError(
+            f"CLI analytics setting did not become writable in time, last status: {status}"
+        )
 
     def set_default_model(
         self, project_name: str, default_model: str

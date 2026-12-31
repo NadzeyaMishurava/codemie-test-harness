@@ -132,9 +132,12 @@ class ModelsManagementPage(BasePage):
 
     @property
     def data_rows(self) -> Locator:
-        """Model rows of the table, without the header row."""
+        """Model rows of the table, without the header row and the 'No data available' row.
+
+        The table shows that placeholder row while the list is still loading, too.
+        """
         return self.model_table.get_by_role("row").filter(
-            has=self.page.get_by_role("cell")
+            has=self.page.get_by_role("cell"), has_not_text=EMPTY_LIST_TEXT
         )
 
     def column_header(self, name: str) -> Locator:
@@ -366,6 +369,8 @@ class ModelsManagementPage(BasePage):
         last page). From the last page every page button is shown, so a hidden target is
         reached through the last page.
         """
+        # The buttons can render after the rows, and is_visible() does not wait.
+        expect(self.page_buttons.first).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
         if not self.page_button(page_number).is_visible():
             self.page_buttons.last.click()
         self.page_button(page_number).click()

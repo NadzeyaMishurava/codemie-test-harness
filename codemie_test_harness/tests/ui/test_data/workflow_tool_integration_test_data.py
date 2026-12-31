@@ -57,6 +57,12 @@ def build_git_tool_workflow_yaml(integration_alias: str) -> str:
     return prepare_yaml_content(workflow.model_dump(exclude_none=True))
 
 
+def stored_tool_running(yaml_config: str, tool_name: str) -> dict:
+    """The stored definition of the workflow's tool that runs ``tool_name``; empty if none."""
+    tools = yaml.safe_load(yaml_config).get("tools") or []
+    return next((tool for tool in tools if tool.get("tool") == tool_name), {})
+
+
 def stored_tool(yaml_config: str) -> dict:
     """The stored definition of the Git tool node from a workflow's YAML config."""
     tools = yaml.safe_load(yaml_config).get("tools") or []

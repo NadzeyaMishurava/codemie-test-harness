@@ -2058,6 +2058,22 @@ class CreateIntegrationPage(BasePage):
         assert_that(alias_value, is_not(empty()))
         return self
 
+    @step
+    def should_wait_for_alias_auto_population(self):
+        """Wait until the alias field holds its auto-generated value (retrying, not a one-off read).
+
+        A value typed before the auto-population runs is overwritten by it, so a test that
+        enters its own alias waits here first.
+        """
+        expect(self.alias_input).not_to_have_value("")
+        return self
+
+    @step
+    def should_have_alias(self, alias: str):
+        """Assert that the alias field holds exactly this value, letter case included."""
+        expect(self.alias_input).to_have_value(alias)
+        return self
+
     # ====================
     # TEST CONNECTION METHODS
     # ====================

@@ -27,6 +27,7 @@ from typing import Any, Optional
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     ACTIVITY_DOMAIN,
     ACTIVITY_WAIT_SECONDS,
+    HostedArtifact,
     html_artifact,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
@@ -46,9 +47,9 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 logger = logging.getLogger(__name__)
 
 
-def _cleanup_applications(user: HostedUser) -> None:
+def _cleanup_applications(user: HostedUser, wait_for_purge: bool = False) -> None:
     try:
-        user.apps.cleanup()
+        user.apps.cleanup(wait_for_purge)
     except Exception as error:
         logger.warning(f"Failed to clean up applications of {user.email}: {error}")
 
@@ -141,7 +142,7 @@ class HostedPeople:
 
     def _remove_project(self, name: str) -> None:
         for user in self._project_users.pop(name, []):
-            _cleanup_applications(user)
+            _cleanup_applications(user, wait_for_purge=True)
         try:
             self._project_utils.delete_project_with_all_members(name)
         except Exception as error:
@@ -152,21 +153,33 @@ class SharingWorld:
     """A live application of a plain user in a fresh shared project, and the people around it.
 
     ``shared`` is the "Shared with project" switch; ``published`` puts the application on the
-    marketplace. ``person(role)`` creates the person in that role on first use and returns the same
+    marketplace; with ``live`` off its only version is accepted but not live. ``artifact`` is the
+    file of that version, by default an HTML page. ``person(role)`` creates the person in that role on first use and returns the same
     person afterwards. Roles: ``creator``, the managers ``project_admin``, ``platform_admin`` and
-    ``maintainer``, and the non-managers ``project_member``, ``named_grantee``,
-    ``marketplace_viewer`` and ``admin_of_other_project``.
+    ``maintainer``, and the non-managers ``project_member``, ``named_grantee`` (view only),
+    ``download_grantee`` (view and download), ``marketplace_viewer``, ``newcomer`` (no access yet)
+    and ``admin_of_other_project``.
     """
 
     def __init__(
-        self, people: HostedPeople, shared: bool = True, published: bool = False
+        self,
+        people: HostedPeople,
+        shared: bool = True,
+        published: bool = False,
+        live: bool = True,
+        artifact: Optional[HostedArtifact] = None,
     ):
         self.people = people
         self.creator = people.user()
         self.project = people.project(self.creator)
-        self.artifact = html_artifact()
+        self.artifact = artifact or html_artifact()
         app = self.creator.apps.create_app(self.project, shared=shared)
-        self.creator.apps.go_live(app.id, self.artifact)
+        upload = (
+            self.creator.apps.go_live
+            if live
+            else self.creator.apps.upload_accepted_version
+        )
+        self.version = upload(app.id, self.artifact)
         if published:
             self.creator.apps.publish(app.id)
         self.app_id = app.id
@@ -199,6 +212,14 @@ class SharingWorld:
         self.creator.service.share_with_users(self.app_id, [user.user_id])
         return user
 
+    def _new_download_grantee(self) -> HostedUser:
+        user = self.people.user()
+        self.creator.service.allow_download(self.app_id, [user.user_id])
+        return user
+
+    def _new_newcomer(self) -> HostedUser:
+        return self.people.user()
+
     def _new_marketplace_viewer(self) -> HostedUser:
         # Reads the application only when the world was built with ``published``.
         return self.people.user()
@@ -215,6 +236,10 @@ class SharingWorld:
             for item in self.creator.service.shared_with(self.app_id).shared_with
         ]
 
+    def download_flags(self) -> dict[str, bool]:
+        """Who the application is shared with by name and whether each may download it."""
+        return download_flags(self.creator.service.shared_with(self.app_id))
+
     def live_link_token(self) -> Optional[str]:
         link = self.creator.service.get_share_link(self.app_id).link
         return link.token if link else None
@@ -225,13 +250,18 @@ def shared_ids(answer: Any) -> list[str]:
     return [item["id"] for item in answer.shared_with]
 
 
-def activity_event(
-    activity: ActivityUtils, app_id: str, event_type: str, **attributes: Any
-):
-    """The newest ``event_type`` event of the application whose attributes hold ``attributes``.
+def download_flags(answer: Any) -> dict[str, bool]:
+    """``can_download`` by user id of a ``{"shared_with": [...]}`` answer."""
+    return {item["id"]: item["can_download"] for item in answer.shared_with}
 
-    Activity events are written asynchronously, so this polls; it returns None when no such
-    event arrived in time.
+
+def activity_events(
+    activity: ActivityUtils, app_id: str, event_type: str, **attributes: Any
+) -> list:
+    """The ``event_type`` events of the application whose attributes hold ``attributes``, newest first.
+
+    Activity events are written asynchronously, so this polls until there is one; the list is
+    empty when no such event arrived in time.
     """
 
     def matching(page) -> list:
@@ -255,5 +285,12 @@ def activity_event(
         timeout=ACTIVITY_WAIT_SECONDS,
         interval=2.0,
     )
-    found = matching(page)
+    return matching(page)
+
+
+def activity_event(
+    activity: ActivityUtils, app_id: str, event_type: str, **attributes: Any
+):
+    """The newest of ``activity_events``, or None when no such event arrived in time."""
+    found = activity_events(activity, app_id, event_type, **attributes)
     return found[0] if found else None

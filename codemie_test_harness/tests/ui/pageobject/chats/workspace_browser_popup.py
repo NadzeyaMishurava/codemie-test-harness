@@ -99,6 +99,11 @@ class WorkspaceBrowserPopup(BasePage):
         """Row of the file with exactly this path; the shown name may be cut, the title holds it whole."""
         return self.file_rows.and_(self.file_list.get_by_title(path, exact=True))
 
+    @property
+    def attachment_rows(self) -> Locator:
+        """Rows of the files stored under ``attachments/``, such as retrieved Jira attachments."""
+        return self.file_list.locator('button[title^="attachments/"]:has(code)')
+
     def folder_entry(self, folder: str) -> Locator:
         """Entry of the folder with exactly this path."""
         return self.file_list.locator("span.break-all").filter(
@@ -168,6 +173,16 @@ class WorkspaceBrowserPopup(BasePage):
     def should_list_file(self, path: str, timeout: int = 30000):
         """Verify the workspace lists a file with this path (a root-level file's path is its name)."""
         expect(self.file_row(path)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_list_one_attachment(self, path_pattern: str, timeout: int = 30000):
+        """Verify exactly one stored attachment is listed and its full path matches the pattern."""
+        expect(self.attachment_rows).to_have_count(1, timeout=timeout)
+        expect(self.attachment_rows).to_be_visible()
+        expect(self.attachment_rows).to_have_attribute(
+            "title", re.compile(path_pattern)
+        )
         return self
 
     @step
