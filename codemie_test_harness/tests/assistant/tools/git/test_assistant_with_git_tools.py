@@ -15,12 +15,16 @@
 import pytest
 from hamcrest import (
     all_of,
+    any_of,
     assert_that,
     contains_string,
     equal_to,
+    not_,
     not_none,
 )
 
+from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
+from codemie_test_harness.tests.conftest import COMMON_ASSISTANT_SYSTEM_PROMPT
 from codemie_test_harness.tests.enums.tools import GitTool, Toolkit
 from codemie_test_harness.tests.test_data.git_tools_test_data import (
     list_branches_set_active_branch_test_data,
@@ -35,6 +39,7 @@ from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     to_camel_case,
     assert_tool_triggered,
+    assert_tool_not_triggered,
 )
 from codemie_test_harness.tests.utils.gitlab_seed import (
     SEED_BRANCH_NAMES,
@@ -471,6 +476,28 @@ def test_assistant_with_update_file_tools(
             git_utils.delete_file(file_name, "main")
 
 
+def _ask_to_list_branches(assistant_utils, git_assistant, repo_link):
+    """Ask for the branches of the repository, naming it as the tool's repo_link argument."""
+    return assistant_utils.ask_assistant(
+        git_assistant,
+        f"List the branches of the repository {repo_link}. "
+        f"Pass {repo_link} as the repo_link argument of the tool.",
+        minimal_response=False,
+    )
+
+
+def _assert_branches_listed(response, triggered_tools, expected_branches):
+    # The trace carries the display name ("list branches in repo"); the bare name
+    # list_branches_in_repo is only in thought metadata, which the harness does not read.
+    # assert_tool_triggered matches the display name, so that is what is asserted here.
+    assert_tool_triggered(GitTool.LIST_BRANCHES_IN_REPO, triggered_tools)
+    assert_that(
+        response,
+        all_of(*[contains_string(branch) for branch in expected_branches]),
+        "The reply does not list the branches of the repository named in the chat",
+    )
+
+
 @pytest.mark.gitlab
 @pytest.mark.assistant
 @pytest.mark.api
@@ -487,26 +514,119 @@ def test_assistant_with_git_integration_lists_branches_of_repository_named_in_ch
         settings=gitlab_integration,
     )
 
+    response, triggered_tools = _ask_to_list_branches(
+        assistant_utils, git_assistant, gitlab_repo_link
+    )
+
+    _assert_branches_listed(
+        response, triggered_tools, (SEED_TARGET_BRANCH, *SEED_BRANCH_NAMES)
+    )
+
+
+@pytest.mark.gitlab
+@pytest.mark.github
+@pytest.mark.assistant
+@pytest.mark.parametrize(
+    "integration_fixture, repo_link_fixture, expected_branches",
+    [
+        pytest.param(
+            "gitlab_integration",
+            "gitlab_repo_link",
+            (SEED_TARGET_BRANCH, *SEED_BRANCH_NAMES),
+            id="gitlab",
+        ),
+        # assumed: the GitHub test repository has the branch `main`
+        pytest.param(
+            "github_integration",
+            "github_repo_link",
+            (SEED_TARGET_BRANCH,),
+            id="github",
+        ),
+    ],
+)
+@pytest.mark.api
+def test_assistant_with_gitlab_and_github_integrations_uses_the_pinned_one_for_repository_in_chat(
+    request,
+    assistant_utils,
+    assistant,
+    gitlab_integration,
+    github_integration,
+    integration_fixture,
+    repo_link_fixture,
+    expected_branches,
+):
+    # @case git-tools-integration-context-leakage_TC_003
+    # Both Git integrations exist in the account; the tool is pinned to the one of the
+    # repository's own provider, so the sibling integration must not be used.
+    git_assistant = assistant(
+        Toolkit.GIT,
+        GitTool.LIST_BRANCHES_IN_REPO,
+        settings=request.getfixturevalue(integration_fixture),
+    )
+
+    response, triggered_tools = _ask_to_list_branches(
+        assistant_utils, git_assistant, request.getfixturevalue(repo_link_fixture)
+    )
+
+    _assert_branches_listed(response, triggered_tools, expected_branches)
+    assert_that(
+        response,
+        not_(contains_string("Bad credentials")),
+        "The pinned integration was not used for the repository named in the chat",
+    )
+
+
+@pytest.mark.gitlab
+@pytest.mark.github
+@pytest.mark.assistant
+@pytest.mark.api
+def test_assistant_with_git_tools_pinned_to_different_integrations_registers_no_git_tool(
+    assistant_utils,
+    assistant_factory,
+    default_llm,
+    gitlab_integration,
+    github_integration,
+    gitlab_repo_link,
+):
+    # @case git-tools-integration-context-leakage_TC_004
+    # Without a data source exactly one distinct Git integration may be selected on the
+    # toolkit and its tools; the platform then registers no Git tool. It reports the
+    # assistant as missing integrations, so creation has to skip that validation.
+    pinned_tools = (GitTool.LIST_BRANCHES_IN_REPO, GitTool.GET_PR_CHANGES)
+    git_assistant = assistant_factory.create(
+        llm_model_type=default_llm.base_name,
+        toolkits=[
+            ToolKitDetails(
+                toolkit=Toolkit.GIT,
+                tools=[
+                    ToolDetails(
+                        name=GitTool.LIST_BRANCHES_IN_REPO, settings=gitlab_integration
+                    ),
+                    ToolDetails(
+                        name=GitTool.GET_PR_CHANGES, settings=github_integration
+                    ),
+                ],
+            )
+        ],
+        system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
+        skip_integration_validation=True,
+    )
+
     response, triggered_tools = assistant_utils.ask_assistant(
         git_assistant,
         f"List the branches of the repository {gitlab_repo_link}. "
         f"Pass {gitlab_repo_link} as the repo_link argument of the tool.",
         minimal_response=False,
+        extract_failed_tools=True,
     )
 
-    # The trace carries the display name ("list branches in repo"); the bare name
-    # list_branches_in_repo is only in thought metadata, which the harness does not read.
-    # assert_tool_triggered matches the display name, so that is what is asserted here.
-    assert_tool_triggered(GitTool.LIST_BRANCHES_IN_REPO, triggered_tools)
+    # Failed calls count too: a tool registered with the other provider's integration would
+    # be called and fail to authenticate.
+    assert_tool_not_triggered(pinned_tools, triggered_tools)
     assert_that(
         response,
-        all_of(
-            *[
-                contains_string(branch)
-                for branch in (SEED_TARGET_BRANCH, *SEED_BRANCH_NAMES)
-            ]
-        ),
-        "The reply does not list the branches of the repository named in the chat",
+        not_(any_of(*[contains_string(branch) for branch in SEED_BRANCH_NAMES])),
+        "The reply lists the repository's branches although no Git tool should be registered",
     )
 
 

@@ -52,6 +52,9 @@ NODE_OUTLINE_CLASS = {
 UPDATE_REQUESTS_SETTLE_MS = 2_000
 UPDATE_REQUESTS_SETTLE_TIMEOUT_MS = 10_000
 
+# A busy installation needs more than the default 5 s to load a workflow into the editor.
+_CANVAS_LOAD_TIMEOUT_MS = 30000
+
 
 class BaseWorkflowFormPage(BasePage):
     """Base class for workflow form pages with common elements and methods for Visual Editor."""
@@ -408,6 +411,22 @@ class BaseWorkflowFormPage(BasePage):
         self.assistant_node_button.click()
         # Wait for the node to be added and state to update
         self.canvas.get_by_text("Assistant_1").wait_for(state="visible", timeout=5000)
+
+    @step
+    def wait_for_workflow_nodes(self):
+        """Wait until the nodes of the opened workflow are drawn on the canvas."""
+        expect(self.non_default_canvas_nodes.first).to_be_visible(
+            timeout=_CANVAS_LOAD_TIMEOUT_MS
+        )
+        return self
+
+    @step
+    def open_node(self, state_id: str):
+        """Open the config panel of the node ``state_id``, once it is on the canvas."""
+        node = self.canvas_node_for_state(state_id)
+        expect(node).to_be_visible(timeout=_CANVAS_LOAD_TIMEOUT_MS)
+        node.click()
+        return self
 
     @step
     def add_tool_node(self):

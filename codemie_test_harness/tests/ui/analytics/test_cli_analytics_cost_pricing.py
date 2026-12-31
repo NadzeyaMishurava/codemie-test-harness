@@ -24,6 +24,10 @@ from codemie_test_harness.tests.ui.test_data.analytics_test_data import (
     CLIAnalyticsSection,
 )
 
+# A test waits for up to seven slow section loads in a row (SECTION_DATA_TIMEOUT_MS each), so the
+# default limit would end it before the wait that names the slow request.
+pytestmark = pytest.mark.timeout(900)
+
 
 @pytest.mark.cli_analytics
 @pytest.mark.ui

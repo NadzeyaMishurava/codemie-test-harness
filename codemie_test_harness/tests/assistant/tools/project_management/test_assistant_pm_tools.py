@@ -15,9 +15,12 @@
 import pytest
 from codemie_sdk.models.assistant import ToolConfig
 from codemie_sdk.models.integration import CredentialTypes
+from hamcrest import all_of, assert_that, contains_string, is_not
 
 from codemie_test_harness.tests.enums.tools import Toolkit, ProjectManagementTool
 from codemie_test_harness.tests.test_data.pm_tools_test_data import (
+    CONFLUENCE_PAGE_OLD_TEXT,
+    CONFLUENCE_PAGE_UPDATE_PROMPT,
     CONFLUENCE_TOOL_PROMPT,
     RESPONSE_FOR_CONFLUENCE_TOOL,
     JIRA_TOOL_PROMPT,
@@ -32,6 +35,8 @@ from codemie_test_harness.tests.utils.base_utils import (
     assert_tool_triggered,
     get_random_name,
 )
+from codemie_test_harness.tests.utils.confluence_seed import SEED_TEXT
+from codemie_test_harness.tests.utils.confluence_utils import ConfluenceUtils
 from codemie_test_harness.tests.utils.constants import (
     project_management_integrations,
     ProjectManagementIntegrationType,
@@ -90,6 +95,85 @@ def test_assistant_with_project_management_tools(
     )
     assert_tool_triggered(tool_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
+
+
+@pytest.mark.assistant
+@pytest.mark.project_management
+@pytest.mark.confluence
+@pytest.mark.confluence_cloud
+@pytest.mark.api
+def test_assistant_reads_confluence_cloud_page_by_id(
+    assistant,
+    assistant_utils,
+    confluence_cloud_integration,
+    confluence_cloud_seed_page,
+):
+    assistant = assistant(
+        Toolkit.PROJECT_MANAGEMENT,
+        ProjectManagementTool.CONFLUENCE,
+        settings=confluence_cloud_integration,
+    )
+
+    response, triggered_tools = assistant_utils.ask_assistant(
+        assistant,
+        f"What does the Confluence page with id {confluence_cloud_seed_page.id} say? "
+        "Quote its text.",
+        minimal_response=False,
+    )
+
+    assert_tool_triggered(ProjectManagementTool.CONFLUENCE, triggered_tools)
+    assert_that(
+        response,
+        contains_string(SEED_TEXT),
+        "The assistant quotes the text of the page it was asked to read by id",
+    )
+
+
+@pytest.fixture
+def confluence_cloud_page():
+    """``(ConfluenceUtils, page id)`` of a fresh Confluence Cloud page; deleted at teardown."""
+    confluence = ConfluenceUtils(is_cloud=True)
+    page_id = confluence.create_page(
+        f"{get_random_name()} update", f"<p>{CONFLUENCE_PAGE_OLD_TEXT}</p>"
+    )
+    yield confluence, page_id
+    confluence.delete_confluence_page(page_id)
+
+
+@pytest.mark.assistant
+@pytest.mark.project_management
+@pytest.mark.confluence
+@pytest.mark.confluence_cloud
+@pytest.mark.api
+def test_assistant_updates_confluence_cloud_page(
+    assistant,
+    assistant_utils,
+    confluence_cloud_integration,
+    confluence_cloud_page,
+):
+    confluence, page_id = confluence_cloud_page
+    new_text = f"Updated text {get_random_name()}"
+    assistant = assistant(
+        Toolkit.PROJECT_MANAGEMENT,
+        ProjectManagementTool.CONFLUENCE,
+        settings=confluence_cloud_integration,
+    )
+
+    _, triggered_tools = assistant_utils.ask_assistant(
+        assistant,
+        CONFLUENCE_PAGE_UPDATE_PROMPT.format(page_id=page_id, text=new_text),
+        minimal_response=False,
+    )
+
+    assert_tool_triggered(ProjectManagementTool.CONFLUENCE, triggered_tools)
+    assert_that(
+        confluence.get_page_storage_body(page_id),
+        all_of(
+            contains_string(new_text),
+            is_not(contains_string(CONFLUENCE_PAGE_OLD_TEXT)),
+        ),
+        "the page holds the new text in place of the old one",
+    )
 
 
 @pytest.mark.assistant

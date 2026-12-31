@@ -62,6 +62,11 @@ class _CloneAssistantRequest(AssistantCreateRequest):
 logger = logging.getLogger(__name__)
 
 
+def _ids_and_pagination(response) -> tuple:
+    body = response.json()
+    return [assistant["id"] for assistant in body["data"]], body["pagination"]
+
+
 class AssistantUtils(BaseUtils):
     def send_create_assistant_request(
         self,
@@ -87,6 +92,7 @@ class AssistantUtils(BaseUtils):
         disabled_context_tools=None,
         headroom_config=None,
         image_generation_model=None,
+        skip_integration_validation=False,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -123,6 +129,7 @@ class AssistantUtils(BaseUtils):
             else None,
             headroom_config=headroom_config,
             image_generation_model=image_generation_model,
+            skip_integration_validation=skip_integration_validation,
         )
 
         response = self.client.assistants.create(request)
@@ -153,6 +160,7 @@ class AssistantUtils(BaseUtils):
         disabled_context_tools=None,
         headroom_config=None,
         image_generation_model=None,
+        skip_integration_validation=False,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -186,6 +194,7 @@ class AssistantUtils(BaseUtils):
             disabled_context_tools=disabled_context_tools,
             headroom_config=headroom_config,
             image_generation_model=image_generation_model,
+            skip_integration_validation=skip_integration_validation,
         )
 
         return wait_for_entity(
@@ -565,6 +574,29 @@ class AssistantUtils(BaseUtils):
         if filters is not None:
             params["filters"] = filters
         return self._raw_api().get("/v1/assistants", params=params)
+
+    def list_in_scope_with_stable_baseline(
+        self, scope: str, filters: Optional[str], attempts: int = 10
+    ):
+        """Return ``(baseline, response)`` read while the list did not change.
+
+        The baseline is the same request with an empty filter object. Other tests create and
+        delete assistants in the same scope, so the baseline is read before and after the
+        request, and all three are read again until both baselines are equal.
+        """
+        for _ in range(attempts):
+            before = self.list_assistants_in_scope_response(scope, filters="{}")
+            response = self.list_assistants_in_scope_response(scope, filters=filters)
+            after = self.list_assistants_in_scope_response(scope, filters="{}")
+            if before.status_code != 200:
+                return before, response
+            if after.status_code == 200 and _ids_and_pagination(
+                before
+            ) == _ids_and_pagination(after):
+                return before, response
+        raise TimeoutError(
+            f"The assistants of scope {scope} changed during each of {attempts} comparisons"
+        )
 
     def ask_assistant_with_disable_cache(
         self,

@@ -135,6 +135,16 @@ def jira_call_method(thought: dict) -> Optional[str]:
     return match.group(1).upper() if match else None
 
 
+def downloads_attachment(thought: dict, attachment_id: str) -> bool:
+    """True for a Generic Jira Tool call that passes ``download_attachment=<attachment_id>``."""
+    return jira_call_method(thought) is not None and bool(
+        re.search(
+            rf"""['"]?download_attachment['"]?\s*[:=]\s*['"]?{re.escape(attachment_id)}\b""",
+            thought.get("input_text") or "",
+        )
+    )
+
+
 def final_reply(chunks: list[dict]) -> str:
     """The orchestrator's final reply: ``generated`` of the closing chunk."""
     last = chunks[-1] if chunks else {}

@@ -45,6 +45,8 @@ SHARED_WITH_ME = "Shared with me"
 # A collection page can render slowly on a loaded stand.
 PAGE_READY_TIMEOUT_MS = 30000
 NO_ACTIVE_VERSION = "No active version yet"
+# Frontend src/pages/applications/hosted/HostedCatalogResults.tsx:61.
+NO_MATCHING_APPLICATIONS = "No matching applications"
 # A card holds its own role=button element and the More options button. The favorite star is
 # one more button only when the favorites feature is on.
 CARD_BUTTONS_WITHOUT_NEXT_STEP = 2
@@ -163,6 +165,15 @@ class HostedApplicationsPage(HostedPageBase):
         """Open a collection (project, shared, ...) searched by an application's name; its card shows."""
         self.page.goto(f"{APPS_ROUTE}/{collection}?q={quote(name)}")
         expect(self.card(name)).to_be_visible()
+        return self
+
+    @step
+    def open_collection_without_match(self, collection: str, name: str):
+        """Open a collection searched by an application's name; it says nothing matches."""
+        self.page.goto(f"{APPS_ROUTE}/{collection}?q={quote(name)}")
+        expect(
+            self.page.get_by_role("heading", name=NO_MATCHING_APPLICATIONS)
+        ).to_be_visible(timeout=PAGE_READY_TIMEOUT_MS)
         return self
 
     @step

@@ -50,6 +50,7 @@ class OwnedScheduler:
 
     id: str
     owner_client: CodeMieClient
+    resource_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -73,8 +74,8 @@ class SchedulerUtils(BaseUtils):
 
         Reads ``GET /v1/schedulers`` until the last page, so callers see every row
         on a stand that holds more schedulers than one page. ``owner_type``
-        (``"user"`` or ``"project"``) filters the listing; ``None`` is the API's
-        default listing.
+        (``"all"``, ``"user"`` or ``"project"``) filters the listing; ``None`` is the
+        API's default listing.
         """
         page = 0
         while True:
@@ -85,6 +86,16 @@ class SchedulerUtils(BaseUtils):
             if page + 1 >= listed.pagination.pages:
                 return
             page += 1
+
+    def list_all_schedulers(
+        self, owner_type: Optional[str] = None
+    ) -> list[SchedulerListItem]:
+        """Return every row of the caller's list for the scope view ``owner_type``.
+
+        ``owner_type`` (``"all"``, ``"user"`` or ``"project"``, any case) is sent as the
+        listing's ``ownerType``; ``None`` is the API's default listing. Every page is read.
+        """
+        return list(self._iter_scheduler_items(owner_type))
 
     def find_scheduler(self, scheduler_id: str) -> Optional[SchedulerListItem]:
         """Return the row with this id from the caller's scheduler list, or None."""

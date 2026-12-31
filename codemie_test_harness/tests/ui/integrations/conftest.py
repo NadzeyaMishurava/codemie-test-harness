@@ -22,9 +22,21 @@ the test seeds rows through the API as that user and cleans them up through the 
 
 import pytest
 
-from codemie_sdk.models.integration import IntegrationType
+from codemie_sdk.models.integration import CredentialTypes, IntegrationType
+from codemie_test_harness.tests.test_data.scheduler_list_test_data import (
+    scheduler_credential_values,
+)
+from codemie_test_harness.tests.test_data.scheduler_patch_test_data import (
+    enabled_scheduler_credential_values,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
+from codemie_test_harness.tests.ui.test_data.schedulers_unified_list_test_data import (
+    SeededScheduler,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
@@ -115,5 +127,64 @@ def seed_integration(
             is_global=is_global,
         )
         return alias
+
+    return _seed
+
+
+@pytest.fixture
+def administering_client(fresh_project_admin_client, default_project_member):
+    """The project admin's fresh client, once the project admin role shows on every replica."""
+    wait_until_profile(
+        fresh_project_admin_client,
+        lambda profile: default_project_member.project_a
+        in profile["applications_admin"],
+        f"project admin of {default_project_member.project_a}",
+    )
+    return fresh_project_admin_client
+
+
+@pytest.fixture
+def seed_scheduler(assistant_factory, scoped_integrations):
+    """Factory: create a scheduler through the API as the client that owns it.
+
+    ``seed_scheduler(owner_client, IntegrationType.USER, project_name, enabled=True)`` makes an
+    assistant in the project for the scheduler to run and returns a ``SeededScheduler``. The row
+    and the assistant are deleted after the test. A User row must be created by its owner, a
+    Project row by anyone who administers the project. The harness account owns the assistant,
+    so pass ``shared_assistant=True`` where the signed-in user does not administer the project:
+    the Resource filter offers only the resources the user can read.
+    """
+
+    def _seed(
+        owner_client,
+        setting_type: IntegrationType,
+        project_name: str,
+        enabled: bool = True,
+        shared_assistant: bool = False,
+    ) -> SeededScheduler:
+        assistant = assistant_factory.create(
+            project_name=project_name, shared=shared_assistant
+        )
+        alias = get_random_name()
+        build_values = (
+            enabled_scheduler_credential_values
+            if enabled
+            else scheduler_credential_values
+        )
+        scheduler = scoped_integrations.create(
+            IntegrationUtils(owner_client),
+            setting_type,
+            project_name,
+            alias,
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=build_values(assistant.id, f"Scheduler prompt {alias}"),
+        )
+        return SeededScheduler(
+            id=scheduler.id,
+            alias=alias,
+            project=project_name,
+            resource_name=assistant.name,
+            owner_client=owner_client,
+        )
 
     return _seed

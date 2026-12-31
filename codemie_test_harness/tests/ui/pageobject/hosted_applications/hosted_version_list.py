@@ -22,6 +22,9 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_go_live_dialogs import (
+    HostedActivateDialog,
+)
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_page_base import (
     HostedPageBase,
 )
@@ -50,6 +53,32 @@ class HostedVersionList(HostedPageBase):
     def action_buttons(self) -> Locator:
         """The actions button of every version row."""
         return self.page.get_by_role("button", name=re.compile(r"Version \d+ actions"))
+
+    def activate_button(self, sequence: int) -> Locator:
+        """'Activate version' button of one version row; absent on the live version."""
+        return self.page.get_by_role(
+            "article", name=f"Version {sequence}", exact=True
+        ).get_by_role("button", name="Activate version", exact=True)
+
+    @step
+    def press_activate(self, sequence: int) -> HostedActivateDialog:
+        """Press 'Activate version' on a row; the window opens and has its answer about the people.
+
+        The window asks who the application is shared with. Two drawn frames after that answer it
+        shows what it makes of it, so a check that something is absent reads the final window.
+        """
+        with self.page.expect_response(
+            lambda response: response.url.endswith("/shared-with")
+        ) as answered:
+            self.activate_button(sequence).click()
+        answered.value.finished()
+        self.page.evaluate(
+            "() => new Promise(done => "
+            "requestAnimationFrame(() => requestAnimationFrame(done)))"
+        )
+        dialog = HostedActivateDialog(self.page)
+        dialog.should_be_open()
+        return dialog
 
     @step
     def open_version_menu(self, sequence: int) -> OptionsMenu:

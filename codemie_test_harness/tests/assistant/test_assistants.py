@@ -253,7 +253,9 @@ def test_list_assistants_full_response(assistant_utils):
 @pytest.mark.api
 def test_list_project_with_marketplace_scope_without_filters(assistant_utils, filters):
     scope = "project_with_marketplace"
-    baseline = assistant_utils.list_assistants_in_scope_response(scope, filters="{}")
+    baseline, response = assistant_utils.list_in_scope_with_stable_baseline(
+        scope, filters=filters
+    )
     assert_that(
         baseline.status_code,
         equal_to(200),
@@ -266,7 +268,6 @@ def test_list_project_with_marketplace_scope_without_filters(assistant_utils, fi
         "The user must see assistants in this scope for the comparison to mean anything",
     )
 
-    response = assistant_utils.list_assistants_in_scope_response(scope, filters=filters)
     assert_that(
         response.status_code,
         equal_to(200),

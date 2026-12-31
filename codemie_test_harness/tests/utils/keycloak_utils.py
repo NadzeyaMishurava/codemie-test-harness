@@ -91,9 +91,21 @@ class KeycloakUtils:
             email, project_name, role_names=("developer", "admin"), username=username
         )
 
-    def create_platform_user(self, email: str) -> str:
-        """Create a user with developer role only (no platform admin)."""
-        return self._create_user(email, email, role_names=("developer",))
+    def create_platform_user(
+        self, email: str, personal_project_name: str | None = None
+    ) -> str:
+        """Create a user with developer role only (no platform admin).
+
+        `personal_project_name` replaces the e-mail in the ``applications`` attribute. When it
+        differs from the e-mail only in letter case, the backend creates that project first and
+        uses it as the personal project, because it matches the names ignoring case.
+        """
+        return self._create_user(
+            email,
+            None,
+            role_names=("developer",),
+            extra_attributes={"applications": [personal_project_name or email]},
+        )
 
     def _create_user(
         self,

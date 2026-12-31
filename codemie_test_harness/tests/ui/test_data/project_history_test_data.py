@@ -130,6 +130,7 @@ HIDDEN_VALUES_TEXT = re.compile(r"Correlation|currency|Domain", re.IGNORECASE)
 VALUES_ROW_LIMIT = 3
 
 EMPTY_STATE_TEXT = "No audit events match the selected filters."
+RECORDING_DISABLED_TEXT = "Activity recording is disabled for this project."
 PERSONAL_PROJECT_MESSAGE = "This section is not available for personal projects."
 
 # Years ahead of today used as a date with no events.

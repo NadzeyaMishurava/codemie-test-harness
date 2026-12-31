@@ -189,20 +189,20 @@ def updated_file_datasource(datasource_utils, default_embedding_llm):
 
 
 def _delete_datasources_named(client, names):
-    """Delete each listed datasource whose name is in names; logs and never raises per row.
+    """Delete each listed datasource whose name is in names, letter case ignored; logs and never raises per row.
 
     All pages are read before any delete: the list is newest first, so deleting while paging
     would shift later rows onto pages already read and skip them.
     """
     utils = DataSourceUtils(client)
-    wanted = set(names)
+    wanted = {name.lower() for name in names}
     found = []
     page, per_page = 0, 200
     while wanted:
         chunk = client.datasources.list(page=page, per_page=per_page)
         for datasource in chunk:
-            if datasource.name in wanted:
-                wanted.discard(datasource.name)
+            if datasource.name.lower() in wanted:
+                wanted.discard(datasource.name.lower())
                 found.append(datasource)
         if len(chunk) < per_page:
             break

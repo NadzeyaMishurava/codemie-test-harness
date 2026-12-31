@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
+
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -57,6 +59,11 @@ class ShareAssistantPopup(BasePage):
     def remove_button(self, name: str):
         """'Remove <name>' button on a 'People With Access' entry."""
         return self.dialog.get_by_role("button", name=f"Remove {name}")
+
+    @property
+    def access_choices(self):
+        """'Access for <name>' selects of the shared dialog, which only hosted applications use."""
+        return self.dialog.get_by_role("combobox", name=re.compile(r"^Access for "))
 
     @property
     def save_button(self):
@@ -135,6 +142,14 @@ class ShareAssistantPopup(BasePage):
     def should_not_list_user(self, name: str):
         """Verify a grantee is no longer listed under 'People With Access'."""
         expect(self.access_list_item(name)).to_be_hidden()
+        return self
+
+    @step
+    def should_offer_only_removal(self, name: str):
+        """Verify a grantee has a Remove button and nobody has a choice of access."""
+        expect(self.remove_button(name)).to_be_visible()
+        expect(self.access_choices).to_have_count(0)
+        expect(self.access_list_item(name).get_by_role("combobox")).to_have_count(0)
         return self
 
     @step

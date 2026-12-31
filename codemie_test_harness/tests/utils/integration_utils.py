@@ -234,7 +234,7 @@ class IntegrationUtils(BaseUtils):
         )
 
     def delete_integrations_by_alias(self, alias: str):
-        """Delete every integration of either scope this client lists under ``alias``.
+        """Delete every integration of either scope this client lists under ``alias``, letter case ignored.
 
         Cleanup for rows a UI flow created: only the alias is known, not the scope or the id.
         """
@@ -242,7 +242,7 @@ class IntegrationUtils(BaseUtils):
             scope="all", per_page=100, filters={"search": alias}
         ).data
         for row in rows:
-            if row.alias == alias:
+            if row.alias.lower() == alias.lower():
                 self.delete_integration_if_exists(row)
 
     def transfer_settings(
